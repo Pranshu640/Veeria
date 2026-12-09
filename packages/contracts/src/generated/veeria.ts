@@ -63,11 +63,22 @@ export type EdgeStatus = "new" | "removed" | "existing" | "maybe";
 
 export type ExplanationDepth = "brief" | "detailed";
 
+/**
+ * One entry of a stored thread: a chat message, or an event to replay.
+ */
+export type FeedItem = { "kind": "message", role: string, text: string, at: number, } | { "kind": "event", at: number, event: ServerEvent, };
+
+export type FsCreate = { path: string, dir: boolean, };
+
+export type FsDelete = { path: string, };
+
 export type FsEntry = { name: string, path: string, dir: boolean, };
 
 export type FsList = { path: string, };
 
 export type FsRead = { path: string, };
+
+export type FsRename = { from: string, to: string, };
 
 /**
  * Save the person's own edit between steps (refused while that file has a step in review).
@@ -96,7 +107,7 @@ focusLine?: number, tags: Array<string>, concepts: Array<string>, tier: Tier,
 /**
  * One-line justification for the tier, from the risk guidelines.
  */
-tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: bigint, stale?: boolean, };
+tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: number, stale?: boolean, };
 
 export type HunkAsk = { hunkId: string, question: string, };
 
@@ -191,6 +202,17 @@ fallbackModels: Array<string>, };
 
 export type ProjectSettingsUpdate = { projectId: string, settings: ProjectSettings, };
 
+/**
+ * A recently opened project, for Home.
+ */
+export type ProjectSummary = { id: string, name: string, rootPath: string, openedAt: number, 
+/**
+ * False when the folder no longer exists.
+ */
+exists: boolean, };
+
+export type ProjectsRecent = Record<symbol, never>;
+
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
 /**
  * True when the project setting "Answers required" is on: the next task waits.
@@ -199,10 +221,32 @@ required: boolean, questions: Array<ComprehensionQuestion>, };
 
 export type QuestionsAnswer = { setId: string, answers: { [key in string]: string }, };
 
+export type SearchHit = { 
+/**
+ * Project-relative path.
+ */
+path: string, 
+/**
+ * 1-based line and column.
+ */
+line: number, col: number, text: string, };
+
+export type SearchResult = { hits: Array<SearchHit>, 
+/**
+ * True when the hit cap was reached.
+ */
+truncated: boolean, };
+
+export type SearchText = { projectId: string, query: string, regex: boolean | null, caseSensitive: boolean | null, 
+/**
+ * Only files matching this glob, e.g. "*.ts" or "src/**".
+ */
+glob: string | null, };
+
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: bigint, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, };
 
 export type Severity = "info" | "warning" | "error";
 
@@ -225,11 +269,29 @@ export type ThreadCancel = { threadId: string, };
 
 export type ThreadCreate = { projectId: string, title: string | null, mode: ThreadMode, };
 
+/**
+ * Everything needed to rebuild a thread's panel: replay `items` in order.
+ */
+export type ThreadFeed = { thread: ThreadSummary, items: Array<FeedItem>, 
+/**
+ * The thread's latest plan as it stands now (decisions included).
+ */
+plan?: Plan, };
+
+export type ThreadLoad = { threadId: string, };
+
 export type ThreadMode = "review" | "coach";
 
 export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, };
 
 export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
+
+/**
+ * A thread with timestamps, for the thread list.
+ */
+export type ThreadSummary = { createdAt: number, updatedAt: number, id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
+
+export type ThreadsList = { projectId: string, };
 
 /**
  * Review tier. Mechanical is decided by tools only; routine and risky by the agent
@@ -241,4 +303,11 @@ export type ToolActivity = { id: string, label: string, state: ToolState, };
 
 export type ToolState = "run" | "done" | "error";
 
+/**
+ * Requests made to one model on one day (days since the Unix epoch, UTC).
+ */
+export type UsageDay = { model: string, day: number, requests: number, };
+
 export type UsageInfo = { provider: string, model: string, free: boolean, privacy: Privacy, requestsToday: number, limitToday?: number, };
+
+export type UsageSummary = { days: number | null, };
