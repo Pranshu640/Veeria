@@ -1228,7 +1228,7 @@ impl Engine {
                 for h in hunks {
                     self.emit(ServerEvent::HunkUpdated { hunk: h });
                 }
-                if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).map(|p| p.clone()) {
+                if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).cloned() {
                     self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so lumi is re-proposing this step.".into() });
                 }
                 if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
@@ -1879,7 +1879,7 @@ impl Engine {
                 t.thread.status = ThreadStatus::Idle;
             }
         }
-        list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        list.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
         Ok(list)
     }
 
@@ -1921,8 +1921,7 @@ impl Engine {
                 .store
                 .plans(&pid)?
                 .into_iter()
-                .filter(|p| p.thread_id == thread_id)
-                .last(),
+                .rfind(|p| p.thread_id == thread_id),
         };
         Ok(ThreadFeed {
             thread: summary,
@@ -2760,9 +2759,7 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
         || model.starts_with("lmstudio/")
     {
         Privacy::Private
-    } else if free && model.starts_with("opencode/") {
-        Privacy::MayTrain
-    } else if model.ends_with(":free") {
+    } else if (free && model.starts_with("opencode/")) || model.ends_with(":free") {
         Privacy::MayTrain
     } else {
         Privacy::Retained
