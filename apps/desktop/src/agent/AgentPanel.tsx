@@ -105,6 +105,8 @@ function FeedRow({ item }: { item: FeedItem }) {
       return <Tools items={item.items} />;
     case 'clarify':
       return <ClarifyCard id={item.id} questions={item.questions} answers={item.answers} />;
+    case 'questions':
+      return <QuestionsCard item={item} />;
     case 'plan':
       return <PlanCard />;
     case 'step':
@@ -178,6 +180,94 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
             Answer and plan <kbd>⌘↵</kbd>
           </button>
           <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuestionsCard({ item }: { item: Extract<FeedItem, { kind: 'questions' }> }) {
+  const { set } = item;
+  const [draft, setDraft] = useState<Record<string, string>>(() => item.answers ?? {});
+  const fb = (id: string) => item.feedback?.find((f) => f.questionId === id);
+  const right = (id: string) => fb(id)?.correct === true;
+  // A question is open until it is graded right, or the set is cleared.
+  const open = (id: string) => !item.cleared && !right(id);
+  const ready = set.questions.every((q) => !open(q.id) || (draft[q.id] ?? '').trim());
+  const changed = set.questions.some((q) => open(q.id) && (draft[q.id] ?? '').trim() !== (item.answers?.[q.id] ?? '').trim());
+  const done = item.cleared || item.skipped;
+  const submit = () => {
+    const answers = Object.fromEntries(set.questions.filter((q) => open(q.id)).map((q) => [q.id, (draft[q.id] ?? '').trim()]));
+    useStore.getState().answerQuestions(set.id, answers);
+  };
+  const graded = set.questions.filter((q) => fb(q.id)).length;
+  const correct = set.questions.filter((q) => right(q.id)).length;
+
+  if (item.skipped) {
+    return (
+      <div className="vx-check">
+        <Icon name="ask" size={14} color="var(--text-4)" />
+        <span className="muted">Skipped {set.questions.length} question{set.questions.length === 1 ? '' : 's'} about this change.</span>
+        <button className="btn ghost xs" style={{ marginLeft: 'auto' }} onClick={() => useStore.setState((s) => ({ feed: s.feed.map((f) => (f.id === item.id && f.kind === 'questions' ? { ...f, skipped: false } : f)) }))}>Answer now</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`card vx-block vx-qs ${set.required && !item.cleared ? 'required' : ''}`}>
+      <div className="vx-block-head">
+        <span className="vx-block-title">Check your understanding</span>
+        <span className="muted">
+          {item.cleared ? `${correct} of ${set.questions.length} right · done` : set.required ? 'Required before the next task' : 'Optional'}
+        </span>
+      </div>
+      {set.questions.map((q, i) => {
+        const f = fb(q.id);
+        const locked = !open(q.id) || item.grading || done;
+        return (
+          <div key={q.id} className="vx-q">
+            <div className="vx-q-text">
+              <span className="mono muted">{i + 1}</span> {q.question}
+            </div>
+            {q.file && (
+              <button className="vx-q-code mono" onClick={() => useStore.getState().showRange(q.file!, q.range?.start ?? 1, q.range?.end ?? q.range?.start ?? 1)} title="Show this code in the editor">
+                <Icon name="code" size={12} /> {q.file.split('/').pop()}{q.range ? `:${q.range.start}${q.range.end > q.range.start ? `-${q.range.end}` : ''}` : ''}
+              </button>
+            )}
+            {q.choices.length > 0 ? (
+              <div className="vx-q-opts">
+                {q.choices.map((c) => (
+                  <button key={c} disabled={locked} className={`vx-opt ${draft[q.id] === c ? 'on' : ''}`} onClick={() => setDraft((d) => ({ ...d, [q.id]: c }))}>{c}</button>
+                ))}
+              </div>
+            ) : (
+              <textarea
+                className="vx-q-answer"
+                rows={2}
+                placeholder="In your own words"
+                disabled={locked}
+                value={draft[q.id] ?? ''}
+                onChange={(e) => setDraft((d) => ({ ...d, [q.id]: e.target.value }))}
+                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && ready && !item.grading) { e.preventDefault(); e.stopPropagation(); submit(); } }}
+              />
+            )}
+            {f && (
+              <div className={`vx-q-feedback ${f.correct === true ? 'ok' : f.correct === false ? 'no' : ''}`}>
+                <Icon name={f.correct === true ? 'check' : f.correct === false ? 'x' : 'ask'} size={13} stroke={2.2} />
+                <span>{f.feedback}</span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {item.error && <p className="vx-q-error">{item.error}</p>}
+      {!done && (
+        <div className="vx-block-actions">
+          <button className="btn primary sm" disabled={!ready || item.grading || (graded > 0 && !changed)} onClick={submit}>
+            {item.grading ? 'lumi is grading…' : graded ? 'Try again' : 'Check answers'}
+          </button>
+          {!set.required && <button className="btn ghost sm" disabled={item.grading} onClick={() => useStore.getState().skipQuestions(set.id)}>Skip</button>}
+          {graded > 0 && !item.grading && <span className="muted vx-q-tally">{correct} of {set.questions.length} right</span>}
         </div>
       )}
     </div>
@@ -362,13 +452,20 @@ function Composer() {
     el.style.height = Math.min(160, el.scrollHeight) + 'px';
   }, [text]);
   const atts = useStore((s) => s.attachments);
+  // "Answers required": the core refuses new work until the open set is answered.
+  const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
   const submit = () => {
-    if (!text.trim() && !atts.length) return;
+    if (gate || (!text.trim() && !atts.length)) return;
     send(text);
     setText('');
   };
   return (
     <div className="vx-composer">
+      {gate && (
+        <div className="vx-composer-gate">
+          <Icon name="ask" size={13} /> Answer lumi's questions above to start the next task. Answers required is on for this project.
+        </div>
+      )}
       <div className="vx-composer-box">
         {atts.length > 0 && (
           <div className="vx-attach">
@@ -402,7 +499,7 @@ function Composer() {
           </div>
           <span className="mono muted" style={{ fontSize: 11.5 }}>@ file&nbsp;&nbsp;/ command</span>
           <span style={{ flex: 1 }} />
-          <button className="btn primary icon sm" aria-label="Send" disabled={!text.trim() && !atts.length} onClick={submit}>
+          <button className="btn primary icon sm" aria-label="Send" disabled={gate || (!text.trim() && !atts.length)} onClick={submit}>
             <Icon name="send" size={14} />
           </button>
         </div>

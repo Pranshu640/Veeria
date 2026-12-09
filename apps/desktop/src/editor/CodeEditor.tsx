@@ -99,7 +99,11 @@ export function CodeEditor({ path }: { path: string }) {
   useEffect(() => {
     if (!editor || !reveal || reveal.path !== path) return;
     editor.revealLineInCenter(reveal.line);
-    editor.setPosition({ lineNumber: reveal.line, column: 1 });
+    if (reveal.end && reveal.end >= reveal.line) {
+      const m = editor.getModel();
+      const endLine = Math.min(reveal.end, m?.getLineCount() ?? reveal.end);
+      editor.setSelection({ startLineNumber: reveal.line, startColumn: 1, endLineNumber: endLine, endColumn: m?.getLineMaxColumn(endLine) ?? 1 });
+    } else editor.setPosition({ lineNumber: reveal.line, column: 1 });
   }, [editor, reveal, path]);
 
   useGitGutter(editor, path, !reviewing && !coaching && boundPath === path);

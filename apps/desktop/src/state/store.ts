@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
-  ModelInfo, ProjectOpened, ProjectSettings,
+  ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
@@ -14,7 +14,8 @@ export type FeedItem =
   | { kind: 'clarify'; id: string; questions: ClarifyQuestion[]; answers?: Record<string, string> }
   | { kind: 'plan'; id: string }
   | { kind: 'step'; id: string; stepId: string }
-  | { kind: 'check'; id: string; result: CheckResult };
+  | { kind: 'check'; id: string; result: CheckResult }
+  | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
@@ -74,7 +75,7 @@ export interface State {
   paletteOpen: boolean;
   /** What the palette input starts with: '' files, '>' commands, '@' symbols, ':' line. */
   palettePrefix: string;
-  revealLine: { path: string; line: number; n: number } | null;
+  revealLine: { path: string; line: number; end?: number; n: number } | null;
 
   thread: { title: string; status: ThreadStatus; mood: LumiMood; line: string; mode: ThreadMode };
   feed: FeedItem[];
@@ -143,6 +144,10 @@ export interface State {
 
   send(text: string): void;
   answerClarify(feedId: string, answers: Record<string, string>): void;
+  answerQuestions(setId: string, answers: Record<string, string>): void;
+  skipQuestions(setId: string): void;
+  /** Opens a file with a range selected, for code a card points at. */
+  showRange(path: string, start: number, end: number): void;
   updateStep(stepId: string, patch: Partial<Step>): void;
   approvePlan(): void;
   decide(hunkId: string, decision: Hunk['decision'], extra?: { userText?: string; reason?: string }): void;
@@ -587,6 +592,19 @@ export const useStore = create<State>((set, get) => ({
       if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
     });
   },
+  answerQuestions(setId, answers) {
+    const mark = (patch: Partial<Extract<FeedItem, { kind: 'questions' }>>) =>
+      set((s) => ({ feed: s.feed.map((f) => (f.kind === 'questions' && f.set.id === setId ? { ...f, ...patch } : f)) }));
+    mark({ answers, grading: true, error: undefined });
+    call('questions_answer', { setId, answers }).catch((err) => mark({ grading: false, error: String(err) }));
+  },
+  skipQuestions(setId) {
+    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'questions' && f.set.id === setId && !f.set.required ? { ...f, skipped: true } : f)) }));
+  },
+  showRange(path, start, end) {
+    get().open(path);
+    set({ revealLine: { path, line: start, end, n: Date.now() } });
+  },
   answerClarify(feedId, answers) {
     set((s) => ({ feed: s.feed.map((f) => (f.id === feedId && f.kind === 'clarify' ? { ...f, answers } : f)) }));
     const threadId = get().threadId;
@@ -774,7 +792,14 @@ function reduce(ev: ServerEvent) {
       set({ plan: ev.plan });
       break;
     case 'questions.asked':
+      set({ feed: [...s.feed.filter((f) => !(f.kind === 'questions' && f.set.id === ev.set.id)), { kind: 'questions', id: nid('q'), set: ev.set }] });
+      break;
     case 'questions.graded':
+      set({
+        feed: s.feed.map((f) => (f.kind === 'questions' && f.set.id === ev.setId
+          ? { ...f, grading: false, feedback: [...(f.feedback ?? []).filter((x) => !ev.feedback.some((y) => y.questionId === x.questionId)), ...ev.feedback], cleared: ev.cleared }
+          : f)),
+      });
       break;
     case 'hunk.updated':
       set({ hunks: { ...s.hunks, [ev.hunk.id]: ev.hunk } });
