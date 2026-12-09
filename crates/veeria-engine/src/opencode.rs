@@ -64,6 +64,8 @@ pub fn write_config_dir(dir: &Path, guidelines: &str) -> Result<()> {
         "$schema": "https://opencode.ai/config.json",
         "autoupdate": false,
         "share": "disabled",
+        // veeria keeps its own checkpoints (git refs); OpenCode snapshots would only add disk churn.
+        "snapshot": false,
         // OpenCode's own write tools are denied: every edit goes through veeria_propose.
         "permission": {
             "edit": "deny",
