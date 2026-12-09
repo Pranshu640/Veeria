@@ -8,7 +8,7 @@ import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
 
 export type FeedItem =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; context?: string[] }
   | { kind: 'agent'; id: string; text: string; done: boolean }
   | { kind: 'tools'; id: string; items: ToolActivity[] }
   | { kind: 'clarify'; id: string; questions: ClarifyQuestion[]; answers?: Record<string, string> }
@@ -50,6 +50,8 @@ interface State {
   files: Record<string, string>;
   /** Text as last read from or written to disk. A file whose text differs has unsaved edits. */
   saved: Record<string, string>;
+  /** Context the next message carries (terminal output, a selection). */
+  attachments: { id: string; label: string; text: string }[];
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
   tree: string[];
@@ -93,6 +95,8 @@ interface State {
   open(path: string, line?: number): void;
   closeTab(path: string): void;
   setFile(path: string, text: string): void;
+  attach(label: string, text: string): void;
+  detach(id: string): void;
   setPicker(open: boolean, role?: 'strong' | 'fast'): void;
   createPath(path: string, dir: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
@@ -163,6 +167,7 @@ export const useStore = create<State>((set, get) => ({
   files: isDemo ? { ...TASKLY_FILES } : {},
   saved: isDemo ? { ...TASKLY_FILES } : {},
   conflicts: {},
+  attachments: [],
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
@@ -391,12 +396,23 @@ export const useStore = create<State>((set, get) => ({
     if (h && !h.viewedAt && get().core) void safeCall('hunk_viewed', { hunkId: h.id });
   },
 
+  attach(label, text) {
+    set((s) => ({ attachments: [...s.attachments, { id: nid('a'), label, text: text.length > 20000 ? text.slice(-20000) : text }], agentOpen: true }));
+  },
+  detach(id) {
+    set((s) => ({ attachments: s.attachments.filter((a) => a.id !== id) }));
+  },
   send(text) {
-    const t = text.trim();
-    if (!t) return;
+    const typed = text.trim();
+    const atts = get().attachments;
+    if (!typed && !atts.length) return;
+    const t0 = typed || 'Look at this.';
+    // Attached context rides below the message as fenced blocks; the feed shows chips instead.
+    const t = atts.length ? `${t0}\n\n${atts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
     set((s) => ({
-      feed: [...s.feed, { kind: 'user', id: nid('u'), text: t }],
-      thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t) } : s.thread,
+      attachments: [],
+      feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: atts.length ? atts.map((a) => a.label) : undefined }],
+      thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t0) } : s.thread,
     }));
     const threadId = get().threadId;
     // lumi reads files from disk, so unsaved edits are saved before it starts.
