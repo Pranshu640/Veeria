@@ -1,0 +1,70 @@
+/* Review inside the editor: proposed lines, removed lines, cards between the code, coach hints. */
+
+.vx-line-added { background: var(--added-bg); }
+.vx-gutter-added { box-shadow: inset 3px 0 0 var(--added-bar); margin-left: 4px; }
+.vx-line-ok { background: color-mix(in srgb, var(--added-bg) 55%, transparent); }
+.vx-gutter-ok { box-shadow: inset 3px 0 0 var(--added-bar); margin-left: 4px; opacity: 0.7; }
+.vx-line-mine { background: var(--added-bg); }
+.vx-gutter-mine { box-shadow: inset 3px 0 0 var(--moss); margin-left: 4px; }
+.vx-line-auto { background: transparent; }
+.vx-gutter-auto { margin-left: 4px; background-image: linear-gradient(var(--added-bar) 50%, transparent 50%); background-size: 3px 4px; background-repeat: repeat-y; }
+/* Signature detail: the lines you are reading get a desk-lamp wash. */
+.vx-line-lamp { background: var(--lamp-wash); }
+.vx-gutter-lamp { box-shadow: inset 3px 0 0 var(--lamp); margin-left: 4px; }
+.vx-line-focus { background: color-mix(in srgb, var(--lamp) 26%, transparent); }
+.vx-line-wrong { background: var(--removed-bg); }
+.vx-gutter-wrong { box-shadow: inset 3px 0 0 var(--removed-bar); margin-left: 4px; }
+
+.vx-zone { user-select: text; }
+.vx-zone-inner { padding-right: 24px; }
+.vx-zone-card { padding: 6px 0 10px 4px; width: min(760px, var(--vx-zone-w, 760px)); }
+
+.vx-removed { background: var(--removed-bg); box-shadow: inset 3px 0 0 var(--removed-bar); font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--removed); margin-left: -12px; padding-left: 12px; }
+.vx-removed-line { display: flex; white-space: pre; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--removed) 50%, transparent); }
+.vx-removed-mark { width: 0; margin-left: -10px; margin-right: 10px; text-decoration: none; display: inline-block; }
+
+.vx-card {
+  font-family: var(--font-ui); font-size: 13px; line-height: 1.5; white-space: normal;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-4);
+  padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+.vx-card.risky { box-shadow: inset 3px 0 0 var(--removed-bar), var(--shadow-1); }
+.vx-card.focused { border-color: var(--lamp-edge); box-shadow: inset 3px 0 0 var(--lamp), 0 0 0 3px var(--lamp-wash); }
+.vx-card.decided { flex-direction: row; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; font-size: 12.5px; box-shadow: none; background: var(--panel); }
+.vx-card-sym { font-size: 12px; }
+.vx-card-head { display: flex; align-items: center; gap: 8px; }
+.vx-card-title { font-weight: 500; }
+.vx-card-reason { margin: 0; color: var(--text); }
+.vx-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.vx-card-meta .muted { margin-right: 4px; }
+.vx-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vx-callout { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-radius: var(--r-2); background: var(--lamp-wash); font-size: 12px; min-width: 0; }
+.vx-callout-n { color: var(--accent-text); flex: none; font-size: 11px; }
+.vx-callout code { color: var(--text); }
+
+.vx-ask { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.vx-ask-q { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; }
+.vx-ask-a { display: flex; gap: 10px; align-items: flex-start; }
+.vx-inline-form { display: flex; gap: 6px; align-items: center; }
+.vx-inline-form input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--bg); outline: none; }
+.vx-inline-form input:focus { border-color: var(--text-3); }
+.vx-edit { display: flex; flex-direction: column; gap: 8px; }
+.vx-edit textarea { width: 100%; font-size: 12.5px; line-height: 20px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--bg); outline: none; resize: vertical; white-space: pre; }
+
+/* Coach */
+.vx-ghost { color: var(--text-4) !important; font-style: normal; }
+.vx-glyph-lumi { background: var(--ginger); border-radius: 2px; width: 8px !important; height: 8px !important; margin: 6px 0 0 6px; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--ginger); }
+.vx-glyph-ok::before { content: '✓'; color: var(--added); font-size: 12px; margin-left: 4px; }
+.vx-coach {
+  display: flex; gap: 12px; align-items: flex-start; font-family: var(--font-ui); font-size: 13px; white-space: normal;
+  background: var(--card); border: 1px solid var(--lamp-edge); border-radius: var(--r-4); padding: 10px 14px;
+  box-shadow: inset 3px 0 0 var(--lamp);
+}
+.vx-coach.wrong { border-color: var(--removed-bar); box-shadow: inset 3px 0 0 var(--removed-bar); }
+.vx-coach-head { display: flex; justify-content: space-between; margin-bottom: 2px; }
+.vx-coach-keys { display: flex; gap: 16px; margin-top: 6px; font-size: 11.5px; }
+
+/* View zones sit under Monaco's text layer by default; lift them so cards take clicks and input. */
+.monaco-editor .view-zones { z-index: 2; pointer-events: none; }
+.monaco-editor .view-zones .vx-zone { pointer-events: auto; }

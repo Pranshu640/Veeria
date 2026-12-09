@@ -1,4 +1,5 @@
-const P: Record<string, JSX.Element> = {
+import type { ReactElement } from "react";
+const P: Record<string, ReactElement> = {
   files: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></>,
   changes: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M16 12h-4a6 6 0 0 1-6-5" /></>,

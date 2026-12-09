@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  CheckResult, ClarifyQuestion, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
+  CheckResult, ClarifyQuestion, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { call, onEvent } from '../core/bridge';
@@ -19,6 +19,7 @@ export const FLOW_TAB = 'flow://plan';
 
 export interface CoachState {
   stepId: string;
+  hints: CoachHint[];
   file: string;
   index: number;
   wrong: number;
@@ -45,6 +46,8 @@ interface State {
   stepBefore: Record<string, string>;
   currentStepId: string | null;
   focusedHunk: string | null;
+  /** A keyboard command for one card (open Ask or Edit), consumed by that card. */
+  cardCmd: { unitId: string; cmd: 'ask' | 'edit'; n: number } | null;
   asks: Record<string, { question: string; answer: string; done: boolean }>;
   coach: CoachState | null;
   usage: UsageInfo;
@@ -64,7 +67,7 @@ interface State {
   answerClarify(feedId: string, answers: Record<string, string>): void;
   updateStep(stepId: string, patch: Partial<Step>): void;
   approvePlan(): void;
-  decide(hunkId: string, decision: 'accepted' | 'rejected' | 'edited', extra?: { userText?: string; reason?: string }): void;
+  decide(hunkId: string, decision: Hunk['decision'], extra?: { userText?: string; reason?: string }): void;
   raise(hunkId: string): void;
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
@@ -97,6 +100,7 @@ export const useStore = create<State>((set, get) => ({
   stepBefore: {},
   currentStepId: null,
   focusedHunk: null,
+  cardCmd: null,
   asks: {},
   coach: null,
   usage: { provider: 'OpenCode', model: 'deepseek-v4.1-flash', free: true, privacy: 'private', requestsToday: 12 },
@@ -252,7 +256,7 @@ function reduce(ev: ServerEvent) {
         stepBefore: { ...s.stepBefore, [ev.step.id]: ev.before },
         feed: [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.step.id }],
         focusedHunk: firstOpen?.id ?? null,
-        coach: ev.step.mode === 'coach' ? { stepId: ev.step.id, file: ev.step.file, index: 0, wrong: 0, done: [] } : null,
+        coach: ev.step.mode === 'coach' ? { stepId: ev.step.id, hints: ev.coach ?? [], file: ev.step.file, index: 0, wrong: 0, done: [] } : null,
         tree: s.tree.includes(ev.step.file) ? s.tree : [...s.tree, ev.step.file].sort(),
       });
       useStore.getState().open(ev.step.file);
@@ -287,6 +291,7 @@ function reduce(ev: ServerEvent) {
 }
 
 onEvent(reduce);
+(window as unknown as { __store: typeof useStore }).__store = useStore;
 
 /** Hunks of a step, in file order. */
 export function stepHunks(hunks: Record<string, Hunk>, stepId: string) {

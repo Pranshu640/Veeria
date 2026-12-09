@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useState } from 'react';
+import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
+import type { GraphDelta, GraphNode, NodeStatus } from '@veeria/contracts';
+import { useStore, stepHunks } from '../state/store';
+import { Icon } from '../shell/Icon';
+import { Lumi } from '../lumi/Lumi';
+
+const elk = new ELK();
+const NW = 196;
+const NH = 52;
+
+interface Laid {
+  w: number;
+  h: number;
+  groups: { id: string; x: number; y: number; w: number; h: number }[];
+  nodes: Record<string, { x: number; y: number }>;
+  edges: Record<string, { points: { x: number; y: number }[] }>;
+}
+
+async function layout(g: GraphDelta, groupBy: 'layer' | 'file'): Promise<Laid> {
+  const key = (n: GraphNode) => (groupBy === 'layer' ? n.layer ?? 'other' : n.file);
+  const groupIds = [...new Set(g.nodes.map(key))];
+  const graph: ElkNode = {
+    id: 'root',
+    layoutOptions: {
+      'elk.algorithm': 'layered',
+      'elk.direction': 'DOWN',
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '44',
+      'elk.spacing.nodeNode': '28',
+      'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.padding': '[top=24,left=24,bottom=24,right=24]',
+    },
+    children: groupIds.map((gid) => ({
+      id: `g:${gid}`,
+      layoutOptions: { 'elk.padding': '[top=32,left=16,bottom=16,right=16]' },
+      children: g.nodes.filter((n) => key(n) === gid).map((n) => ({ id: n.id, width: NW, height: NH })),
+    })),
+    edges: g.edges.map((e) => ({ id: e.id, sources: [e.from], targets: [e.to] })),
+  };
+  const res = await elk.layout(graph);
+  const out: Laid = { w: res.width ?? 800, h: res.height ?? 600, groups: [], nodes: {}, edges: {} };
+  for (const grp of res.children ?? []) {
+    out.groups.push({ id: grp.id.slice(2), x: grp.x!, y: grp.y!, w: grp.width!, h: grp.height! });
+    for (const n of grp.children ?? []) out.nodes[n.id] = { x: grp.x! + n.x!, y: grp.y! + n.y! };
+  }
+  // With INCLUDE_CHILDREN, an edge's points are relative to the lowest common container of its ends.
+  const groupOf: Record<string, { id: string; x: number; y: number }> = {};
+  for (const grp of res.children ?? []) for (const n of grp.children ?? []) groupOf[n.id] = { id: grp.id, x: grp.x!, y: grp.y! };
+  for (const e of (res.edges ?? []) as { id: string; sources: string[]; targets: string[]; sections?: { startPoint: { x: number; y: number }; endPoint: { x: number; y: number }; bendPoints?: { x: number; y: number }[] }[] }[]) {
+    const sct = e.sections?.[0];
+    if (!sct) continue;
+    const a = groupOf[e.sources[0]];
+    const b = groupOf[e.targets[0]];
+    const off = a && b && a.id === b.id ? a : { x: 0, y: 0 };
+    out.edges[e.id] = { points: [sct.startPoint, ...(sct.bendPoints ?? []), sct.endPoint].map((p) => ({ x: p.x + off.x, y: p.y + off.y })) };
+  }
+  return out;
+}
+
+const STATUS_LABEL: Record<NodeStatus, string> = {
+  added: 'added',
+  review: 'needs your review',
+  planned: 'planned',
+  removed: 'removed',
+  modified: 'changed',
+  unchanged: 'unchanged caller',
+};
+
+export function FlowView() {
+  const graph = useStore((s) => s.graph);
+  const plan = useStore((s) => s.plan);
+  const hunks = useStore((s) => s.hunks);
+  const theme = useStore((s) => s.theme);
+  const [groupBy, setGroupBy] = useState<'layer' | 'file'>('layer');
+  const [laid, setLaid] = useState<Laid | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (graph) void layout(graph, groupBy).then(setLaid);
+  }, [graph, groupBy]);
+
+  // Live status: planned until its step is proposed, yellow while you review it, green once applied.
+  const status = useMemo(() => {
+    const m: Record<string, { s: NodeStatus; decided: number; total: number }> = {};
+    for (const n of graph?.nodes ?? []) {
+      const st = plan?.steps.find((x) => x.id === n.stepId);
+      const hs = st ? stepHunks(hunks, st.id).filter((h) => h.symbol === n.id || h.symbol === n.name) : [];
+      const decided = hs.filter((h) => h.decision !== 'pending').length;
+      let s: NodeStatus = n.status;
+      if (st) {
+        if (st.status === 'applied') s = n.signatureBefore ? 'modified' : 'added';
+        else if (st.status === 'reviewing') s = hs.length && decided === hs.length ? 'added' : 'review';
+        else s = 'planned';
+      }
+      m[n.id] = { s, decided, total: hs.length };
+    }
+    return m;
+  }, [graph, plan, hunks]);
+
+  if (!graph || !plan) {
+    return (
+      <div className="vx-flow-empty">
+        <Lumi mood="sleep" scale={4} />
+        <p className="soft">The Flow view draws a change as the functions it touches, from the entry point down. Ask lumi for a change to see one.</p>
+      </div>
+    );
+  }
+
+  const applied = plan.steps.filter((s) => s.status === 'applied').length;
+  const openNode = (n: GraphNode) => {
+    const st = useStore.getState();
+    st.open(n.file);
+    const step = plan.steps.find((x) => x.id === n.stepId);
+    if (step && step.id === st.currentStepId) {
+      const h = stepHunks(st.hunks, step.id).find((x) => x.symbol === n.name);
+      if (h) st.focusHunk(h.id);
+    }
+  };
+
+  return (
+    <div className="vx-flow">
+      <div className="vx-flow-bar">
+        <span className="display" style={{ fontSize: 15 }}>{plan.goal}</span>
+        <span className="mono muted" style={{ fontSize: 11.5 }}>
+          {graph.nodes.filter((n) => n.stepId).length} functions · {plan.steps.length} files · {applied} of {plan.steps.length} applied
+        </span>
+        <span style={{ flex: 1 }} />
+        <div className="vx-seg">
+          <button className={groupBy === 'layer' ? 'on' : ''} onClick={() => setGroupBy('layer')}>By layer</button>
+          <button className={groupBy === 'file' ? 'on' : ''} onClick={() => setGroupBy('file')}>By file</button>
+        </div>
+      </div>
+      <div className="vx-legend">
+        {(['added', 'review', 'planned', 'modified', 'unchanged'] as NodeStatus[]).map((s) => (
+          <span key={s} className="vx-legend-item">
+            <span className={`vx-legend-swatch st-${s}`} />
+            {STATUS_LABEL[s]}
+          </span>
+        ))}
+        <span className="vx-legend-item"><svg width="24" height="8"><path d="M0 4h24" stroke="var(--text-3)" strokeDasharray="2 3" strokeWidth="1.5" /></svg>maybe (dynamic call)</span>
+      </div>
+      <div className="vx-flow-canvas">
+        {laid && (
+          <div className="vx-flow-stage" style={{ width: laid.w, height: laid.h }}>
+            {laid.groups.map((g) => (
+              <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
+                <span className="mono">{g.id}</span>
+              </div>
+            ))}
+            <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
+              <defs>
+                {['existing', 'new', 'removed', 'maybe'].map((k) => (
+                  <marker key={k} id={`arr-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                    <path d="M0 0L8 4L0 8z" className={`vx-arrow ${k}`} />
+                  </marker>
+                ))}
+              </defs>
+              {graph.edges.map((e) => {
+                const p = laid.edges[e.id];
+                if (!p) return null;
+                const hot = hover && (e.from === hover || e.to === hover);
+                const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
+                return <path key={e.id} d={d} className={`vx-edge ${e.status} ${hot ? 'hot' : ''}`} markerEnd={`url(#arr-${e.status})`} />;
+              })}
+            </svg>
+            {graph.nodes.map((n) => {
+              const pos = laid.nodes[n.id];
+              if (!pos) return null;
+              const st = status[n.id];
+              return (
+                <button
+                  key={n.id}
+                  className={`vx-node st-${st.s} ${n.id === graph.rootId ? 'root' : ''}`}
+                  style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
+                  onClick={() => openNode(n)}
+                  onMouseEnter={() => setHover(n.id)}
+                  onMouseLeave={() => setHover(null)}
+                >
+                  <span className="vx-node-name mono">{n.name}{n.id === graph.rootId && <span className="vx-node-entry">entry</span>}</span>
+                  <span className="vx-node-sub">
+                    <span className="vx-ellipsis">{n.file.split('/').pop()}</span>
+                    {st.total > 0 && <span className="mono">{st.decided}/{st.total}</span>}
+                    {st.s === 'review' && <Icon name="dot" size={10} color="var(--lamp-edge)" />}
+                  </span>
+                  {hover === n.id && (n.signatureAfter || n.reason) && (
+                    <span className="vx-node-tip">
+                      {n.signatureBefore && n.signatureBefore !== n.signatureAfter && <span className="mono" style={{ textDecoration: 'line-through', color: 'var(--removed)' }}>{n.signatureBefore}</span>}
+                      {n.signatureAfter && <span className="mono">{n.signatureAfter}</span>}
+                      {n.reason && <span className="muted">{n.reason}</span>}
+                      <span className="muted">{STATUS_LABEL[st.s]} · click to open</span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div className="vx-flow-foot muted">
+        Calls through HTTP or callbacks are drawn dotted and marked maybe. The graph covers what veeria can see statically; it never claims to be complete.
+      </div>
+    </div>
+  );
+}

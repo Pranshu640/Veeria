@@ -1,0 +1,79 @@
+import { useEffect } from 'react';
+import { useStore, FLOW_TAB } from './state/store';
+import { useGlobalKeys } from './state/keys';
+import { TitleBar, ActivityBar, SidePanel, StatusBar, Tabs } from './shell/Shell';
+import { CodeEditor } from './editor/CodeEditor';
+import { FlowView } from './flow/FlowView';
+import { AgentPanel } from './agent/AgentPanel';
+import { CommandPalette } from './palette/CommandPalette';
+import { Icon } from './shell/Icon';
+
+export function App() {
+  const theme = useStore((s) => s.theme);
+  const agentOpen = useStore((s) => s.agentOpen);
+  useGlobalKeys();
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  return (
+    <div className="vx-app">
+      <TitleBar />
+      <div className="vx-body">
+        <ActivityBar />
+        <SidePanel />
+        <main className="vx-main">
+          <Tabs />
+          <EditorHeader />
+          <Center />
+        </main>
+        {agentOpen && <AgentPanel />}
+      </div>
+      <StatusBar />
+      <CommandPalette />
+    </div>
+  );
+}
+
+function Center() {
+  const active = useStore((s) => s.active);
+  if (!active) {
+    return (
+      <div className="vx-flow-empty">
+        <p className="muted">Open a file from the tree, or press <kbd>⌘K</kbd>.</p>
+      </div>
+    );
+  }
+  if (active === FLOW_TAB) return <FlowView />;
+  return <CodeEditor path={active} />;
+}
+
+function EditorHeader() {
+  const active = useStore((s) => s.active);
+  const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
+  const total = useStore((s) => s.plan?.steps.length ?? 0);
+  const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
+  if (!active || active === FLOW_TAB) return null;
+  const crumbs = active.split('/');
+  const here = step && step.file === active;
+  return (
+    <div className={`vx-crumbs ${here ? 'step' : ''}`}>
+      <span className="muted">{crumbs.join(' › ')}</span>
+      <span style={{ flex: 1 }} />
+      {here && step.mode === 'review' && (
+        <>
+          <span className="muted">Step {step.order} of {total} · {step.intent}</span>
+          <span className="px" style={{ color: open ? 'var(--accent-text)' : 'var(--added)' }}>{open ? `${open} open` : 'all decided'}</span>
+          <button className="btn primary sm" disabled={open > 0} onClick={() => useStore.getState().applyStep(step.id)}>
+            Apply <kbd>⌘↵</kbd>
+          </button>
+        </>
+      )}
+      {here && step.mode === 'coach' && (
+        <span className="px" style={{ color: 'var(--accent-text)' }}>
+          <Icon name="coach" size={12} /> coach mode · you write, lumi checks
+        </span>
+      )}
+    </div>
+  );
+}

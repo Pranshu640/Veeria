@@ -125,6 +125,22 @@ export interface ClarifyQuestion {
   suggestions: string[];
 }
 
+/** Coach mode: one line the person writes themselves, with a hint that grows if they get stuck. */
+export interface CoachHint {
+  id: Id;
+  /** 1-based line in the file where this line goes. */
+  line: number;
+  /** Accepted answers, compared ignoring whitespace. */
+  accept: string[];
+  /** Ghost hint shown first. */
+  partial: string;
+  /** Ghost hint shown after a wrong attempt. */
+  full: string;
+  why: string;
+  /** Insert a fresh line to type on. */
+  insert?: boolean;
+}
+
 export type ToolActivity = { id: Id; label: string; state: 'run' | 'done' };
 
 export interface UsageInfo {
@@ -143,7 +159,7 @@ export type ServerEvent =
   | { type: 'agent.status'; threadId: Id; status: ThreadStatus; mood: LumiMood; line: string }
   | { type: 'clarify.asked'; threadId: Id; questions: ClarifyQuestion[] }
   | { type: 'plan.proposed'; plan: Plan; graph: GraphDelta }
-  | { type: 'step.proposed'; step: Step; hunks: Hunk[]; before: string; graph: GraphDelta }
+  | { type: 'step.proposed'; step: Step; hunks: Hunk[]; before: string; graph: GraphDelta; coach?: CoachHint[] }
   | { type: 'hunk.updated'; hunk: Hunk }
   | { type: 'step.applied'; stepId: Id; after: string }
   | { type: 'check.result'; result: CheckResult }
@@ -157,7 +173,8 @@ export interface ClientCalls {
   clarify_answer: { threadId: Id; answers: Record<Id, string> };
   plan_update: { planId: Id; steps: Step[] };
   plan_approve: { planId: Id };
-  hunk_decide: { hunkId: Id; decision: Exclude<HunkDecision, 'pending'>; userText?: string; reason?: string };
+  /** decision 'pending' undoes an earlier decision. */
+  hunk_decide: { hunkId: Id; decision: HunkDecision; userText?: string; reason?: string };
   hunk_ask: { hunkId: Id; question: string };
   step_apply: { stepId: Id };
   /** Coach mode: the person wrote the step themselves; the core checks and applies their text. */

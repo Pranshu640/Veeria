@@ -1,4 +1,4 @@
-import type { GraphDelta, Hunk, Plan, Step, Tier } from '@veeria/contracts';
+import type { CoachHint, GraphDelta, Hunk, Plan, Step, Tier } from '@veeria/contracts';
 import { TASKLY_FILES } from './taskly';
 
 // The scripted "add login" change used by the demo engine. Real plans come from the veeria core.
@@ -212,21 +212,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   ]),
 };
 
-export interface CoachTarget {
-  id: string;
-  /** 1-based line in the coached file where this line goes. */
-  line: number;
-  /** Accepted answers, compared without whitespace. */
-  accept: string[];
-  /** What the ghost hint shows at first. */
-  partial: string;
-  full: string;
-  why: string;
-  /** When true, a blank line is inserted for the person to type on. */
-  insert?: boolean;
-}
-
-export const COACH: Record<string, CoachTarget[]> = {
+export const COACH: Record<string, CoachHint[]> = {
   s4: [
     {
       id: 'c1', line: 7, insert: true,

@@ -1,7 +1,7 @@
 import type { ClientCalls, Hunk, ServerEvent, Step } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
-import { PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
+import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
 
@@ -52,7 +52,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     const hs = (STEP_HUNKS[s.id] ?? []).map((h) => structuredClone(h));
     hs.forEach((h) => hunks.set(h.id, h));
     setStep(s, { status: 'reviewing' });
-    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
+    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH, coach: s.mode === 'coach' ? COACH[s.id] : undefined });
     status('awaiting-you', 'look', 'your turn');
   }
 

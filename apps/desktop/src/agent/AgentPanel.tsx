@@ -1,0 +1,362 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ClarifyQuestion, ToolActivity } from '@veeria/contracts';
+import { useStore, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
+import { Lumi, DeskLamp } from '../lumi/Lumi';
+import { Icon } from '../shell/Icon';
+import { unitDecision } from '../editor/HunkCard';
+
+export function AgentPanel() {
+  const width = useStore((s) => s.agentWidth);
+  const feed = useStore((s) => s.feed);
+  const thread = useStore((s) => s.thread);
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  });
+
+  return (
+    <section className="vx-agent" style={{ width }}>
+      <Resizer />
+      <header className="vx-agent-head">
+        <Lumi mood={thread.mood} />
+        <span className="vx-ellipsis" style={{ flex: 1, fontWeight: 500 }}>{thread.title}</span>
+        <span className="px" style={{ fontSize: 12, color: thread.mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>{thread.line}</span>
+      </header>
+      <div
+        className="vx-feed"
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {feed.length === 0 ? <EmptyThread /> : feed.map((f) => <FeedRow key={f.id} item={f} />)}
+      </div>
+      <Composer />
+    </section>
+  );
+}
+
+function Resizer() {
+  const onDown = (e: React.PointerEvent) => {
+    const startX = e.clientX;
+    const startW = useStore.getState().agentWidth;
+    const move = (ev: PointerEvent) => useStore.getState().setAgentWidth(startW + (startX - ev.clientX));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return <div className="vx-resizer" onPointerDown={onDown} role="separator" aria-orientation="vertical" aria-label="Resize agent panel" />;
+}
+
+function EmptyThread() {
+  const send = useStore.getState().send;
+  return (
+    <div className="vx-empty">
+      <div className="vx-empty-scene">
+        <DeskLamp scale={4} />
+        <Lumi mood="sleep" scale={4} />
+      </div>
+      <h2 className="display">What are we building?</h2>
+      <p className="soft">lumi plans the change, writes one file at a time and stops you only where it needs your judgement.</p>
+      <div className="vx-suggest">
+        {['Add login with email and password', 'How does this project start?', 'Why does the task list show 19 tasks?'].map((s) => (
+          <button key={s} className="vx-suggest-row" onClick={() => send(s)}>
+            <span>{s}</span>
+            <Icon name="chev" size={14} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FeedRow({ item }: { item: FeedItem }) {
+  switch (item.kind) {
+    case 'user':
+      return <div className="vx-msg-user">{item.text}</div>;
+    case 'agent':
+      return (
+        <div className="vx-msg-agent">
+          <div className="vx-avatar"><Lumi mood={item.done ? 'awake' : 'awake'} /></div>
+          <div className="vx-msg-body">{item.text}{!item.done && <span className="vx-caret" />}</div>
+        </div>
+      );
+    case 'tools':
+      return <Tools items={item.items} />;
+    case 'clarify':
+      return <ClarifyCard id={item.id} questions={item.questions} answers={item.answers} />;
+    case 'plan':
+      return <PlanCard />;
+    case 'step':
+      return <StepCard stepId={item.stepId} />;
+    case 'check':
+      return (
+        <div className="vx-check">
+          <Icon name={item.result.passed ? 'check' : 'x'} size={14} stroke={2.2} color={item.result.passed ? 'var(--added)' : 'var(--removed)'} />
+          <span className="mono">{item.result.name}</span>
+          <span className="muted">{item.result.detail}</span>
+          {item.result.passed && <span style={{ marginLeft: 'auto' }}><Lumi mood="happy" /></span>}
+        </div>
+      );
+  }
+}
+
+function Tools({ items }: { items: ToolActivity[] }) {
+  return (
+    <div className="vx-tools">
+      {items.map((t) => (
+        <div key={t.id} className="vx-tool">
+          {t.state === 'run' ? <Icon name="spin" size={13} spin color="var(--accent-text)" stroke={2.2} /> : <Icon name="check" size={13} color="var(--text-4)" stroke={2.2} />}
+          <span className={t.state === 'run' ? '' : 'muted'}>{t.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ClarifyCard({ id, questions, answers }: { id: string; questions: ClarifyQuestion[]; answers?: Record<string, string> }) {
+  const [pick, setPick] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.id, q.suggestions[0]])));
+  const done = !!answers;
+  return (
+    <div className="card vx-block">
+      <div className="vx-block-head">
+        <span className="vx-block-title">Before I plan</span>
+        <span className="muted">{questions.length} questions</span>
+      </div>
+      {questions.map((q, i) => (
+        <div key={q.id} className="vx-q">
+          <div className="vx-q-text"><span className="mono muted">{i + 1}</span> {q.question}</div>
+          <div className="vx-q-opts">
+            {q.suggestions.map((s) => {
+              const on = (answers ?? pick)[q.id] === s;
+              return (
+                <button key={s} disabled={done} className={`vx-opt ${on ? 'on' : ''}`} onClick={() => setPick((p) => ({ ...p, [q.id]: s }))}>
+                  {s}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      {!done && (
+        <div className="vx-block-actions">
+          <button className="btn primary sm" onClick={() => useStore.getState().answerClarify(id, pick)}>
+            Answer and plan <kbd>⌘↵</kbd>
+          </button>
+          <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanCard() {
+  const plan = useStore((s) => s.plan);
+  const hunks = useStore((s) => s.hunks);
+  if (!plan) return null;
+  const draft = plan.status === 'draft';
+  const { updateStep, approvePlan, open } = useStore.getState();
+  return (
+    <div className="card vx-block">
+      <div className="vx-block-head">
+        <span className="vx-block-title">Change plan</span>
+        <span className="muted">{plan.steps.length} steps · one file each</span>
+      </div>
+      <div className="vx-plan-goal">
+        <span>{plan.goal}</span>
+        <span className="mono muted" style={{ fontSize: 11.5 }}>entry {plan.entrySymbol}</span>
+      </div>
+      <ol className="vx-steps">
+        {plan.steps.map((st) => {
+          const hs = stepHunks(hunks, st.id).filter((h) => h.tier !== 'mechanical');
+          const decided = hs.filter((h) => h.decision !== 'pending').length;
+          return (
+            <li key={st.id} className={`vx-step ${st.status}`}>
+              <span className="vx-step-n mono">
+                {st.status === 'applied' ? <Icon name="check" size={13} stroke={2.2} color="var(--added)" /> : st.order}
+              </span>
+              <div className="vx-step-main">
+                <div className="vx-step-line">
+                  <button className="vx-link mono" onClick={() => open(st.file)}>{st.file}</button>
+                  <span style={{ flex: 1 }} />
+                  <span className={`tag ${st.tier}`}>{st.tier}</span>
+                </div>
+                <div>{st.intent}</div>
+                <div className="muted" style={{ fontSize: 12 }}>Why: {st.why}</div>
+                <div className="vx-step-line" style={{ marginTop: 4 }}>
+                  {draft ? (
+                    <div className="vx-seg" role="radiogroup" aria-label="Who writes this step">
+                      <button className={st.mode === 'review' ? 'on' : ''} onClick={() => updateStep(st.id, { mode: 'review' })}>lumi writes</button>
+                      <button className={st.mode === 'coach' ? 'on' : ''} onClick={() => updateStep(st.id, { mode: 'coach' })}>you write</button>
+                    </div>
+                  ) : (
+                    <span className="muted" style={{ fontSize: 11.5 }}>
+                      {st.mode === 'coach' ? 'you write, lumi checks' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
+                    </span>
+                  )}
+                  <span className="mono muted" style={{ fontSize: 11 }}>{st.plannedSymbols.join(', ')}</span>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="vx-block-actions">
+        {draft ? (
+          <>
+            <button className="btn primary sm" onClick={approvePlan}>Approve plan <kbd>⌘↵</kbd></button>
+            <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
+          </>
+        ) : (
+          <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StepCard({ stepId }: { stepId: string }) {
+  const step = useStore((s) => s.plan?.steps.find((x) => x.id === stepId));
+  const total = useStore((s) => s.plan?.steps.length ?? 0);
+  const hunks = useStore((s) => s.hunks);
+  const focused = useStore((s) => s.focusedHunk);
+  const coach = useStore((s) => s.coach);
+  if (!step) return null;
+  const hs = stepHunks(hunks, stepId);
+  const units = reviewUnits(hs);
+  const auto = hs.filter((h) => h.tier === 'mechanical');
+  const open = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending').length;
+  const applied = step.status === 'applied';
+  const { open: openFile, focusHunk, applyStep } = useStore.getState();
+
+  if (applied) {
+    return (
+      <div className="vx-step-done" onClick={() => openFile(step.file)}>
+        <Icon name="check" size={14} stroke={2.2} color="var(--added)" />
+        <span>Step {step.order} applied</span>
+        <span className="mono muted vx-ellipsis">{step.file}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="card vx-block lamp">
+      <div className="vx-block-head">
+        <span className="vx-block-title">Step {step.order} of {total}</span>
+        <button className="vx-link mono muted" onClick={() => openFile(step.file)}>{step.file}</button>
+      </div>
+      <div>{step.intent}</div>
+      {step.mode === 'coach' ? (
+        <div className="vx-units">
+          {coach?.hints.map((h, i) => (
+            <div key={h.id} className={`vx-unit ${i === coach.index ? 'on' : ''}`}>
+              <Icon name={i < coach.index ? 'check' : i === coach.index ? 'edit' : 'ring'} size={13} color={i < coach.index ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
+              <span className="mono" style={{ flex: "none" }}>line {h.line}</span>
+              <span className="muted vx-ellipsis">{h.why}</span>
+            </div>
+          ))}
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; lumi checks each line.</p>
+        </div>
+      ) : (
+        <div className="vx-units">
+          {units.map((u) => {
+            const d = unitDecision(u.hunkIds.map((id) => hunks[id]));
+            const h = hunks[u.hunkIds[0]];
+            return (
+              <button key={u.id} className={`vx-unit ${focused === u.id ? 'on' : ''}`} onClick={() => { openFile(step.file); focusHunk(u.id); }}>
+                <Icon
+                  name={d === 'pending' ? 'ring' : d === 'rejected' ? 'x' : 'check'}
+                  size={13}
+                  stroke={2}
+                  color={d === 'pending' ? 'var(--text-3)' : d === 'rejected' ? 'var(--removed)' : 'var(--added)'}
+                />
+                <span className="mono vx-ellipsis">{u.symbol}</span>
+                <span className="muted vx-ellipsis" style={{ flex: 1 }}>{h.title}</span>
+                <span className={`tag ${u.tier}`}>{u.tier}</span>
+              </button>
+            );
+          })}
+          {auto.length > 0 && (
+            <div className="vx-unit auto">
+              <Icon name="zap" size={13} color="var(--added)" />
+              <span className="muted vx-ellipsis" style={{ flex: 1 }}>
+                {auto.length} mechanical change applied: {auto.map((a) => a.title.toLowerCase()).join(', ')}
+              </span>
+              <span className="tag mechanical">auto</span>
+            </div>
+          )}
+        </div>
+      )}
+      {step.mode === 'review' && (
+        <div className="vx-block-actions">
+          <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
+            Apply step <kbd>⌘↵</kbd>
+          </button>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {open > 0 ? `${open} open · J and K move between cards` : 'All decided. Applying runs the checks.'}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Composer() {
+  const [text, setText] = useState('');
+  const mode = useStore((s) => s.thread.mode);
+  const status = useStore((s) => s.thread.status);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const { send, setMode } = useStore.getState();
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(160, el.scrollHeight) + 'px';
+  }, [text]);
+  const submit = () => {
+    if (!text.trim()) return;
+    send(text);
+    setText('');
+  };
+  return (
+    <div className="vx-composer">
+      <div className="vx-composer-box">
+        <label htmlFor="vx-cmp" className="sr-only">Message lumi</label>
+        <textarea
+          id="vx-cmp"
+          ref={ref}
+          rows={2}
+          value={text}
+          placeholder={status === 'working' ? 'lumi is working. Add a note for the next step' : 'Ask lumi, or describe a change'}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="vx-composer-row">
+          <div className="vx-seg" role="radiogroup" aria-label="Mode">
+            <button className={mode === 'review' ? 'on' : ''} onClick={() => setMode('review')}>Review</button>
+            <button className={mode === 'coach' ? 'on' : ''} onClick={() => setMode('coach')}>Coach</button>
+          </div>
+          <span className="mono muted" style={{ fontSize: 11.5 }}>@ file&nbsp;&nbsp;/ command</span>
+          <span style={{ flex: 1 }} />
+          <button className="btn primary icon sm" aria-label="Send" disabled={!text.trim()} onClick={submit}>
+            <Icon name="send" size={14} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
