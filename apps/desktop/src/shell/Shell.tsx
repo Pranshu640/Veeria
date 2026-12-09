@@ -226,6 +226,7 @@ export function StatusBar() {
       {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
       {project && (privacy === 'private' ? <span><Icon name="lock" size={12} /> Private model</span> : <span style={{ color: 'var(--accent-text)' }}><Icon name="lock" size={12} /> {privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span>)}
       <span style={{ flex: 1 }} />
+      {project && <button className="vx-status-btn" onClick={() => useStore.getState().setTerm(!useStore.getState().termOpen)} title="Toggle terminal (⌃`)"><Icon name="code" size={12} /> Terminal</button>}
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>lumi · {line}</span>
     </footer>
   );

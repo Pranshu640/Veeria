@@ -73,6 +73,8 @@ interface State {
   modelsState: 'idle' | 'loading' | 'ready' | 'error';
   modelsError: string | null;
   pickerOpen: boolean;
+  termOpen: boolean;
+  termHeight: number;
 
   openProject(rootPath: string): Promise<void>;
   loadTree(): Promise<void>;
@@ -82,6 +84,8 @@ interface State {
   closeTab(path: string): void;
   setFile(path: string, text: string): void;
   setPicker(open: boolean): void;
+  setTerm(open: boolean): void;
+  setTermHeight(h: number): void;
   loadModels(): Promise<void>;
   /** role "strong" plans and writes code; "fast" explains and grades. Value is "provider/model". */
   setModel(role: 'strong' | 'fast', full: string): Promise<void>;
@@ -161,6 +165,8 @@ export const useStore = create<State>((set, get) => ({
   modelsState: 'idle',
   modelsError: null,
   pickerOpen: false,
+  termOpen: false,
+  termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
 
   async openProject(rootPath) {
     set({ opening: true, openError: null });
@@ -171,6 +177,7 @@ export const useStore = create<State>((set, get) => ({
       const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
       set({ threadId: thread.id });
       localStorage.setItem('veeria.lastProject', rootPath);
+      void get().loadModels();
       await get().loadTree();
     } catch (err) {
       set({ openError: String(err) });
@@ -224,6 +231,13 @@ export const useStore = create<State>((set, get) => ({
   },
   setFile(path, text) {
     set((s) => ({ files: { ...s.files, [path]: text } }));
+  },
+  setTerm(open) {
+    set({ termOpen: open });
+  },
+  setTermHeight(h) {
+    set({ termHeight: h });
+    localStorage.setItem('veeria.termHeight', String(Math.round(h)));
   },
   setPicker(open) {
     set({ pickerOpen: open });

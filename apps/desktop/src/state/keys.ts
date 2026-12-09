@@ -23,6 +23,11 @@ export function useGlobalKeys() {
         if (st.active) void st.saveFile(st.active);
         return;
       }
+      if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault();
+        st.setTerm(!st.termOpen);
+        return;
+      }
       if (st.paletteOpen) return;
 
       const t = e.target as HTMLElement;
