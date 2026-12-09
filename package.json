@@ -1,0 +1,10 @@
+{
+  "name": "claudex",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "pnpm --filter @claudex/desktop dev",
+    "build": "pnpm --filter @claudex/desktop build",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
