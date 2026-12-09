@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { useGit } from '../git/git';
 
 const GIT_COLOR: Record<string, string> = { M: 'var(--accent-text)', A: 'var(--added)', '?': 'var(--added)', D: 'var(--removed)', R: 'var(--accent-text)' };
@@ -32,55 +32,102 @@ function buildTree(files: string[], dirs: string[]): TreeNode[] {
   return root.children;
 }
 
+/** File-type icon and a quiet tint, in the house line style. */
+export function fileIcon(name: string): { icon: IconName; color: string } {
+  const n = name.toLowerCase();
+  if (/\.(tsx?|mts|cts)$/.test(n)) return { icon: 'file-code', color: '#3b6fb6' };
+  if (/\.(jsx?|mjs|cjs)$/.test(n)) return { icon: 'file-code', color: '#b08a1e' };
+  if (/\.py$/.test(n)) return { icon: 'file-code', color: '#3e7c5a' };
+  if (/\.(rs|go|java|kt|rb|php|c|h|cpp|hpp|cs|swift|sh|sql|vue|svelte|html)$/.test(n)) return { icon: 'file-code', color: 'var(--text-3)' };
+  if (/\.(json|ya?ml|toml|lock)$/.test(n)) return { icon: 'file-data', color: 'var(--text-3)' };
+  if (/\.(css|scss|less)$/.test(n)) return { icon: 'file-style', color: '#8a3fa8' };
+  if (/\.(md|mdx|txt|rst)$/.test(n)) return { icon: 'file-text', color: 'var(--text-3)' };
+  if (/\.(png|jpe?g|gif|svg|webp|ico|avif)$/.test(n)) return { icon: 'file-image', color: 'var(--text-3)' };
+  if (/^(\.|dockerfile|makefile)|config\.|rc$/.test(n)) return { icon: 'file-config', color: 'var(--text-3)' };
+  return { icon: 'files', color: 'var(--text-3)' };
+}
+
 type Edit = { kind: 'new-file' | 'new-dir'; parent: string } | { kind: 'rename'; path: string };
 type Menu = { x: number; y: number; node: TreeNode | null };
 const parentOf = (p: string) => p.split('/').slice(0, -1).join('/');
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+const ancestors = (p: string) => p.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'));
 
 export function Explorer() {
   const tree = useStore((s) => s.tree);
   const dirs = useStore((s) => s.dirs);
   const nodes = useMemo(() => buildTree(tree, dirs), [tree, dirs]);
   const name = useStore((s) => s.project?.name ?? 'no project');
+  const active = useStore((s) => s.active);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [edit, setEdit] = useState<Edit | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [confirmDel, setConfirmDel] = useState<string[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const active = useStore((s) => s.active);
+  const [sel, setSel] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [dropTo, setDropTo] = useState<string | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
 
-  // New files go next to the open file unless a folder was picked.
-  const here = () => (active && tree.includes(active) ? parentOf(active) : '');
+  // Rows in screen order, for arrows and shift-click.
+  const visible = useMemo(() => {
+    const out: TreeNode[] = [];
+    const walk = (ns: TreeNode[]) => ns.forEach((n) => { out.push(n); if (!n.file && !collapsed.has(n.path)) walk(n.children); });
+    walk(nodes);
+    return out;
+  }, [nodes, collapsed]);
+  const isDir = (p: string) => dirs.includes(p) || visible.some((n) => n.path === p && !n.file);
+
+  const here = () => {
+    const s = sel[sel.length - 1];
+    if (s) return isDir(s) ? s : parentOf(s);
+    return active && tree.includes(active) ? parentOf(active) : '';
+  };
   const run = async (fn: () => Promise<void>) => {
     setErr(null);
     try { await fn(); } catch (e) { setErr(String(e).replace(/^Error: /, '')); }
   };
+  const expand = (paths: string[]) => setCollapsed((c) => { const n = new Set(c); paths.forEach((p) => n.delete(p)); return n; });
   const commit = (value: string) => {
     const e = edit;
     setEdit(null);
+    treeRef.current?.focus();
     const v = value.trim().replace(/^\/+|\/+$/g, '');
     if (!e || !v) return;
     const st = useStore.getState();
     if (e.kind === 'rename') {
       const to = join(parentOf(e.path), v);
-      if (to !== e.path) void run(() => st.renamePath(e.path, to));
+      if (to !== e.path) { void run(() => st.renamePath(e.path, to)); setSel([to]); }
     } else {
       const path = join(e.parent, v);
       if (tree.includes(path) || dirs.includes(path)) { setErr(`${path} already exists.`); return; }
       void run(() => st.createPath(path, e.kind === 'new-dir'));
-      if (e.kind === 'new-dir' || v.includes('/')) setCollapsed((c) => { const n = new Set(c); parentOf(path).split('/').forEach((_, i, a) => n.delete(a.slice(0, i + 1).join('/'))); return n; });
+      expand(ancestors(path));
+      setSel([path]);
     }
   };
   const startNew = (kind: 'new-file' | 'new-dir', parent: string) => {
-    if (parent) setCollapsed((c) => { const n = new Set(c); n.delete(parent); return n; });
+    if (parent) expand([parent, ...ancestors(parent)]);
     setEdit({ kind, parent });
   };
+  const move = (from: string[], toDir: string) => {
+    const moves = from.filter((p) => p !== toDir && !toDir.startsWith(p + '/') && parentOf(p) !== toDir);
+    if (!moves.length) return;
+    void run(async () => {
+      for (const p of moves) await useStore.getState().renamePath(p, join(toDir, p.split('/').pop()!));
+    });
+    expand([toDir, ...ancestors(toDir)]);
+    setSel(moves.map((p) => join(toDir, p.split('/').pop()!)));
+  };
+  const reveal = (path: string | null) => {
+    if (!path || !tree.includes(path)) return;
+    expand(ancestors(path));
+    setSel([path]);
+    requestAnimationFrame(() => treeRef.current?.querySelector(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'nearest' }));
+  };
 
-  useEffect(() => {
-    const onRename = (e: Event) => setEdit({ kind: 'rename', path: (e as CustomEvent<string>).detail });
-    window.addEventListener('vx-rename', onRename);
-    return () => window.removeEventListener('vx-rename', onRename);
-  }, []);
+  // Follow the active tab, as most editors do.
+  useEffect(() => { if (active) reveal(active); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!menu) return;
@@ -90,7 +137,87 @@ export function Explorer() {
     return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('blur', close); };
   }, [menu]);
 
-  const rowProps = { collapsed, setCollapsed, edit, commit, cancel: () => setEdit(null), onMenu: (e: React.MouseEvent, node: TreeNode) => { e.preventDefault(); setConfirmDel(null); setMenu({ x: e.clientX, y: e.clientY, node }); } };
+  // Files created or changed outside veeria (terminal, git) show up when the window regains focus.
+  useEffect(() => {
+    const onFocus = () => { void useStore.getState().loadTree(); void useStore.getState().checkDisk(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  const click = (e: React.MouseEvent, n: TreeNode) => {
+    if (e.metaKey || e.ctrlKey) {
+      setSel((s) => (s.includes(n.path) ? s.filter((x) => x !== n.path) : [...s, n.path]));
+      setAnchor(n.path);
+      return;
+    }
+    if (e.shiftKey && anchor) {
+      const a = visible.findIndex((x) => x.path === anchor);
+      const b = visible.findIndex((x) => x.path === n.path);
+      if (a >= 0 && b >= 0) { setSel(visible.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.path)); return; }
+    }
+    setSel([n.path]);
+    setAnchor(n.path);
+    if (n.file) useStore.getState().open(n.path);
+    else setCollapsed((c) => { const s = new Set(c); if (s.has(n.path)) s.delete(n.path); else s.add(n.path); return s; });
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (edit || e.target !== treeRef.current) return;
+    const cur = sel[sel.length - 1];
+    const i = visible.findIndex((x) => x.path === cur);
+    const node = visible[i];
+    const go = (j: number) => {
+      const n = visible[Math.max(0, Math.min(visible.length - 1, j))];
+      if (!n) return;
+      if (e.shiftKey && anchor) {
+        const a = visible.findIndex((x) => x.path === anchor);
+        const k = visible.indexOf(n);
+        setSel(visible.slice(Math.min(a, k), Math.max(a, k) + 1).map((x) => x.path));
+      } else { setSel([n.path]); setAnchor(n.path); }
+      treeRef.current?.querySelector(`[data-path="${CSS.escape(n.path)}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); go(i < 0 ? 0 : i - 1); }
+    else if (e.key === 'ArrowRight' && node && !node.file) { e.preventDefault(); if (collapsed.has(node.path)) expand([node.path]); else go(i + 1); }
+    else if (e.key === 'ArrowLeft' && node) {
+      e.preventDefault();
+      if (!node.file && !collapsed.has(node.path)) setCollapsed((c) => new Set(c).add(node.path));
+      else { const p = parentOf(node.path); if (p) { setSel([p]); setAnchor(p); } }
+    } else if (e.key === 'Enter' && node) { e.preventDefault(); if (node.file) useStore.getState().open(node.path); else click({} as React.MouseEvent, node); }
+    else if (e.key === 'F2' && node) { e.preventDefault(); setEdit({ kind: 'rename', path: node.path }); }
+    else if ((e.key === 'Backspace' && (e.metaKey || e.ctrlKey)) || e.key === 'Delete') { if (sel.length) { e.preventDefault(); const r = treeRef.current!.querySelector(`[data-path="${CSS.escape(cur)}"]`)?.getBoundingClientRect(); setConfirmDel(sel); setMenu({ x: (r?.left ?? 80) + 40, y: (r?.bottom ?? 120), node: null }); } }
+    else if (e.key === 'Escape') setSel([]);
+    else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setSel(visible.map((x) => x.path)); }
+  };
+
+  const rowProps = {
+    collapsed, sel, edit, commit, dropTo,
+    cancel: () => { setEdit(null); treeRef.current?.focus(); },
+    onClick: click,
+    onMenu: (e: React.MouseEvent, node: TreeNode) => { e.preventDefault(); setConfirmDel(null); if (!sel.includes(node.path)) setSel([node.path]); setMenu({ x: e.clientX, y: e.clientY, node }); },
+    onDrag: (e: React.DragEvent, node: TreeNode) => {
+      const paths = sel.includes(node.path) ? sel : [node.path];
+      if (!sel.includes(node.path)) setSel([node.path]);
+      e.dataTransfer.setData('application/x-veeria-paths', JSON.stringify(paths));
+      e.dataTransfer.setData('text/plain', paths.join('\n'));
+      e.dataTransfer.effectAllowed = 'move';
+    },
+    onDragOver: (e: React.DragEvent, node: TreeNode) => {
+      if (!e.dataTransfer.types.includes('application/x-veeria-paths')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTo(node.file ? parentOf(node.path) : node.path);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const raw = e.dataTransfer.getData('application/x-veeria-paths');
+      const to = dropTo;
+      setDropTo(null);
+      if (raw && to != null) move(JSON.parse(raw), to);
+    },
+  };
+  const targets = menu?.node && sel.includes(menu.node.path) && sel.length > 1 ? sel : menu?.node ? [menu.node.path] : [];
 
   return (
     <>
@@ -99,60 +226,93 @@ export function Explorer() {
         <span style={{ flex: 1 }} />
         <button className="btn ghost icon xs" title="New file" aria-label="New file" onClick={() => startNew('new-file', here())}><Icon name="plus" size={14} /></button>
         <button className="btn ghost icon xs" title="New folder" aria-label="New folder" onClick={() => startNew('new-dir', here())}><Icon name="folder" size={14} /></button>
-        <button className="btn ghost icon xs" title="Refresh" aria-label="Refresh" onClick={() => void run(() => useStore.getState().loadTree())}><Icon name="undo" size={13} /></button>
-        <button className="btn ghost icon xs" title="Collapse folders" aria-label="Collapse folders" onClick={() => setCollapsed(new Set(dirs.length ? dirs : nodes.filter((n) => !n.file).map((n) => n.path)))}><Icon name="chevd" size={14} /></button>
+        <button className="btn ghost icon xs" title="Reveal active file" aria-label="Reveal active file" onClick={() => reveal(active)}><Icon name="target" size={13} /></button>
+        <button className="btn ghost icon xs" title="Refresh" aria-label="Refresh" onClick={() => void run(async () => { await useStore.getState().loadTree(); await useStore.getState().checkDisk(); })}><Icon name="undo" size={13} /></button>
+        <button className="btn ghost icon xs" title="Collapse folders" aria-label="Collapse folders" onClick={() => setCollapsed(new Set(visible.filter((n) => !n.file).map((n) => n.path).concat(dirs)))}><Icon name="chevd" size={14} /></button>
       </div>
       {err && <div className="vx-explorer-err" onClick={() => setErr(null)}>{err}</div>}
-      <div className="vx-tree" role="tree" onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, node: null }); } }}>
-        {edit && edit.kind !== 'rename' && edit.parent === '' && <NewRow depth={0} dir={edit.kind === 'new-dir'} commit={commit} cancel={() => setEdit(null)} />}
+      <div
+        ref={treeRef}
+        className={`vx-tree ${dropTo === '' ? 'drop' : ''}`}
+        role="tree"
+        aria-multiselectable
+        tabIndex={0}
+        onKeyDown={onKey}
+        onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setSel([]); setMenu({ x: e.clientX, y: e.clientY, node: null }); } }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-veeria-paths')) { e.preventDefault(); setDropTo(''); } }}
+        onDragLeave={(e) => { if (e.target === e.currentTarget) setDropTo(null); }}
+        onDrop={rowProps.onDrop}
+        onClick={(e) => { if (e.target === e.currentTarget) setSel([]); }}
+      >
+        {edit && edit.kind !== 'rename' && edit.parent === '' && <NewRow depth={0} dir={edit.kind === 'new-dir'} commit={commit} cancel={rowProps.cancel} />}
         {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} {...rowProps} />)}
       </div>
       {menu && (
-        <div className="vx-menu card" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} role="menu">
+        <div className="vx-menu card" style={{ left: Math.min(menu.x, window.innerWidth - 290), top: Math.min(menu.y, window.innerHeight - 320) }} onPointerDown={(e) => e.stopPropagation()} role="menu">
           {confirmDel ? (
             <>
-              <div className="vx-menu-note">Delete <span className="mono">{confirmDel.split('/').pop()}</span>{dirs.includes(confirmDel) ? ' and everything in it' : ''}? It goes to git history only if committed.</div>
-              <button className="vx-menu-item danger" onClick={() => { const p = confirmDel; setMenu(null); setConfirmDel(null); void run(() => useStore.getState().deletePath(p)); }}>Delete</button>
-              <button className="vx-menu-item" onClick={() => setConfirmDel(null)}>Cancel</button>
+              <div className="vx-menu-note">
+                Delete {confirmDel.length > 1 ? `${confirmDel.length} items` : <span className="mono">{confirmDel[0].split('/').pop()}</span>}
+                {confirmDel.some(isDir) ? ' and everything inside' : ''}? It goes to the Trash.
+              </div>
+              <button className="vx-menu-item danger" autoFocus onClick={() => { const ps = confirmDel; setMenu(null); setConfirmDel(null); setSel([]); void run(async () => { for (const p of ps) await useStore.getState().deletePath(p); }); treeRef.current?.focus(); }}>Delete</button>
+              <button className="vx-menu-item" onClick={() => { setConfirmDel(null); setMenu(null); treeRef.current?.focus(); }}>Cancel</button>
             </>
-          ) : (
-            <>
-              {(() => {
-                const n = menu.node;
-                const dir = n ? (n.file ? parentOf(n.path) : n.path) : '';
-                const item = (label: string, fn: () => void, hint?: string) => (
-                  <button className="vx-menu-item" role="menuitem" onClick={() => { setMenu(null); fn(); }}>{label}{hint && <span className="muted mono">{hint}</span>}</button>
-                );
-                return (
-                  <>
-                    {n?.file && item('Open', () => useStore.getState().open(n.path))}
-                    {item('New file', () => startNew('new-file', dir))}
-                    {item('New folder', () => startNew('new-dir', dir))}
-                    {n && <div className="vx-menu-sep" />}
-                    {n && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
-                    {n && item('Copy path', () => void navigator.clipboard.writeText(join(useStore.getState().project?.rootPath ?? '', n.path)))}
-                    {n && item('Copy relative path', () => void navigator.clipboard.writeText(n.path))}
-                    {n && n.file && item('Ask lumi about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
-                    {n && <div className="vx-menu-sep" />}
-                    {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(n.path)}>Delete</button>}
-                  </>
-                );
-              })()}
-            </>
-          )}
+          ) : (() => {
+            const n = menu.node;
+            const dir = n ? (n.file ? parentOf(n.path) : n.path) : '';
+            const item = (label: string, fn: () => void, hint?: string) => (
+              <button className="vx-menu-item" role="menuitem" onClick={() => { setMenu(null); fn(); }}>{label}{hint && <span className="muted mono">{hint}</span>}</button>
+            );
+            const root = useStore.getState().project?.rootPath ?? '';
+            return (
+              <>
+                {n?.file && targets.length === 1 && item('Open', () => useStore.getState().open(n.path), '↵')}
+                {item('New file', () => startNew('new-file', dir))}
+                {item('New folder', () => startNew('new-dir', dir))}
+                {n && <div className="vx-menu-sep" />}
+                {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
+                {n?.file && targets.length === 1 && item('Duplicate', () => {
+                  const base = n.name.replace(/(\.[^.]+)?$/, ' copy$1');
+                  const st = useStore.getState();
+                  const text = st.files[n.path];
+                  void run(async () => {
+                    const body = text ?? (st.core ? ((await (await import('../core/bridge')).call('fs_read', { path: n.path })) as string) : '');
+                    await st.createPath(join(dir, base), false);
+                    st.setFile(join(dir, base), body);
+                    await st.saveFile(join(dir, base));
+                  });
+                })}
+                {n && item(targets.length > 1 ? `Copy ${targets.length} paths` : 'Copy path', () => void navigator.clipboard.writeText(targets.map((p) => join(root, p)).join('\n')))}
+                {n && item(targets.length > 1 ? `Copy ${targets.length} relative paths` : 'Copy relative path', () => void navigator.clipboard.writeText(targets.join('\n')))}
+                {n && item('Open in terminal', () => openTerminalAt(n.file ? parentOf(n.path) : n.path))}
+                {n?.file && targets.length === 1 && item('Ask lumi about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
+                {n && <div className="vx-menu-sep" />}
+                {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(targets)}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">⌘⌫</span></button>}
+              </>
+            );
+          })()}
         </div>
       )}
     </>
   );
 }
 
+function openTerminalAt(rel: string) {
+  const st = useStore.getState();
+  st.setTerm(true);
+  window.dispatchEvent(new CustomEvent('vx-terminal-run', { detail: `cd ${JSON.stringify(join(st.project?.rootPath ?? '.', rel))}\r` }));
+}
+
 type RowProps = {
-  node: TreeNode; depth: number; collapsed: Set<string>; setCollapsed: (f: (c: Set<string>) => Set<string>) => void;
-  edit: Edit | null; commit: (v: string) => void; cancel: () => void; onMenu: (e: React.MouseEvent, n: TreeNode) => void;
+  node: TreeNode; depth: number; collapsed: Set<string>; sel: string[]; dropTo: string | null;
+  edit: Edit | null; commit: (v: string) => void; cancel: () => void;
+  onClick: (e: React.MouseEvent, n: TreeNode) => void; onMenu: (e: React.MouseEvent, n: TreeNode) => void;
+  onDrag: (e: React.DragEvent, n: TreeNode) => void; onDragOver: (e: React.DragEvent, n: TreeNode) => void; onDrop: (e: React.DragEvent) => void;
 };
 
 function TreeRow(p: RowProps) {
-  const { node, depth, collapsed, setCollapsed, edit, commit, cancel, onMenu } = p;
+  const { node, depth, collapsed, sel, edit, commit, cancel, dropTo } = p;
   const active = useStore((s) => s.active === node.path);
   const dirty = useStore((s) => node.file && s.files[node.path] != null && s.saved[node.path] != null && s.files[node.path] !== s.saved[node.path]);
   const badgeKey = useStore((s) => {
@@ -175,16 +335,24 @@ function TreeRow(p: RowProps) {
   });
   const nameColor = gitMark && gitMark !== 'dir' ? GIT_COLOR[gitMark] : undefined;
   const renaming = edit?.kind === 'rename' && edit.path === node.path;
+  const selected = sel.includes(node.path);
   const pad = { paddingLeft: 8 + depth * 14 };
+  const common = {
+    'data-path': node.path,
+    draggable: !renaming,
+    onDragStart: (e: React.DragEvent) => p.onDrag(e, node),
+    onDragOver: (e: React.DragEvent) => p.onDragOver(e, node),
+    onDrop: p.onDrop,
+    onClick: (e: React.MouseEvent) => p.onClick(e, node),
+    onContextMenu: (e: React.MouseEvent) => p.onMenu(e, node),
+  };
 
   if (!node.file) {
     const open = !collapsed.has(node.path);
-    const toggle = () => setCollapsed((c) => { const n = new Set(c); if (n.has(node.path)) n.delete(node.path); else n.add(node.path); return n; });
     return (
-      <>
+      <div className={dropTo === node.path ? 'vx-tree-drop' : undefined}>
         {renaming ? <NewRow depth={depth} dir initial={node.name} commit={commit} cancel={cancel} /> : (
-          <div role="treeitem" aria-expanded={open} tabIndex={0} className="vx-tree-row dir" style={pad} onClick={toggle} onContextMenu={(e) => onMenu(e, node)}
-            onKeyDown={(e) => { if (e.key === 'F2') onF2(node, p); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}>
+          <div role="treeitem" aria-expanded={open} aria-selected={selected} className={`vx-tree-row dir ${selected ? 'sel' : ''}`} style={pad} {...common}>
             <span className="vx-tree-chev" style={{ transform: open ? 'rotate(90deg)' : 'none' }}><Icon name="chev" size={11} /></span>
             <Icon name="folder" size={14} color="var(--text-3)" />
             <span className="vx-ellipsis">{node.name}</span>
@@ -193,31 +361,21 @@ function TreeRow(p: RowProps) {
         )}
         {open && edit && edit.kind !== 'rename' && edit.parent === node.path && <NewRow depth={depth + 1} dir={edit.kind === 'new-dir'} commit={commit} cancel={cancel} />}
         {open && node.children.map((c) => <TreeRow key={c.path} {...p} node={c} depth={depth + 1} />)}
-      </>
+      </div>
     );
   }
   if (renaming) return <NewRow depth={depth} dir={false} initial={node.name} commit={commit} cancel={cancel} />;
+  const fi = fileIcon(node.name);
   return (
-    <div
-      role="treeitem"
-      tabIndex={0}
-      className={`vx-tree-row ${active ? 'on' : ''}`}
-      style={pad}
-      onClick={() => useStore.getState().open(node.path)}
-      onContextMenu={(e) => onMenu(e, node)}
-      onKeyDown={(e) => { if (e.key === 'Enter') useStore.getState().open(node.path); if (e.key === 'F2') onF2(node, p); }}
-    >
+    <div role="treeitem" aria-selected={selected} className={`vx-tree-row ${active ? 'on' : ''} ${selected ? 'sel' : ''}`} style={pad} {...common}>
       <span className="vx-tree-chev" />
-      <Icon name="files" size={14} color="var(--text-3)" />
+      <Icon name={fi.icon} size={14} color={fi.color} />
       <span className="vx-ellipsis" style={nameColor ? { color: nameColor } : undefined}>{node.name}</span>
-      {badge ? <span className="vx-tree-badge" style={{ color: badge.c }}>{badge.t}</span> : dirty ? <span className="vx-tab-dot unsaved" style={{ marginLeft: 'auto' }} title="Unsaved changes" /> : gitMark && gitMark !== 'dir' && <span className="vx-tree-badge" style={{ color: nameColor }}>{gitMark === '?' ? 'U' : gitMark}</span>}
+      {badge ? <span className="vx-tree-badge" style={{ color: badge.c }}>{badge.t}</span>
+        : dirty ? <span className="vx-tab-dot unsaved" style={{ marginLeft: 'auto' }} title="Unsaved changes" />
+        : gitMark && gitMark !== 'dir' && <span className="vx-tree-badge" style={{ color: nameColor }}>{gitMark === '?' ? 'U' : gitMark}</span>}
     </div>
   );
-}
-
-// F2 renames through the same inline row; RowProps carries no setter, so a custom event reaches Explorer.
-function onF2(node: TreeNode, _p: RowProps) {
-  window.dispatchEvent(new CustomEvent('vx-rename', { detail: node.path }));
 }
 
 function NewRow({ depth, dir, initial = '', commit, cancel }: { depth: number; dir: boolean; initial?: string; commit: (v: string) => void; cancel: () => void }) {
@@ -237,7 +395,7 @@ function NewRow({ depth, dir, initial = '', commit, cancel }: { depth: number; d
   return (
     <div className="vx-tree-row editing" style={{ paddingLeft: 8 + depth * 14 }}>
       <span className="vx-tree-chev" />
-      <Icon name={dir ? 'folder' : 'files'} size={14} color="var(--text-3)" />
+      <Icon name={dir ? 'folder' : fileIcon(initial || 'x').icon} size={14} color="var(--text-3)" />
       <input
         ref={ref}
         defaultValue={initial}

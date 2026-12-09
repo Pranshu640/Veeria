@@ -31,6 +31,13 @@ const P: Record<string, ReactElement> = {
   coach: <><path d="M4 18l4-4 3 3 7-7" /><path d="M14 10h4v4" /></>,
   close: <path d="M7 7l10 10M17 7L7 17" />,
   grip: <path d="M10 6v12M14 6v12" />,
+  'file-code': <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M10 12l-2 2 2 2M14 12l2 2-2 2" /></>,
+  'file-text': <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h4" /></>,
+  'file-data': <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M10 12c-1 0-1 .8-1 1.5s-.5 1-1 1c.5 0 1 .3 1 1s0 1.5 1 1.5M14 12c1 0 1 .8 1 1.5s.5 1 1 1c-.5 0-1 .3-1 1s0 1.5-1 1.5" /></>,
+  'file-style': <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M10 12l-1 6M14 12l-1 6M8.5 14h6M8 16h6" /></>,
+  'file-image': <><rect x="4" y="4" width="16" height="16" rx="2" /><circle cx="9" cy="9" r="1.5" /><path d="M20 15l-5-5-9 9" /></>,
+  'file-config': <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><circle cx="12" cy="15" r="2" /><path d="M12 11.5v1M12 17.5v1M8.5 15h1M14.5 15h1" /></>,
+  target: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /></>,
 };
 
 export type IconName = keyof typeof P;

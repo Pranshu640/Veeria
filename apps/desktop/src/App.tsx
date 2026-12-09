@@ -69,8 +69,10 @@ function EditorHeader() {
   const active = useStore((s) => s.active);
   const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
   const total = useStore((s) => s.plan?.steps.length ?? 0);
+  const conflict = useStore((s) => (s.active ? s.conflicts[s.active] : undefined));
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
   if (!active || isViewTab(active)) return null;
+  if (conflict != null) return <ConflictBar path={active} />;
   const crumbs = active.split('/');
   const here = step && step.file === active;
   return (
@@ -91,6 +93,18 @@ function EditorHeader() {
           <Icon name="coach" size={12} /> coach mode · you write, lumi checks
         </span>
       )}
+    </div>
+  );
+}
+
+function ConflictBar({ path }: { path: string }) {
+  return (
+    <div className="vx-crumbs step vx-conflict">
+      <Icon name="ask" size={13} />
+      <span><span className="mono">{path.split('/').pop()}</span> changed on disk while you had unsaved edits.</span>
+      <span style={{ flex: 1 }} />
+      <button className="btn sm" onClick={() => useStore.getState().resolveConflict(path, 'disk')}>Load the disk version</button>
+      <button className="btn primary sm" onClick={() => useStore.getState().resolveConflict(path, 'mine')}>Keep mine</button>
     </div>
   );
 }
