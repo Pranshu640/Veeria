@@ -8,9 +8,30 @@ export function useGlobalKeys() {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === 'k') {
+      // ⌘K and ⌘⇧P: commands. ⌘P: files. ⌘⇧O: symbols here. ⌃G: go to line.
+      if (mod && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
         e.preventDefault();
-        st.setPalette(!st.paletteOpen);
+        st.setPalette(!st.paletteOpen, '>');
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        st.setPalette(true, '');
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        st.setPalette(true, '@');
+        return;
+      }
+      if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        st.setPalette(true, ':');
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'w' && st.active) {
+        e.preventDefault();
+        st.closeTab(st.active);
         return;
       }
       if (mod && e.key.toLowerCase() === 'j') {

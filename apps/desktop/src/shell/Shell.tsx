@@ -45,7 +45,7 @@ export function TitleBar() {
       <button className="btn ghost icon sm" aria-label="Switch theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
-      <button className="vx-kbd-btn mono" onClick={() => setPalette(true)} aria-label="Open command palette">
+      <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label="Open command palette">
         ⌘K
       </button>
     </header>
