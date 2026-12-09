@@ -1,0 +1,272 @@
+//! Turning a proposed file into reviewable hunks, classifying the tool-proven
+//! mechanical ones, and applying decisions back into file text.
+
+use similar::{DiffOp, TextDiff};
+use std::collections::HashSet;
+use veeria_protocol::{HunkDecision, LineRange};
+
+/// A raw change between two versions of a file, before annotation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawHunk {
+    /// 1-based inclusive range in `before`. Insertions have end = start - 1.
+    pub range: LineRange,
+    pub old_text: String,
+    pub new_text: String,
+    /// 1-based line in `after` where new_text starts (for symbol lookup).
+    pub new_start: u32,
+    pub new_len: u32,
+}
+
+fn split_lines(s: &str) -> Vec<&str> {
+    // Keep it simple and stable: lines without terminators.
+    s.split_inclusive('\n').map(|l| l.strip_suffix('\n').unwrap_or(l)).collect()
+}
+
+/// Line-level hunks between `before` and `after`. Changes separated by fewer than
+/// `merge_gap` unchanged lines are merged into one hunk.
+pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
+    let a = split_lines(before);
+    let b = split_lines(after);
+    let diff = TextDiff::configure().algorithm(similar::Algorithm::Patience).diff_slices(&a, &b);
+    let mut out: Vec<RawHunk> = vec![];
+    let mut cur: Option<(usize, usize, usize, usize)> = None; // old_start, old_end(excl), new_start, new_end(excl)
+    let flush = |c: (usize, usize, usize, usize), out: &mut Vec<RawHunk>| {
+        let (os, oe, ns, ne) = c;
+        out.push(RawHunk {
+            range: LineRange { start: os as u32 + 1, end: oe as u32 },
+            old_text: a[os..oe].join("\n"),
+            new_text: b[ns..ne].join("\n"),
+            new_start: ns as u32 + 1,
+            new_len: (ne - ns) as u32,
+        });
+    };
+    for op in diff.ops() {
+        match *op {
+            DiffOp::Equal { old_index, len, .. } => {
+                // A single blank/brace line between two edits does not split a hunk.
+                let trivial = len == 1 && a[old_index].trim().chars().all(|c| !c.is_alphanumeric());
+                if let Some(c) = cur.take() {
+                    if trivial {
+                        cur = Some(c);
+                        continue;
+                    }
+                    flush(c, &mut out);
+                }
+            }
+            DiffOp::Delete { old_index, old_len, new_index } => extend(&mut cur, old_index, old_len, new_index, 0),
+            DiffOp::Insert { old_index, new_index, new_len } => extend(&mut cur, old_index, 0, new_index, new_len),
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => extend(&mut cur, old_index, old_len, new_index, new_len),
+        }
+    }
+    if let Some(c) = cur {
+        flush(c, &mut out);
+    }
+    out
+}
+
+fn extend(cur: &mut Option<(usize, usize, usize, usize)>, oi: usize, ol: usize, ni: usize, nl: usize) {
+    match cur {
+        Some(c) => {
+            c.1 = c.1.max(oi + ol);
+            c.3 = c.3.max(ni + nl);
+        }
+        None => *cur = Some((oi, oi + ol, ni, ni + nl)),
+    }
+}
+
+/// Why a hunk is mechanical, if a tool can prove it does not change behaviour.
+/// `indent_matters` is true for languages where leading whitespace is syntax (Python).
+pub fn mechanical_reason(h: &RawHunk, before: &str, after: &str, indent_matters: bool) -> Option<&'static str> {
+    let norm = |s: &str| tokens(s, indent_matters);
+    if norm(&h.old_text) == norm(&h.new_text) {
+        return Some("whitespace and formatting only");
+    }
+    // Import reordering (possibly mixed with formatting): the file's import set is
+    // unchanged and the non-import code differs only in whitespace.
+    let imports = |s: &str| -> HashSet<String> { s.lines().filter(|l| is_import(l)).map(|l| l.trim().to_string()).collect() };
+    let code = |s: &str| -> String { norm(&s.lines().filter(|l| !is_import(l)).collect::<Vec<_>>().join("\n")) };
+    let touches_imports = h.old_text.lines().chain(h.new_text.lines()).any(is_import);
+    if touches_imports && code(&h.old_text) == code(&h.new_text) && imports(before) == imports(after) {
+        return Some("import order only");
+    }
+    None
+}
+
+/// Token stream of code, ignoring whitespace between tokens. With `indent_matters`,
+/// each non-blank line's indentation width is kept as a token.
+fn tokens(s: &str, indent_matters: bool) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r#"[A-Za-z0-9_$]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S"#).unwrap());
+    let mut out = String::new();
+    for line in s.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if indent_matters {
+            out.push_str(&format!("<{}>", line.len() - line.trim_start().len()));
+        }
+        for m in re.find_iter(line) {
+            out.push_str(m.as_str());
+            out.push('\u{1}');
+        }
+    }
+    out
+}
+
+fn is_import(l: &str) -> bool {
+    let t = l.trim_start();
+    t.starts_with("import ") || t.starts_with("from ") && t.contains(" import ") || t.starts_with("use ") && t.ends_with(';')
+        || t.starts_with("const ") && t.contains("= require(")
+}
+
+/// A hunk decision as needed to rebuild the file.
+pub struct Decided<'a> {
+    pub range: &'a LineRange,
+    pub old_text: &'a str,
+    pub new_text: &'a str,
+    pub decision: HunkDecision,
+    pub user_text: Option<&'a str>,
+}
+
+/// Rebuilds the file from `before` and decided hunks. Rejected and pending hunks keep
+/// the old text; accepted take the proposal; edited take the person's text.
+pub fn apply(before: &str, hunks: &[Decided]) -> String {
+    let lines = split_lines(before);
+    let trailing_newline = before.ends_with('\n') || before.is_empty();
+    let mut sorted: Vec<&Decided> = hunks.iter().collect();
+    sorted.sort_by_key(|h| (h.range.start, h.range.end));
+    let mut out: Vec<String> = vec![];
+    let mut i = 0usize; // 0-based index into lines
+    for h in sorted {
+        let start = (h.range.start as usize).saturating_sub(1);
+        while i < start && i < lines.len() {
+            out.push(lines[i].to_string());
+            i += 1;
+        }
+        let replacement = match h.decision {
+            HunkDecision::Accepted => Some(h.new_text),
+            HunkDecision::Edited => Some(h.user_text.unwrap_or(h.new_text)),
+            HunkDecision::Rejected | HunkDecision::Pending => None,
+        };
+        let old_len = (h.range.end + 1).saturating_sub(h.range.start) as usize;
+        match replacement {
+            Some(t) => {
+                if !t.is_empty() {
+                    out.extend(split_lines(t).into_iter().map(String::from));
+                }
+                i += old_len;
+            }
+            None => {
+                for _ in 0..old_len {
+                    if i < lines.len() {
+                        out.push(lines[i].to_string());
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    while i < lines.len() {
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    let mut s = out.join("\n");
+    if trailing_newline && !s.is_empty() {
+        s.push('\n');
+    }
+    s
+}
+
+/// Applies search/replace edits (OpenCode-style) to text. Each old string must match
+/// exactly once unless replace_all is set.
+pub fn apply_edits(text: &str, edits: &[(String, String, bool)]) -> Result<String, String> {
+    let mut s = text.to_string();
+    for (n, (old, new, all)) in edits.iter().enumerate() {
+        if old.is_empty() {
+            if s.is_empty() {
+                s = new.clone();
+                continue;
+            }
+            return Err(format!("edit {}: oldString is empty but the file is not; use content for a whole new file", n + 1));
+        }
+        let count = s.matches(old.as_str()).count();
+        match (count, all) {
+            (0, _) => return Err(format!("edit {}: oldString was not found in the file; re-read the file and copy it exactly", n + 1)),
+            (1, _) | (_, true) => s = s.replace(old.as_str(), new),
+            _ => return Err(format!("edit {}: oldString matches {count} places; include more surrounding lines", n + 1)),
+        }
+    }
+    Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hunks_and_apply_roundtrip() {
+        let before = "a\nb\nc\nd\ne\nf\ng\n";
+        let after = "a\nB\nc\nd\ne\nf2\nf3\ng\nh\n";
+        let hs = compute(before, after);
+        assert_eq!(hs.len(), 3, "{hs:#?}");
+        assert_eq!(hs[0].range, LineRange { start: 2, end: 2 });
+        assert_eq!(hs[1].old_text, "f");
+        assert_eq!(hs[1].new_text, "f2\nf3");
+        assert_eq!(hs[2].range, LineRange { start: 8, end: 7 }); // insertion at end
+        let decided: Vec<Decided> = hs
+            .iter()
+            .map(|h| Decided { range: &h.range, old_text: &h.old_text, new_text: &h.new_text, decision: HunkDecision::Accepted, user_text: None })
+            .collect();
+        assert_eq!(apply(before, &decided), after);
+        // Reject the middle one, edit the last.
+        let decided = vec![
+            Decided { range: &hs[0].range, old_text: &hs[0].old_text, new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None },
+            Decided { range: &hs[1].range, old_text: &hs[1].old_text, new_text: &hs[1].new_text, decision: HunkDecision::Rejected, user_text: None },
+            Decided { range: &hs[2].range, old_text: &hs[2].old_text, new_text: &hs[2].new_text, decision: HunkDecision::Edited, user_text: Some("H") },
+        ];
+        assert_eq!(apply(before, &decided), "a\nB\nc\nd\ne\nf\ng\nH\n");
+    }
+
+    #[test]
+    fn new_file_is_one_insertion() {
+        let hs = compute("", "x\ny\n");
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].range, LineRange { start: 1, end: 0 });
+        let d = [Decided { range: &hs[0].range, old_text: "", new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None }];
+        assert_eq!(apply("", &d), "x\ny\n");
+    }
+
+    #[test]
+    fn deletion_applies() {
+        let before = "a\nb\nc\n";
+        let hs = compute(before, "a\nc\n");
+        let d = [Decided { range: &hs[0].range, old_text: &hs[0].old_text, new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None }];
+        assert_eq!(apply(before, &d), "a\nc\n");
+    }
+
+    #[test]
+    fn mechanical_detection() {
+        let before = "import b from 'b'\nimport a from 'a'\nfunction f(){return 1}\n";
+        let after = "import a from 'a'\nimport b from 'b'\nfunction f() {\n  return 1\n}\n";
+        let hs = compute(before, after);
+        let reasons: Vec<_> = hs.iter().map(|h| mechanical_reason(h, before, after, false)).collect();
+        assert!(reasons.iter().all(|r| r.is_some()), "{hs:#?} {reasons:?}");
+        let real = compute("x = 1\n", "x = 2\n");
+        assert_eq!(mechanical_reason(&real[0], "x = 1\n", "x = 2\n", true), None);
+        // Python indentation is syntax: re-indenting is not mechanical.
+        let (b, a) = ("if x:\n    y()\nz()\n", "if x:\n    y()\n    z()\n");
+        let hs = compute(b, a);
+        assert_eq!(mechanical_reason(&hs[0], b, a, true), None);
+        // Strings keep their inner spaces.
+        let (b, a) = ("s = 'a b'\n", "s = 'ab'\n");
+        assert_eq!(mechanical_reason(&compute(b, a)[0], b, a, false), None);
+    }
+
+    #[test]
+    fn search_replace_edits() {
+        let t = "def f():\n    return 1\n";
+        assert_eq!(apply_edits(t, &[("return 1".into(), "return 2".into(), false)]).unwrap(), "def f():\n    return 2\n");
+        assert!(apply_edits(t, &[("nope".into(), "x".into(), false)]).is_err());
+    }
+}
