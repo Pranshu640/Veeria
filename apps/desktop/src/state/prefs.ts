@@ -11,6 +11,13 @@ export interface Prefs {
   wordWrap: boolean;
   minimap: boolean;
   terminalFontSize: number;
+  /** First-run onboarding finished or skipped. */
+  onboarded: boolean;
+  /** How much to review, chosen in onboarding; applied once to each project that has no choice yet. */
+  reviewStyle: 'balanced' | 'careful' | 'everything-shown';
+  explanationDepth: 'brief' | 'detailed';
+  /** Show lumi's first-task tips in the agent panel. */
+  tips: boolean;
 }
 
 const KEY = 'veeria.prefs';
@@ -21,6 +28,10 @@ export const DEFAULT_PREFS: Prefs = {
   wordWrap: false,
   minimap: false,
   terminalFontSize: 12.5,
+  onboarded: false,
+  reviewStyle: 'balanced',
+  explanationDepth: 'brief',
+  tips: true,
 };
 
 function load(): Prefs {
@@ -49,15 +60,16 @@ export const usePrefs = create<PrefsState>((set, get) => ({
     if (key === 'themeMode') applyTheme();
   },
   reset() {
-    set(DEFAULT_PREFS);
+    // Resetting appearance should not bring onboarding back.
+    set({ ...DEFAULT_PREFS, onboarded: get().onboarded });
     persist(get());
     applyTheme();
   },
 }));
 
 function persist(p: Prefs) {
-  const { themeMode, editorFontSize, wordWrap, minimap, terminalFontSize } = p;
-  localStorage.setItem(KEY, JSON.stringify({ themeMode, editorFontSize, wordWrap, minimap, terminalFontSize }));
+  const out = Object.fromEntries((Object.keys(DEFAULT_PREFS) as (keyof Prefs)[]).map((k) => [k, p[k]]));
+  localStorage.setItem(KEY, JSON.stringify(out));
 }
 
 const media = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;

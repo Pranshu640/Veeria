@@ -499,3 +499,41 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-q-error { color: var(--removed); font-size: 12px; margin: 0; }
 .vx-q-tally { font-size: 12px; }
 .vx-composer-gate { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent-text); padding: 0 2px 6px; }
+.vx-onb { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+.vx-onb-scene { width: 40%; max-width: 560px; flex: none; position: relative; background: #2B3A67; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; }
+.vx-onb-stars { position: absolute; inset: 0; background-image: radial-gradient(1.5px 1.5px at 12% 18%, #FFF1C2 99%, transparent), radial-gradient(1px 1px at 32% 8%, #FFF1C2 99%, transparent), radial-gradient(1.5px 1.5px at 58% 22%, #FFF1C2 99%, transparent), radial-gradient(1px 1px at 76% 12%, #FFF1C2 99%, transparent), radial-gradient(1px 1px at 88% 30%, #FFF1C2 99%, transparent), radial-gradient(1px 1px at 22% 38%, #FFF1C2 99%, transparent); opacity: 0.7; }
+.vx-onb-desk { position: relative; display: flex; align-items: flex-end; gap: 12px; padding: 0 48px; margin-bottom: 30%; border-bottom: 6px solid #1B2547; }
+.vx-onb-step { position: absolute; left: 32px; bottom: 28px; font-size: 15px; color: #FFF1C2; }
+.vx-onb-main { flex: 1; min-width: 0; overflow: auto; padding: 64px 80px; display: flex; flex-direction: column; gap: 24px; max-width: 760px; }
+.vx-onb-main h1 { margin: 0; font-size: 34px; line-height: 1.15; }
+.vx-onb-hi { display: flex; align-items: center; gap: 16px; }
+.vx-onb-hi-name { font-size: 15px; color: var(--moss, #3E7C5A); }
+.vx-onb-opts, .vx-onb-starts, .vx-onb-models { display: flex; flex-direction: column; gap: 12px; }
+.vx-onb-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--card); text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.vx-onb-opt.on { border: 2px solid var(--text); padding: 11px 15px; }
+.vx-onb-opt > span:last-child { display: flex; flex-direction: column; gap: 4px; }
+.vx-onb-opt-title { font-weight: 500; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.vx-onb-tag { font-size: 11px; font-weight: 400; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 6px; }
+.vx-onb-radio { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid var(--text-3); flex: none; margin-top: 3px; }
+.vx-onb-opt.on .vx-onb-radio { border: 4px solid var(--text); }
+.vx-onb-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.vx-onb-note { font-size: 12.5px; margin: 0; }
+.vx-onb-themes { display: flex; gap: 12px; }
+.vx-onb-theme { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--card); font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.vx-onb-theme.on { border: 2px solid var(--text); padding: 11px; }
+.vx-onb-swatch { height: 72px; border-radius: 8px; border: 1px solid var(--line); }
+.vx-onb-theme.light .vx-onb-swatch { background: linear-gradient(90deg, #F4EFE5 0 22%, #FFFDF8 22%); }
+.vx-onb-theme.dark .vx-onb-swatch { background: linear-gradient(90deg, #101010 0 22%, #141414 22%); }
+.vx-onb-theme.system .vx-onb-swatch { background: linear-gradient(135deg, #FFFDF8 0 50%, #141414 50%); }
+.vx-onb-model { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.5; }
+.vx-onb-model svg { flex: none; margin-top: 3px; }
+.vx-onb-start { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--card); font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.vx-onb-start:hover { border-color: var(--text-3); }
+.vx-onb-start.primary { border: 2px solid var(--text); padding: 13px 15px; }
+.vx-onb-start.small { padding: 8px 16px; }
+.vx-onb-start-title { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; }
+.vx-onb-nav { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.vx-onb-nav .btn { min-height: 36px; padding: 0 16px; }
+.vx-onb-skip { color: var(--text-3); }
+.vx-tip { margin: 0 12px 8px; padding: 10px 12px; border-radius: var(--r-2); background: var(--panel); border: 1px solid var(--line); display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: start; font-size: 12.5px; line-height: 1.45; }
+.vx-tip-actions { grid-column: 2; display: flex; gap: 4px; margin-left: -8px; }

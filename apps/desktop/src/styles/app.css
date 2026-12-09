@@ -20,7 +20,7 @@ input, textarea { font: inherit; color: inherit; }
 
 .display { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.02em; }
 .mono { font-family: var(--font-mono); }
-.px { font-family: var(--font-pixel); letter-spacing: 0; }
+.px { font-family: var(--font-pixel); letter-spacing: 0; font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0; }
 .muted { color: var(--text-3); }
 .soft { color: var(--text-2); }
 b, strong { font-weight: 500; }
