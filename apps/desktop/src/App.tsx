@@ -17,21 +17,32 @@ import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
 import { TerminalPanel } from './terminal/Terminal';
+import { usePrefs } from './state/prefs';
+import { Onboarding } from './onboarding/Onboarding';
+import { useOnboarding } from './onboarding/sample';
 
 export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
   const hasProject = useStore((s) => !!s.project);
+  const rootPath = useStore((s) => s.project?.rootPath);
   useGlobalKeys();
   useEffect(() => { if (hasProject) wireGitRefresh(); }, [hasProject]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  const core = useStore((s) => s.core);
+  const onboarded = usePrefs((p) => p.onboarded);
+  const asked = useOnboarding((s) => s.open);
+  const onboarding = asked || (core && !onboarded && !hasProject);
+
   return (
     <div className="vx-app">
       <TitleBar />
-      {!hasProject ? (
+      {onboarding ? (
+        <div className="vx-body"><Onboarding onDone={() => useOnboarding.setState({ open: false })} /></div>
+      ) : !hasProject ? (
         <div className="vx-body"><Welcome /></div>
       ) : (
       <div className="vx-body">
@@ -39,7 +50,8 @@ export function App() {
         <SidePanel />
         <main className="vx-main">
           <Groups />
-          <TerminalPanel />
+          {/* New project, new shells: terminals start in the project folder. */}
+          <TerminalPanel key={rootPath} />
         </main>
         {agentOpen && <AgentPanel />}
       </div>

@@ -5,6 +5,8 @@ import { useStore, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../st
 import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
+import { isSample } from '../onboarding/sample';
+import { Tip } from '../onboarding/Tips';
 
 export function AgentPanel() {
   const width = useStore((s) => s.agentWidth);
@@ -36,6 +38,7 @@ export function AgentPanel() {
       >
         {feed.length === 0 ? <EmptyThread /> : feed.map((f) => <FeedRow key={f.id} item={f} />)}
       </div>
+      <Tip />
       <Composer />
     </section>
   );
@@ -61,7 +64,8 @@ function Resizer() {
 function EmptyThread() {
   const send = useStore.getState().send;
   const core = useStore((s) => s.core);
-  const ideas = core
+  const sample = useStore((s) => isSample(s.project?.rootPath));
+  const ideas = core && !sample
     ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
     : ['Add login with email and password', 'How does this project start?', 'Why does the task list show 19 tasks?'];
   return (
