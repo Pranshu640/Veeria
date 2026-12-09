@@ -3,6 +3,7 @@ import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../state/store';
+import { usePrefs } from '../state/prefs';
 import { isTauri, isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 
@@ -197,7 +198,7 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
   useEffect(() => {
     const t = new XTerm({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() || 'monospace',
-      fontSize: 12.5,
+      fontSize: usePrefs.getState().terminalFontSize,
       lineHeight: 1.3,
       cursorBlink: true,
       allowProposedApi: true,
@@ -260,6 +261,13 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
   useEffect(() => {
     if (term.current) term.current.options.theme = themeFromCss();
   }, [theme]);
+
+  const termFont = usePrefs((p) => p.terminalFontSize);
+  useEffect(() => {
+    if (!term.current || term.current.options.fontSize === termFont) return;
+    term.current.options.fontSize = termFont;
+    if (shown.current) fit.current?.fit();
+  }, [termFont]);
   useEffect(() => {
     if (!visible) return;
     typeIntoVisible = (s) => { if (pty.current == null) return false; void invoke('pty_write', { id: pty.current, data: s }); return true; };

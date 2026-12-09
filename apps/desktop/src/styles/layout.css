@@ -313,6 +313,15 @@
 .vx-set-label .muted { font-size: 12px; margin-top: 2px; }
 .vx-set-control { flex: 0 0 300px; display: flex; justify-content: flex-end; }
 .vx-settings-about { font-size: 12.5px; margin: 8px 0 0; }
+.vx-set-search { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; color: var(--text-3); }
+.vx-set-search .vx-input { flex: 1; }
+.vx-set-sec:not(:has(.vx-set-row)) { display: none; }
+.vx-set-none { display: none; font-size: 12.5px; padding: 20px 0; }
+.vx-set-body:not(:has(.vx-set-row)) .vx-set-none { display: block; }
+.vx-stepper { display: inline-flex; align-items: center; gap: 4px; }
+.vx-stepper .mono { min-width: 32px; text-align: center; font-size: 12.5px; }
+.vx-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.vx-set-path { font-size: 12px; overflow-wrap: anywhere; text-align: right; }
 .vx-switch { width: 32px; height: 20px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--sand, var(--chrome)); padding: 2px; cursor: pointer; display: inline-flex; transition: background 0.12s; }
 .vx-switch span { width: 14px; height: 14px; border-radius: 7px; background: var(--card); box-shadow: 0 0 0 1px var(--line-strong); transition: transform 0.12s; }
 .vx-switch.on { background: var(--moss, var(--added)); border-color: transparent; }

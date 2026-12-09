@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { monaco, modelFor } from './monaco';
 import { useStore, stepHunks, reviewUnits } from '../state/store';
+import { usePrefs } from '../state/prefs';
 import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
@@ -23,10 +24,11 @@ export function CodeEditor({ path }: { path: string }) {
     const ed = monaco.editor.create(host.current!, {
       automaticLayout: true,
       fontFamily: "'Geist Mono Variable', ui-monospace, Menlo, monospace",
-      fontSize: 13,
-      lineHeight: 20,
+      fontSize: usePrefs.getState().editorFontSize,
+      lineHeight: Math.round(usePrefs.getState().editorFontSize * 1.54),
+      wordWrap: usePrefs.getState().wordWrap ? 'on' : 'off',
       fontLigatures: false,
-      minimap: { enabled: false },
+      minimap: { enabled: usePrefs.getState().minimap },
       glyphMargin: true,
       lineDecorationsWidth: 12,
       lineNumbersMinChars: 3,
@@ -55,6 +57,14 @@ export function CodeEditor({ path }: { path: string }) {
   }, []);
 
   useEffect(() => monaco.editor.setTheme(theme === 'dark' ? 'veeria-dark' : 'veeria-light'), [theme]);
+
+  // App preferences apply live.
+  const fontSize = usePrefs((p) => p.editorFontSize);
+  const wrap = usePrefs((p) => p.wordWrap);
+  const minimap = usePrefs((p) => p.minimap);
+  useEffect(() => {
+    editor?.updateOptions({ fontSize, lineHeight: Math.round(fontSize * 1.54), wordWrap: wrap ? 'on' : 'off', minimap: { enabled: minimap } });
+  }, [editor, fontSize, wrap, minimap]);
 
   // Plain editing: the file model, edits flow back to the store.
   useEffect(() => {
