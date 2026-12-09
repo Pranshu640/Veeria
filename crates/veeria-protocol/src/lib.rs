@@ -1,0 +1,418 @@
+//! Wire types shared by the veeria core (Rust) and the desktop UI (TypeScript).
+//!
+//! This crate is the source of truth for the wire format. Running
+//! `cargo test -p veeria-protocol` regenerates
+//! `packages/contracts/src/generated/veeria.ts` with ts-rs.
+//!
+//! Conventions: JSON is camelCase, unions are tagged with a `type` field,
+//! enums are lowercase strings. Line numbers are 1-based and inclusive; an
+//! insertion is a range whose `end` is `start - 1` (insert before `start`).
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use ts_rs::TS;
+
+pub type Id = String;
+
+macro_rules! wire {
+    ($($item:item)*) => {
+        $(
+            #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+            #[serde(rename_all = "camelCase")]
+            #[ts(export, export_to = "veeria.ts")]
+            $item
+        )*
+    };
+}
+
+macro_rules! wire_enum {
+    ($($item:item)*) => {
+        $(
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+            #[serde(rename_all = "kebab-case")]
+            #[ts(export, export_to = "veeria.ts")]
+            $item
+        )*
+    };
+}
+
+wire_enum! {
+    /// Review tier. Mechanical is decided by tools only; routine and risky by the agent
+    /// following the veeria risk guidelines (raise-only safety net in the core).
+    pub enum Tier { Mechanical, Routine, Risky }
+    pub enum HunkDecision { Pending, Accepted, Rejected, Edited }
+    pub enum StepStatus { Planned, Proposed, Reviewing, Applied, Skipped }
+    pub enum PlanStatus { Draft, Approved, InProgress, Done, Abandoned }
+    pub enum ThreadMode { Review, Coach }
+    pub enum ThreadStatus { Idle, Working, AwaitingYou, Done }
+    pub enum LumiMood { Awake, Look, Happy, Sleep }
+    pub enum NodeStatus { Added, Review, Planned, Removed, Modified, Unchanged }
+    pub enum EdgeStatus { New, Removed, Existing, Maybe }
+    pub enum NodeKind { Function, Method, Component, Route, Class }
+    pub enum GraphScope { Step, Plan, Symbol }
+    pub enum Privacy { Private, Retained, MayTrain }
+    pub enum ToolState { Run, Done, Error }
+    pub enum ExplanationDepth { Brief, Detailed }
+    pub enum Severity { Info, Warning, Error }
+}
+
+wire! {
+    pub struct Project {
+        pub id: Id,
+        pub name: String,
+        pub root_path: String,
+        pub languages: Vec<String>,
+        pub branch: String,
+    }
+
+    pub struct Thread {
+        pub id: Id,
+        pub project_id: Id,
+        pub title: String,
+        pub mode: ThreadMode,
+        pub status: ThreadStatus,
+    }
+
+    /// 1-based, inclusive line range in the file as it was before the step.
+    pub struct LineRange { pub start: u32, pub end: u32 }
+
+    pub struct Hunk {
+        pub id: Id,
+        pub step_id: Id,
+        /// Function, method or component this hunk belongs to, used to group cards.
+        pub symbol: String,
+        pub range: LineRange,
+        pub old_text: String,
+        pub new_text: String,
+        pub title: String,
+        pub reason: String,
+        /// The line that matters most, 1-based within newText.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub focus_line: Option<u32>,
+        pub tags: Vec<String>,
+        pub concepts: Vec<String>,
+        pub tier: Tier,
+        /// One-line justification for the tier, from the risk guidelines.
+        pub tier_reason: String,
+        pub decision: HunkDecision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub auto: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub user_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub reject_reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub viewed_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub stale: Option<bool>,
+    }
+
+    pub struct Step {
+        pub id: Id,
+        pub plan_id: Id,
+        pub order: u32,
+        pub file: String,
+        pub intent: String,
+        pub why: String,
+        pub planned_symbols: Vec<String>,
+        pub tier: Tier,
+        pub status: StepStatus,
+        pub mode: ThreadMode,
+    }
+
+    pub struct Plan {
+        pub id: Id,
+        pub thread_id: Id,
+        pub goal: String,
+        pub entry_symbol: String,
+        pub steps: Vec<Step>,
+        pub status: PlanStatus,
+    }
+
+    pub struct GraphNode {
+        pub id: Id,
+        pub name: String,
+        pub file: String,
+        pub kind: NodeKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub layer: Option<String>,
+        pub status: NodeStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub decided: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub total: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub signature_before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub signature_after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub step_id: Option<Id>,
+    }
+
+    pub struct GraphEdge {
+        pub id: Id,
+        pub from: Id,
+        pub to: Id,
+        pub status: EdgeStatus,
+    }
+
+    pub struct GraphDelta {
+        pub scope: GraphScope,
+        pub root_id: Id,
+        pub nodes: Vec<GraphNode>,
+        pub edges: Vec<GraphEdge>,
+    }
+
+    pub struct CheckResult {
+        pub step_id: Id,
+        pub name: String,
+        pub passed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub detail: Option<String>,
+    }
+
+    pub struct ClarifyQuestion {
+        pub id: Id,
+        pub question: String,
+        pub suggestions: Vec<String>,
+    }
+
+    pub struct ToolActivity { pub id: Id, pub label: String, pub state: ToolState }
+
+    pub struct UsageInfo {
+        pub provider: String,
+        pub model: String,
+        pub free: bool,
+        pub privacy: Privacy,
+        pub requests_today: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub limit_today: Option<u32>,
+    }
+
+    pub struct ModelInfo {
+        pub provider: String,
+        pub model: String,
+        pub name: String,
+        pub free: bool,
+        pub privacy: Privacy,
+        /// "strong" models plan and propose; "fast" models explain and grade.
+        pub role: String,
+    }
+
+    /// A comprehension question asked after a plan (or a risky step).
+    pub struct ComprehensionQuestion {
+        pub id: Id,
+        pub question: String,
+        /// Short note for the grader: what a good answer mentions. Never shown before answering.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub expected: Option<String>,
+        /// Optional multiple-choice options. Empty means free text.
+        pub choices: Vec<String>,
+        /// Code the question is about, so the UI can highlight it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub range: Option<LineRange>,
+    }
+
+    pub struct QuestionSet {
+        pub id: Id,
+        pub thread_id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub plan_id: Option<Id>,
+        /// True when the project setting "Answers required" is on: the next task waits.
+        pub required: bool,
+        pub questions: Vec<ComprehensionQuestion>,
+    }
+
+    pub struct AnswerFeedback {
+        pub question_id: Id,
+        /// None when the grader could not decide.
+        pub correct: Option<bool>,
+        pub feedback: String,
+    }
+
+    /// Coach mode: one hint for the line or block the person writes next.
+    pub struct CoachHint {
+        pub id: Id,
+        pub step_id: Id,
+        /// 1-based line in the target file where this block goes.
+        pub line: u32,
+        /// What to write, in words (always shown).
+        pub text: String,
+        pub reason: String,
+        /// The code itself, shown as a ghost only when the person asks or after a wrong try.
+        pub ghost: String,
+        pub symbol: String,
+    }
+
+    pub struct CoachNote {
+        pub line: u32,
+        pub text: String,
+        pub severity: Severity,
+    }
+
+    pub struct CoachFeedback {
+        pub step_id: Id,
+        pub passed: bool,
+        pub notes: Vec<CoachNote>,
+    }
+
+    pub struct ProjectSettings {
+        /// "Answers required": comprehension questions must be answered before the next task.
+        pub answers_required: bool,
+        /// Apply tool-proven mechanical changes without asking.
+        pub auto_apply_mechanical: bool,
+        pub explanation_depth: ExplanationDepth,
+        /// Glob-ish path prefixes that are always risky (e.g. "src/auth/").
+        pub risky_paths: Vec<String>,
+        /// Review everything hunk by hunk.
+        pub review_everything: bool,
+        /// Optional fast check run after each step (e.g. "npm test -- --run").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub check_command: Option<String>,
+        /// Model used for planning/proposing, "provider/model".
+        pub model: String,
+        /// Fast model for explanations and grading, "provider/model".
+        pub fast_model: String,
+    }
+
+    pub struct FsEntry {
+        pub name: String,
+        pub path: String,
+        pub dir: bool,
+    }
+
+    pub struct StepProposal {
+        pub step: Step,
+        pub hunks: Vec<Hunk>,
+        pub before: String,
+        pub graph: GraphDelta,
+    }
+}
+
+impl Default for ProjectSettings {
+    fn default() -> Self {
+        Self {
+            answers_required: false,
+            auto_apply_mechanical: true,
+            explanation_depth: ExplanationDepth::Brief,
+            risky_paths: vec![],
+            review_everything: false,
+            check_command: None,
+            model: "opencode/big-pickle".into(),
+            fast_model: "opencode/deepseek-v4.1-flash-free".into(),
+        }
+    }
+}
+
+/// Events pushed from the core to the UI over the Tauri event `veeria://event`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "veeria.ts")]
+pub enum ServerEvent {
+    #[serde(rename = "thread.updated")]
+    ThreadUpdated { thread: Thread },
+    #[serde(rename = "agent.delta")]
+    AgentDelta {
+        thread_id: Id,
+        message_id: Id,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        done: Option<bool>,
+    },
+    #[serde(rename = "agent.tool")]
+    AgentTool { thread_id: Id, activity: ToolActivity },
+    #[serde(rename = "agent.status")]
+    AgentStatus { thread_id: Id, status: ThreadStatus, mood: LumiMood, line: String },
+    #[serde(rename = "agent.error")]
+    AgentError { thread_id: Id, message: String },
+    #[serde(rename = "clarify.asked")]
+    ClarifyAsked { thread_id: Id, questions: Vec<ClarifyQuestion> },
+    #[serde(rename = "plan.proposed")]
+    PlanProposed { plan: Plan, graph: GraphDelta },
+    #[serde(rename = "plan.updated")]
+    PlanUpdated { plan: Plan },
+    #[serde(rename = "step.proposed")]
+    StepProposed { step: Step, hunks: Vec<Hunk>, before: String, graph: GraphDelta },
+    #[serde(rename = "hunk.updated")]
+    HunkUpdated { hunk: Hunk },
+    /// Answer to a side question on one hunk (hunk_ask).
+    #[serde(rename = "hunk.answered")]
+    HunkAnswered { hunk_id: Id, question: String, answer: String },
+    #[serde(rename = "step.applied")]
+    StepApplied { step_id: Id, after: String },
+    #[serde(rename = "check.result")]
+    CheckResult { result: CheckResult },
+    #[serde(rename = "coach.hints")]
+    CoachHints { step_id: Id, file: String, before: String, hints: Vec<CoachHint> },
+    #[serde(rename = "coach.feedback")]
+    CoachFeedback { feedback: CoachFeedback },
+    #[serde(rename = "questions.asked")]
+    QuestionsAsked { set: QuestionSet },
+    #[serde(rename = "questions.graded")]
+    QuestionsGraded { set_id: Id, feedback: Vec<AnswerFeedback>, cleared: bool },
+    #[serde(rename = "usage.updated")]
+    UsageUpdated { usage: UsageInfo },
+    #[serde(rename = "provider.limited")]
+    ProviderLimited { provider: String, reset_at: u64 },
+}
+
+/// Calls from the UI to the core, invoked as `plugin:veeria|<name>`.
+/// Each struct is the argument object of one command.
+pub mod calls {
+    use super::*;
+
+    wire! {
+        pub struct ProjectOpen { pub root_path: String }
+        pub struct ProjectSettingsUpdate { pub root_path: String, pub settings: ProjectSettings }
+        pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
+        pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode }
+        pub struct ThreadCancel { pub thread_id: Id }
+        pub struct ClarifyAnswer { pub thread_id: Id, pub answers: BTreeMap<Id, String> }
+        pub struct PlanUpdate { pub plan_id: Id, pub steps: Vec<Step>, pub comment: Option<String> }
+        pub struct PlanApprove { pub plan_id: Id }
+        pub struct HunkDecide {
+            pub hunk_id: Id,
+            pub decision: HunkDecision,
+            pub user_text: Option<String>,
+            pub reason: Option<String>,
+        }
+        pub struct HunkAsk { pub hunk_id: Id, pub question: String }
+        pub struct HunkRaise { pub hunk_id: Id }
+        pub struct HunkViewed { pub hunk_id: Id }
+        pub struct StepApply { pub step_id: Id }
+        pub struct CoachSubmit { pub step_id: Id, pub text: String }
+        pub struct CoachReveal { pub hint_id: Id }
+        pub struct QuestionsAnswer { pub set_id: Id, pub answers: BTreeMap<Id, String> }
+        pub struct CheckpointRewind { pub step_id: Id }
+        pub struct GraphGet { pub scope: GraphScope, pub id: Id }
+        pub struct FsRead { pub path: String }
+        pub struct FsList { pub path: String }
+    }
+}
+
+pub const EVENT_CHANNEL: &str = "veeria://event";

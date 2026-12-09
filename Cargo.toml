@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/veeria-protocol"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+veeria-protocol = { path = "crates/veeria-protocol" }
+veeria-engine = { path = "crates/veeria-engine" }
