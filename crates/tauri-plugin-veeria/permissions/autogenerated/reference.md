@@ -26,6 +26,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-graph-get`
 - `allow-fs-read`
 - `allow-fs-list`
+- `allow-fs-write`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -190,6 +191,32 @@ Enables the fs_read command without any pre-configured scope.
 <td>
 
 Denies the fs_read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-write`
+
+</td>
+<td>
+
+Enables the fs_write command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-write`
+
+</td>
+<td>
+
+Denies the fs_write command without any pre-configured scope.
 
 </td>
 </tr>

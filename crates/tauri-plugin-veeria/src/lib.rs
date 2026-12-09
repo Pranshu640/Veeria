@@ -136,6 +136,11 @@ async fn fs_list(engine: State<'_, Engine>, path: String) -> Res<Vec<FsEntry>> {
 }
 
 #[tauri::command]
+async fn fs_write(engine: State<'_, Engine>, path: String, text: String) -> Res<()> {
+    engine.fs_write(&path, &text).map_err(e)
+}
+
+#[tauri::command]
 async fn models_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<ModelInfo>> {
     engine.models_list(&project_id).await.map_err(e)
 }
@@ -171,6 +176,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             graph_get,
             fs_read,
             fs_list,
+            fs_write,
             models_list,
             models_set_key,
         ])

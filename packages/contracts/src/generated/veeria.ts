@@ -69,6 +69,11 @@ export type FsList = { path: string, };
 
 export type FsRead = { path: string, };
 
+/**
+ * Save the person's own edit between steps (refused while that file has a step in review).
+ */
+export type FsWrite = { path: string, text: string, };
+
 export type GraphDelta = { scope: GraphScope, rootId: string, nodes: Array<GraphNode>, edges: Array<GraphEdge>, };
 
 export type GraphEdge = { id: string, from: string, to: string, status: EdgeStatus, };

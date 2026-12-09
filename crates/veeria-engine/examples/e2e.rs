@@ -48,6 +48,13 @@ async fn main() -> anyhow::Result<()> {
     settings.model = model.clone();
     settings.check_command = Some("python3 -c 'from app.cart import cart_total; print(cart_total([{\"sku\": \"apple\", \"qty\": 2}]))'".into());
     engine.update_settings(&opened.project.id, settings)?;
+    // Optional free OpenRouter key for the fallback chain (read from the environment, never logged).
+    if let Ok(key) = std::env::var("VEERIA_OPENROUTER_KEY") {
+        engine
+            .models_set_key(&opened.project.id, "openrouter", key.trim())
+            .await?;
+        println!("openrouter key set");
+    }
 
     let thread = engine.create_thread(
         &opened.project.id,

@@ -49,7 +49,7 @@ fn rules() -> &'static [Rule] {
             r(1, "identity and access", r"\b(password|passwd|session|jwt|bearer|oauth|csrf|cors|permission|is_?admin|authori[sz]|authenticat|login|logout|bcrypt|argon2|set-cookie|cookies?)\b|\btoken\b"),
             r(2, "secrets", r"api[_-]?key|\bsecret|credential|private[_-]?key|process\.env|os\.environ|getenv\("),
             r(3, "persistent data", r"\b(select\s.+\sfrom|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+table|alter\s+table|drop\s+table)\b|\.(query|execute|executemany|raw)\(|\bprisma\.|mongoose|sequelize|knex\(|sqlalchemy|\.commit\(\)|\bmigration|\bredis\b|localStorage\.(set|remove)Item"),
-            r(4, "money", r"\b(stripe|paypal|braintree|razorpay|invoice|refund|payment|checkout|currency|balance)\b"),
+            r(4, "money", r"\b(stripe|paypal|braintree|razorpay|invoice|refund|payment|checkout|currency|balance|discount|coupon|price|pricing|tax|vat)\b"),
             r(5, "outside world", r"child_process|\bexec(Sync)?\(|\bspawn\(|subprocess|os\.system|fs\.(write|unlink|rm|rename)|fs/promises|shutil\.|\bfetch\(|\baxios\b|requests\.(get|post|put|delete)|urllib|httpx|\beval\(|new Function\(|innerHTML|dangerouslySetInnerHTML|pickle\.loads|yaml\.load\("),
             r(6, "concurrency and time", r"setInterval\(|Promise\.(all|race|any)|threading|asyncio\.(gather|create_task|wait_for)|\bMutex\b|\bSemaphore\b|\bretry\b|\btimeout\b|new Worker\("),
             r(9, "error handling", r"catch\s*\(\s*\w*\s*\)\s*\{\s*\}|except\s*:\s*pass|except Exception\s*:\s*pass"),

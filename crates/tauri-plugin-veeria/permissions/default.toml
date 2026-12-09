@@ -25,6 +25,7 @@ permissions = [
   "allow-graph-get",
   "allow-fs-read",
   "allow-fs-list",
+  "allow-fs-write",
   "allow-models-list",
   "allow-models-set-key",
 ]

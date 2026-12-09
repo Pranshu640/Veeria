@@ -468,6 +468,8 @@ pub mod calls {
         pub struct GraphGet { pub scope: GraphScope, pub id: Id }
         pub struct FsRead { pub path: String }
         pub struct FsList { pub path: String }
+        /// Save the person's own edit between steps (refused while that file has a step in review).
+        pub struct FsWrite { pub path: String, pub text: String }
     }
 }
 

@@ -425,17 +425,7 @@ impl Gate {
                 range: rh.range.clone(),
                 old_text: rh.old_text.clone(),
                 new_text: rh.new_text.clone(),
-                title: ann
-                    .map(|a| a.title.trim())
-                    .filter(|t| !t.is_empty())
-                    .map(String::from)
-                    .unwrap_or_else(|| {
-                        if auto {
-                            format!("Tidy {symbol}")
-                        } else {
-                            format!("Change {symbol}")
-                        }
-                    }),
+                title: hunk_title(ann, &symbol, &rh, auto),
                 reason: ann
                     .map(|a| a.reason.trim())
                     .filter(|t| !t.is_empty())
@@ -448,7 +438,7 @@ impl Gate {
                 tags: ann.map(|a| a.tags.clone()).unwrap_or_default(),
                 concepts: ann.map(|a| a.concepts.clone()).unwrap_or_default(),
                 tier: t.tier,
-                tier_reason: t.reason,
+                tier_reason: clean_reason(&t.reason),
                 decision: if auto {
                     HunkDecision::Accepted
                 } else {
@@ -687,6 +677,21 @@ impl Gate {
             plan.status = PlanStatus::Done;
         }
         Ok(plan.clone())
+    }
+
+    /// A step for this file is being reviewed or coached right now (the person must not
+    /// edit it underneath).
+    pub fn file_in_review(&self, rel: &str) -> Option<Step> {
+        self.proposals
+            .values()
+            .find(|p| {
+                p.step.file == rel
+                    && self
+                        .step(&p.step.id)
+                        .map(|s| s.status == StepStatus::Reviewing)
+                        .unwrap_or(false)
+            })
+            .map(|p| p.step.clone())
     }
 
     /// After a failed check: a new step for the same file, right after `step_id`.
@@ -1015,6 +1020,71 @@ fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Ve
     out
 }
 
+/// Card title. Import-only hunks get their own title instead of borrowing the
+/// annotation of the function they serve.
+fn hunk_title(ann: Option<&Annotation>, symbol: &str, h: &RawHunk, auto: bool) -> String {
+    let lines: Vec<&str> = h
+        .new_text
+        .lines()
+        .chain(h.old_text.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let imports = !lines.is_empty()
+        && lines.iter().all(|l| {
+            l.starts_with("import ")
+                || l.starts_with("from ")
+                || l.contains("= require(")
+                || l.starts_with("use ")
+        });
+    if symbol == TOP_LEVEL && imports {
+        let names: Vec<String> = h
+            .new_text
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let part = l
+                    .split(" import ")
+                    .nth(1)
+                    .or_else(|| l.strip_prefix("import "))
+                    .unwrap_or("");
+                let part = part.split(" from ").next().unwrap_or(part);
+                let cleaned = part
+                    .trim_matches(|c: char| c == '{' || c == '}' || c == ';' || c.is_whitespace());
+                (!cleaned.is_empty()).then(|| cleaned.to_string())
+            })
+            .collect();
+        return if names.is_empty() {
+            "Update imports".into()
+        } else {
+            format!("Import {}", names.join(", "))
+        };
+    }
+    ann.map(|a| a.title.trim())
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            if auto {
+                format!("Tidy {symbol}")
+            } else {
+                format!("Change {symbol}")
+            }
+        })
+}
+
+/// Tier reasons read as noun phrases: drop a leading "it"/"this"/"because".
+fn clean_reason(r: &str) -> String {
+    let mut t = r.trim();
+    for p in ["because ", "it's ", "it is ", "it ", "this is ", "this "] {
+        if t.len() > p.len() && t.is_char_boundary(p.len()) && t[..p.len()].eq_ignore_ascii_case(p)
+        {
+            t = &t[p.len()..];
+            break;
+        }
+    }
+    t.to_string()
+}
+
 fn symbol_for(
     h: &RawHunk,
     before: &graph::symbols::FileSymbols,
@@ -1266,6 +1336,11 @@ mod tests {
             "import os\n\n\ndef a():\n    return 1\n\n\n# helper\ndef b():\n    return a()\n"
         );
         assert!(p.hunks[2].new_text.trim_start().starts_with("# helper"));
+        assert_eq!(p.hunks[0].title, "Import os");
+        assert_eq!(
+            clean_reason("it new SQL query on users"),
+            "new SQL query on users"
+        );
     }
 
     #[test]

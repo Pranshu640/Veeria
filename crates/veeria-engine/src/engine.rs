@@ -84,6 +84,8 @@ struct State {
     /// Last OpenCode activity per thread (ms), for the stall watchdog.
     last_activity: HashMap<Id, u64>,
     watchdogs: HashSet<Id>,
+    /// Models (or "provider/*") known to be limited, until a time (ms).
+    limited: HashMap<String, u64>,
 }
 
 fn now_ms() -> u64 {
@@ -346,6 +348,29 @@ impl Engine {
             .map_err(|_| anyhow!("unknown hunk {hunk_id}"))
     }
 
+    fn is_limited(&self, model: &str) -> bool {
+        let st = self.0.st.lock().unwrap();
+        let now = now_ms();
+        let provider_key = format!("{}/*", ModelRef::parse(model).provider);
+        [model.to_string(), provider_key]
+            .iter()
+            .any(|k| st.limited.get(k).is_some_and(|until| *until > now))
+    }
+
+    fn mark_limited(&self, model: &str, whole_provider: bool) {
+        let key = if whole_provider {
+            format!("{}/*", ModelRef::parse(model).provider)
+        } else {
+            model.to_string()
+        };
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .limited
+            .insert(key, now_ms() + 3_600_000);
+    }
+
     fn model_chain(&self, project_id: &str) -> Vec<String> {
         let s = self
             .gate(project_id)
@@ -496,10 +521,19 @@ impl Engine {
             }
             prompt.push_str(text);
             t.last_prompt = Some(prompt.clone());
-            (
-                prompt,
-                ModelRef::parse(&chain[t.model_idx.min(chain.len() - 1)]),
-            )
+            let idx = t.model_idx.min(chain.len() - 1);
+            (prompt, idx)
+        };
+        let model = {
+            let chain = self.model_chain(&pid);
+            let mut idx = model.min(chain.len() - 1);
+            while idx + 1 < chain.len() && self.is_limited(&chain[idx]) {
+                idx += 1;
+            }
+            if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(thread_id) {
+                t.model_idx = idx;
+            }
+            ModelRef::parse(&chain[idx])
         };
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
         self.0
@@ -854,6 +888,9 @@ impl Engine {
                     .unwrap_or_default();
                 for h in hunks {
                     self.emit(ServerEvent::HunkUpdated { hunk: h });
+                }
+                if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).map(|p| p.clone()) {
+                    self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so lumi is re-proposing this step.".into() });
                 }
                 if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
                     self.0.bridge.resolve(&call, format!(
@@ -1321,6 +1358,46 @@ impl Engine {
         Ok(std::fs::read_to_string(self.project_path(path)?)?)
     }
 
+    /// Saves the person's own edit between steps. Refused while a step for that file is
+    /// in review or coaching, so a proposal never goes stale under the person's hands.
+    pub fn fs_write(&self, path: &str, text: &str) -> Result<()> {
+        let full = self.project_path_for_write(path)?;
+        let (_, g) = self
+            .gate_for(|g| full.starts_with(&g.root))
+            .map_err(|_| anyhow!("{path} is outside the open projects"))?;
+        let mut gg = g.lock().unwrap();
+        let rel = full
+            .strip_prefix(&gg.root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(step) = gg.file_in_review(&rel) {
+            bail!(
+                "{rel} has step {} under review; finish or cancel that step before editing it",
+                step.order
+            );
+        }
+        gg.write_file(&rel, text).map_err(gate_err)?;
+        Ok(())
+    }
+
+    /// Like project_path, but the file may not exist yet.
+    fn project_path_for_write(&self, path: &str) -> Result<PathBuf> {
+        let p = Path::new(path);
+        let dir = p.parent().ok_or_else(|| anyhow!("bad path"))?;
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        let parent = self.project_path(&dir.to_string_lossy())?;
+        let name = p.file_name().ok_or_else(|| anyhow!("bad path"))?;
+        if name == ".git" {
+            bail!("veeria does not edit .git");
+        }
+        Ok(parent.join(name))
+    }
+
     pub fn fs_list(&self, path: &str) -> Result<Vec<FsEntry>> {
         let dir = self.project_path(path)?;
         let mut out: Vec<FsEntry> = std::fs::read_dir(&dir)?
@@ -1405,29 +1482,56 @@ impl Engine {
     /// One question to a fast model in a fresh read-only session; falls back along the free chain.
     async fn oneshot(&self, project_id: &str, prompt: &str) -> Result<String> {
         let client = self.client(project_id)?;
-        let fast = self
-            .gate(project_id)?
-            .lock()
-            .unwrap()
-            .settings
-            .fast_model
-            .clone();
-        let mut chain = vec![fast];
-        for m in opencode::FREE_CHAIN.iter().rev() {
-            if !chain.iter().any(|c| c == m) {
-                chain.push(m.to_string());
+        let settings = self.gate(project_id)?.lock().unwrap().settings.clone();
+        let mut chain = vec![settings.fast_model.clone()];
+        for m in opencode::FREE_CHAIN
+            .iter()
+            .rev()
+            .map(|m| m.to_string())
+            .chain(settings.fallback_models.iter().cloned())
+        {
+            if !chain.contains(&m) {
+                chain.push(m);
             }
         }
-        let session = client.create_session("veeria: explain").await?;
+        let configured: HashSet<String> = client
+            .providers()
+            .await
+            .ok()
+            .and_then(|v| {
+                v["providers"].as_array().map(|ps| {
+                    ps.iter()
+                        .filter_map(|p| p["id"].as_str().map(String::from))
+                        .collect()
+                })
+            })
+            .unwrap_or_else(|| ["opencode".to_string()].into_iter().collect());
         let mut last = anyhow!("no model available");
         for m in chain {
-            match client
-                .prompt_sync(&session, "veeria-explain", &ModelRef::parse(&m), prompt)
-                .await
-            {
-                Ok(t) if !t.trim().is_empty() => return Ok(t.trim().to_string()),
-                Ok(_) => last = anyhow!("{m} returned nothing"),
-                Err(e) => last = e,
+            if self.is_limited(&m) || !configured.contains(&ModelRef::parse(&m).provider) {
+                continue;
+            }
+            // A fresh session per try: a capped provider retries silently, so time-box it.
+            let session = client.create_session("veeria: explain").await?;
+            let r = tokio::time::timeout(
+                Duration::from_secs(45),
+                client.prompt_sync(&session, "veeria-explain", &ModelRef::parse(&m), prompt),
+            )
+            .await;
+            match r {
+                Ok(Ok(t)) if !t.trim().is_empty() => return Ok(t.trim().to_string()),
+                Ok(Ok(_)) => last = anyhow!("{m} returned nothing"),
+                Ok(Err(e)) => {
+                    if opencode::is_limit_error(&e.to_string()) {
+                        self.mark_limited(&m, opencode::is_provider_wide_limit(&e.to_string()));
+                    }
+                    last = e;
+                }
+                Err(_) => {
+                    let _ = client.abort(&session).await;
+                    self.mark_limited(&m, false);
+                    last = anyhow!("{m} did not answer within 45 s");
+                }
             }
         }
         Err(last)
@@ -1897,6 +2001,11 @@ impl Engine {
             .unwrap_or_else(|| ["opencode".to_string()].into_iter().collect());
         // "Free usage limit reached" covers every OpenCode free model at once.
         let whole_provider = opencode::is_provider_wide_limit(msg);
+        let limited_now: HashSet<String> = chain
+            .iter()
+            .filter(|m| self.is_limited(m))
+            .cloned()
+            .collect();
         let (retry, failed) = {
             let mut st = self.0.st.lock().unwrap();
             let Some(t) = st.threads.get_mut(thread_id) else {
@@ -1907,7 +2016,10 @@ impl Engine {
             let mut next = None;
             for (i, m) in chain.iter().enumerate().skip(t.model_idx + 1) {
                 let p = ModelRef::parse(m).provider;
-                if !configured.contains(&p) || (whole_provider && p == failed_provider) {
+                if !configured.contains(&p)
+                    || (whole_provider && p == failed_provider)
+                    || limited_now.contains(m)
+                {
                     continue;
                 }
                 t.model_idx = i;
@@ -1919,6 +2031,7 @@ impl Engine {
             }
             (next.zip(t.session.clone()), failed)
         };
+        self.mark_limited(&failed, whole_provider);
         let provider = if whole_provider {
             ModelRef::parse(&failed).provider
         } else {

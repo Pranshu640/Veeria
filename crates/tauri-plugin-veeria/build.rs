@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "graph_get",
     "fs_read",
     "fs_list",
+    "fs_write",
     "models_list",
     "models_set_key",
 ];
