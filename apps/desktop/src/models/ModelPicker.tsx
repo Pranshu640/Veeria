@@ -68,7 +68,7 @@ export function ModelPicker() {
 /** Provider and model list with key entry. Used in the popover and the Models side panel. */
 export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPicked?: () => void }) {
   const { models, modelsState, modelsError, settings, project, core } = useStore(useShallow((s) => ({ models: s.models, modelsState: s.modelsState, modelsError: s.modelsError, settings: s.settings, project: s.project, core: s.core })));
-  const [role, setRole] = useState<'strong' | 'fast'>('strong');
+  const [role, setRole] = useState<'strong' | 'fast'>(() => useStore.getState().pickerRole);
   const [q, setQ] = useState('');
   const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);

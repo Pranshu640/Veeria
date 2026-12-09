@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useStore, stepHunks, reviewUnits } from './store';
+import { useStore, stepHunks, reviewUnits, SETTINGS_TAB } from './store';
 import { unitDecision } from '../editor/HunkCard';
 
 /** Global keyboard: ⌘K palette, ⌘J agent panel, and the review keymap (J/K, A, R, ?, E, Enter, ⌘Enter). */
@@ -16,6 +16,11 @@ export function useGlobalKeys() {
       if (mod && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         st.toggleAgent();
+        return;
+      }
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        st.open(SETTINGS_TAB);
         return;
       }
       if (mod && e.key.toLowerCase() === 's') {

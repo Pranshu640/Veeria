@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore, FLOW_TAB } from '../state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 
 interface Item { id: string; group: string; label: string; hint?: string; icon: IconName; run: () => void }
@@ -27,6 +27,7 @@ export function CommandPalette() {
       { id: 'c-tour', group: 'Commands', label: 'Start codebase walkthrough', hint: 'lumi', icon: 'play', run: () => { close(); st.send('How does this project start?'); } },
       { id: 'c-model', group: 'Commands', label: 'Change model', hint: 'provider : model', icon: 'models', run: () => { close(); st.setPicker(true); } },
       { id: 'c-term', group: 'Commands', label: 'Toggle terminal', hint: '⌃`', icon: 'code', run: () => { close(); st.setTerm(!st.termOpen); } },
+      { id: 'c-settings', group: 'Commands', label: 'Open settings', hint: '⌘,', icon: 'settings', run: () => { close(); st.open(SETTINGS_TAB); } },
       { id: 'c-flow', group: 'Commands', label: 'Open Flow view', icon: 'flow', run: () => { close(); st.open(FLOW_TAB); } },
       { id: 'c-theme', group: 'Commands', label: `Switch to ${st.theme === 'light' ? 'dark' : 'light'} theme`, icon: st.theme === 'light' ? 'moon' : 'sun', run: () => { close(); st.setTheme(st.theme === 'light' ? 'dark' : 'light'); } },
       { id: 'c-coach', group: 'Commands', label: 'Switch to Coach mode', hint: 'you write, lumi checks', icon: 'coach', run: () => { close(); st.setMode('coach'); } },

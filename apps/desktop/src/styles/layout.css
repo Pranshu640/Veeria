@@ -297,3 +297,30 @@
 .vx-term-host .xterm-viewport { background: transparent !important; }
 .vx-status-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .vx-status-btn:hover { color: var(--text); }
+
+/* ---------- Settings ---------- */
+.vx-settings { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
+.vx-settings-inner { max-width: 760px; margin: 0 auto; padding: 32px 32px 64px; }
+.vx-settings-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 24px; font-size: 12px; }
+.vx-settings-head h1 { margin: 0; font-size: 24px; font-weight: 500; }
+.vx-set-sec { border-top: 1px solid var(--line); padding: 20px 0 8px; }
+.vx-set-sec-head h2 { margin: 0; font-size: 14px; font-weight: 500; }
+.vx-set-sec-head p { margin: 4px 0 0; font-size: 12.5px; }
+.vx-set-rows { display: flex; flex-direction: column; margin-top: 8px; }
+.vx-set-row { display: flex; gap: 24px; align-items: flex-start; padding: 12px 0; }
+.vx-set-row + .vx-set-row { border-top: 1px dashed var(--line); }
+.vx-set-label { flex: 1; min-width: 0; font-size: 13px; }
+.vx-set-label .muted { font-size: 12px; margin-top: 2px; }
+.vx-set-control { flex: 0 0 300px; display: flex; justify-content: flex-end; }
+.vx-settings-about { font-size: 12.5px; margin: 8px 0 0; }
+.vx-switch { width: 32px; height: 20px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--sand, var(--chrome)); padding: 2px; cursor: pointer; display: inline-flex; transition: background 0.12s; }
+.vx-switch span { width: 14px; height: 14px; border-radius: 7px; background: var(--card); box-shadow: 0 0 0 1px var(--line-strong); transition: transform 0.12s; }
+.vx-switch.on { background: var(--moss, var(--added)); border-color: transparent; }
+.vx-switch.on span { transform: translateX(12px); box-shadow: none; }
+.vx-input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font: inherit; font-size: 12.5px; color: var(--text); outline: 0; }
+.vx-input.mono { font-family: var(--font-mono); font-size: 12px; }
+.vx-input:focus { border-color: var(--text-3); }
+.vx-list-ed { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.vx-list-item { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--panel); font-size: 12px; }
+.vx-list-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-list-add { display: flex; gap: 4px; }

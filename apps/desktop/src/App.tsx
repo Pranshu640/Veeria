@@ -1,6 +1,7 @@
 import { ModelPicker } from './models/ModelPicker';
 import { useEffect } from 'react';
-import { useStore, FLOW_TAB } from './state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab } from './state/store';
+import { SettingsView } from './settings/SettingsView';
 import { useGlobalKeys } from './state/keys';
 import { TitleBar, ActivityBar, SidePanel, StatusBar, Tabs } from './shell/Shell';
 import { CodeEditor } from './editor/CodeEditor';
@@ -55,6 +56,7 @@ function Center() {
     );
   }
   if (active === FLOW_TAB) return <FlowView />;
+  if (active === SETTINGS_TAB) return <SettingsView />;
   return <CodeEditor path={active} />;
 }
 
@@ -63,7 +65,7 @@ function EditorHeader() {
   const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
   const total = useStore((s) => s.plan?.steps.length ?? 0);
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
-  if (!active || active === FLOW_TAB) return null;
+  if (!active || isViewTab(active)) return null;
   const crumbs = active.split('/');
   const here = step && step.file === active;
   return (
