@@ -29,6 +29,25 @@ export function useGlobalKeys() {
         st.setPalette(true, ':');
         return;
       }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        st.reopenClosed();
+        return;
+      }
+      if (e.ctrlKey && e.key === 'Tab' && st.tabs.length > 1) {
+        e.preventDefault();
+        const i = st.active ? st.tabs.indexOf(st.active) : 0;
+        const n = st.tabs.length;
+        useStore.setState({ active: st.tabs[(i + (e.shiftKey ? n - 1 : 1)) % n] });
+        return;
+      }
+      if (mod && e.altKey && /^[1-9]$/.test(e.code.replace('Digit', ''))) {
+        // ⌥⌘1–9 jumps to a tab; 9 is always the last.
+        const d = Number(e.code.replace('Digit', ''));
+        const t = d === 9 ? st.tabs[st.tabs.length - 1] : st.tabs[d - 1];
+        if (t) { e.preventDefault(); useStore.setState({ active: t }); }
+        return;
+      }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'w' && st.active) {
         e.preventDefault();
         st.closeTab(st.active);

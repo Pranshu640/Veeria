@@ -59,6 +59,12 @@ interface State {
   dirs: string[];
   tabs: string[];
   active: string | null;
+  /** The tab a single click in the explorer opened; the next single click replaces it. */
+  preview: string | null;
+  /** Pinned tabs stay at the left and are not closed by "close others". */
+  pinned: string[];
+  /** Recently closed tabs, newest last, for ⌘⇧T. */
+  closed: string[];
   agentWidth: number;
   agentOpen: boolean;
   paletteOpen: boolean;
@@ -92,8 +98,13 @@ interface State {
   loadTree(): Promise<void>;
   setTheme(t: 'light' | 'dark'): void;
   setPanel(p: Panel): void;
-  open(path: string, line?: number): void;
+  open(path: string, line?: number, preview?: boolean): void;
   closeTab(path: string): void;
+  closeTabs(which: 'others' | 'right' | 'all' | 'saved', path?: string): void;
+  keepTab(path: string): void;
+  pinTab(path: string, pinned: boolean): void;
+  moveTab(path: string, to: number): void;
+  reopenClosed(): void;
   setFile(path: string, text: string): void;
   attach(label: string, text: string): void;
   detach(id: string): void;
@@ -134,6 +145,10 @@ interface State {
   confirmSymbol(stepId: string, symbol: string): void;
 }
 
+function isDirty(s: Pick<State, 'files' | 'saved'>, p: string) {
+  return s.files[p] != null && s.saved[p] != null && s.files[p] !== s.saved[p];
+}
+
 let seq = 0;
 const nid = (p: string) => `${p}${++seq}`;
 
@@ -172,6 +187,9 @@ export const useStore = create<State>((set, get) => ({
   dirs: [],
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
   active: isDemo ? 'src/routes/tasks.ts' : null,
+  preview: null,
+  pinned: [],
+  closed: [],
   agentWidth: 420,
   agentOpen: true,
   paletteOpen: false,
@@ -204,7 +222,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], feed: [], plan: null, graph: null, hunks: {} });
       const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
       set({ threadId: thread.id });
       localStorage.setItem('veeria.lastProject', rootPath);
@@ -252,6 +270,9 @@ export const useStore = create<State>((set, get) => ({
       dirs: s.dirs.map(move).sort(),
       tabs: s.tabs.map(move),
       active: s.active ? move(s.active) : s.active,
+      preview: s.preview ? move(s.preview) : null,
+      pinned: s.pinned.map(move),
+      closed: s.closed.map(move),
       files: remap(s.files),
       saved: remap(s.saved),
     }));
@@ -286,7 +307,7 @@ export const useStore = create<State>((set, get) => ({
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
-      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, files: keep(s.files), saved: keep(s.saved) };
+      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, preview: s.preview && gone(s.preview) ? null : s.preview, pinned: s.pinned.filter((p) => !gone(p)), closed: s.closed.filter((p) => !gone(p)), files: keep(s.files), saved: keep(s.saved) };
     });
   },
   setTheme(theme) {
@@ -299,24 +320,90 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ panel });
   },
-  open(path, line) {
-    const { tabs, core, files } = get();
+  open(path, line, preview) {
+    const { core, files } = get();
+    let { tabs } = get();
+    const had = tabs.includes(path);
+    const old = get().preview;
+    if (!had && preview && old && old !== path && tabs.includes(old) && !isDirty(get(), old)) {
+      // The new preview takes the old one's place.
+      tabs = tabs.map((t) => (t === old ? path : t));
+    }
     if (core && !isViewTab(path) && files[path] == null) {
       void safeCall('fs_read', { path }).then((text) => {
         if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
       });
     }
-    set({ tabs: tabs.includes(path) ? tabs : [...tabs, path], active: path });
+    set((s) => ({
+      tabs: tabs.includes(path) ? tabs : [...tabs, path],
+      active: path,
+      preview: preview ? (had && s.preview !== path ? s.preview : path) : s.preview === path ? null : tabs.includes(s.preview ?? '') ? s.preview : null,
+    }));
     if (line) set({ revealLine: { path, line, n: Date.now() } });
   },
   closeTab(path) {
     const { tabs, active } = get();
     const i = tabs.indexOf(path);
+    if (i < 0) return;
     const next = tabs.filter((t) => t !== path);
-    set({ tabs: next, active: active === path ? next[Math.min(i, next.length - 1)] ?? null : active });
+    set((s) => ({
+      tabs: next,
+      active: active === path ? next[Math.min(i, next.length - 1)] ?? null : active,
+      preview: s.preview === path ? null : s.preview,
+      pinned: s.pinned.filter((t) => t !== path),
+      closed: [...s.closed.filter((t) => t !== path), path].slice(-20),
+    }));
+  },
+  closeTabs(which, path) {
+    const s = get();
+    const i = path ? s.tabs.indexOf(path) : -1;
+    const drop = s.tabs.filter((t, j) => {
+      if (s.pinned.includes(t) && which !== 'all') return false;
+      if (which === 'others') return t !== path;
+      if (which === 'right') return j > i;
+      if (which === 'saved') return !isDirty(s, t);
+      return true;
+    });
+    for (const t of drop) get().closeTab(t);
+    if (path && get().tabs.includes(path)) set({ active: path });
+  },
+  keepTab(path) {
+    if (get().preview === path) set({ preview: null });
+  },
+  pinTab(path, pin) {
+    set((s) => {
+      const pinned = pin ? [...s.pinned.filter((t) => t !== path), path] : s.pinned.filter((t) => t !== path);
+      // Pinned tabs sit first, in pin order.
+      const tabs = [...pinned.filter((t) => s.tabs.includes(t)), ...s.tabs.filter((t) => !pinned.includes(t))];
+      return { pinned, tabs, preview: s.preview === path ? null : s.preview };
+    });
+  },
+  moveTab(path, to) {
+    set((s) => {
+      const from = s.tabs.indexOf(path);
+      if (from < 0) return {};
+      const pinCount = s.pinned.filter((t) => s.tabs.includes(t)).length;
+      const isPinned = s.pinned.includes(path);
+      // Pinned and unpinned tabs each stay in their own group.
+      const lo = isPinned ? 0 : pinCount;
+      const hi = isPinned ? pinCount - 1 : s.tabs.length - 1;
+      const target = Math.max(lo, Math.min(hi, to));
+      const tabs = [...s.tabs];
+      tabs.splice(from, 1);
+      tabs.splice(target, 0, path);
+      return { tabs, preview: s.preview === path ? null : s.preview };
+    });
+  },
+  reopenClosed() {
+    const { closed, tabs, tree } = get();
+    const path = [...closed].reverse().find((p) => !tabs.includes(p) && (isViewTab(p) || tree.includes(p)));
+    if (!path) return;
+    set({ closed: closed.filter((p) => p !== path) });
+    get().open(path);
   },
   setFile(path, text) {
-    set((s) => ({ files: { ...s.files, [path]: text } }));
+    // Editing a preview tab keeps it.
+    set((s) => ({ files: { ...s.files, [path]: text }, preview: s.preview === path && s.saved[path] != null && s.saved[path] !== text ? null : s.preview }));
   },
   setTerm(open) {
     set({ termOpen: open });
