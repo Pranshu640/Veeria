@@ -1,0 +1,267 @@
+//! Live end-to-end run: drives a real OpenCode server with a free model through
+//! veeria's whole loop (plan, one-file steps, review, apply, checks, questions).
+//!
+//!   VEERIA_OPENCODE_BIN=/path/to/opencode cargo run -p veeria-engine --example e2e -- [model] [--reject-one] [--coach]
+//!
+//! It plays the person: approves the plan, accepts routine functions with one
+//! confirm, accepts risky hunks one by one (or rejects the first with
+//! --reject-one), applies each step and answers the questions.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+use veeria_engine::protocol::*;
+use veeria_engine::{Engine, EngineConfig};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let model = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .cloned()
+        .unwrap_or_else(|| "opencode/big-pickle".into());
+    let reject_one = args.iter().any(|a| a == "--reject-one");
+    let coach = args.iter().any(|a| a == "--coach");
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("shop");
+    std::fs::create_dir_all(root.join("app"))?;
+    std::fs::write(
+        root.join("app/cart.py"),
+        "from app.pricing import unit_price\n\n\ndef cart_total(items):\n    total = 0\n    for item in items:\n        total += unit_price(item[\"sku\"]) * item[\"qty\"]\n    return total\n",
+    )?;
+    std::fs::write(root.join("app/pricing.py"), "PRICES = {\"apple\": 0.5, \"pear\": 0.75}\n\n\ndef unit_price(sku):\n    return PRICES[sku]\n")?;
+    std::fs::write(root.join("app/__init__.py"), "")?;
+
+    let engine = Engine::start(EngineConfig {
+        data_dir: dir.path().join("data"),
+        opencode_bin: None,
+    })
+    .await?;
+    let mut rx = engine.subscribe();
+    let opened = engine.open_project(root.to_str().unwrap()).await?;
+    println!(
+        "opened {} ({:?}), git init: {}",
+        opened.project.name, opened.project.languages, opened.git_initialised
+    );
+    let mut settings = opened.settings.clone();
+    settings.model = model.clone();
+    settings.check_command = Some("python3 -c 'from app.cart import cart_total; print(cart_total([{\"sku\": \"apple\", \"qty\": 2}]))'".into());
+    engine.update_settings(&opened.project.id, settings)?;
+
+    let thread = engine.create_thread(
+        &opened.project.id,
+        Some("discount codes".into()),
+        if coach {
+            ThreadMode::Coach
+        } else {
+            ThreadMode::Review
+        },
+    )?;
+    let task = "Add discount codes: a new function apply_discount(total, code) in a new file app/discounts.py \
+                (codes: SAVE10 = 10% off, HALF = 50% off; unknown codes raise ValueError), and make cart_total in app/cart.py \
+                accept an optional code argument and apply it.";
+    println!("\n> {task}\n");
+    engine.send(&thread.id, task, thread.mode).await?;
+
+    let started = Instant::now();
+    let mut rejected = false;
+    let mut plan_done = false;
+    let mut text = String::new();
+    loop {
+        if started.elapsed() > Duration::from_secs(600) {
+            anyhow::bail!("timed out");
+        }
+        let ev = match tokio::time::timeout(Duration::from_secs(150), rx.recv()).await {
+            Ok(Ok(ev)) => ev,
+            Ok(Err(e)) => anyhow::bail!("event stream: {e}"),
+            Err(_) => {
+                let msgs = engine.debug_thread(&thread.id).await?;
+                std::fs::write(
+                    "/tmp/veeria-e2e-session.json",
+                    serde_json::to_string_pretty(&msgs)?,
+                )?;
+                anyhow::bail!("no event for 240 s (session dumped to /tmp/veeria-e2e-session.json)")
+            }
+        };
+        match ev {
+            ServerEvent::AgentDelta { text: t, done, .. } => {
+                text.push_str(&t);
+                if done == Some(true) {
+                    if !text.trim().is_empty() {
+                        println!("lumi: {}\n", text.trim());
+                    }
+                    text.clear();
+                    if plan_done {
+                        break;
+                    }
+                }
+            }
+            ServerEvent::AgentTool { activity, .. } if activity.state != ToolState::Run => {
+                println!("  · {} ({:?})", activity.label, activity.state)
+            }
+            ServerEvent::AgentStatus { line, .. } => println!("  [lumi: {line}]"),
+            ServerEvent::AgentError { message, .. } => println!("  ! agent error: {message}"),
+            ServerEvent::ProviderLimited { provider, .. } => {
+                println!("  ! {provider} limited, falling back")
+            }
+            ServerEvent::ClarifyAsked {
+                thread_id,
+                questions,
+            } => {
+                println!(
+                    "CLARIFY: {:?}",
+                    questions.iter().map(|q| &q.question).collect::<Vec<_>>()
+                );
+                let answers: BTreeMap<_, _> = questions
+                    .iter()
+                    .map(|q| {
+                        (
+                            q.id.clone(),
+                            q.suggestions.first().cloned().unwrap_or_default(),
+                        )
+                    })
+                    .collect();
+                engine.clarify_answer(&thread_id, answers)?;
+            }
+            ServerEvent::PlanProposed { plan, graph } => {
+                println!("PLAN: {} (entry {})", plan.goal, plan.entry_symbol);
+                for s in &plan.steps {
+                    println!("  {}. {} [{:?}] {}", s.order, s.file, s.tier, s.intent);
+                }
+                println!(
+                    "  flow: {} nodes, {} edges, root {}",
+                    graph.nodes.len(),
+                    graph.edges.len(),
+                    graph.root_id
+                );
+                if plan.status == PlanStatus::Draft {
+                    engine.plan_approve(&plan.id)?;
+                    println!("  -> approved");
+                }
+            }
+            ServerEvent::StepProposed {
+                step, hunks, graph, ..
+            } => {
+                println!(
+                    "STEP {} {} ({:?}): {} hunk(s)",
+                    step.order,
+                    step.file,
+                    step.tier,
+                    hunks.len()
+                );
+                for h in &hunks {
+                    println!(
+                        "  - [{:?}] {} :: {} | {}",
+                        h.tier, h.symbol, h.title, h.tier_reason
+                    );
+                }
+                println!(
+                    "  flow: {:?}",
+                    graph
+                        .nodes
+                        .iter()
+                        .map(|n| format!("{}={:?}", n.name, n.status))
+                        .collect::<Vec<_>>()
+                );
+                println!(
+                    "  edges: {:?}",
+                    graph
+                        .edges
+                        .iter()
+                        .map(|e| format!(
+                            "{}->{} {:?}",
+                            e.from.rsplit("::").next().unwrap(),
+                            e.to.rsplit("::").next().unwrap(),
+                            e.status
+                        ))
+                        .collect::<Vec<_>>()
+                );
+                let mut symbols: Vec<String> = hunks
+                    .iter()
+                    .filter(|h| h.tier == Tier::Routine)
+                    .map(|h| h.symbol.clone())
+                    .collect();
+                symbols.dedup();
+                for s in symbols {
+                    engine.hunk_confirm_symbol(&step.id, &s)?;
+                }
+                for h in hunks
+                    .iter()
+                    .filter(|h| h.tier == Tier::Risky && h.decision == HunkDecision::Pending)
+                {
+                    if reject_one && !rejected {
+                        rejected = true;
+                        engine.hunk_decide(
+                            &h.id,
+                            HunkDecision::Rejected,
+                            None,
+                            Some("keep error messages short, no f-strings with user input".into()),
+                        )?;
+                        println!("  -> rejected {}", h.title);
+                    } else {
+                        engine.hunk_decide(&h.id, HunkDecision::Accepted, None, None)?;
+                    }
+                }
+                engine.step_apply(&step.id).await?;
+                println!("  -> applied");
+            }
+            ServerEvent::CoachHints { step_id, hints, .. } => {
+                println!(
+                    "COACH hints for {step_id}: {:?}",
+                    hints.iter().map(|h| &h.text).collect::<Vec<_>>()
+                );
+                // Simulate a person who types exactly the ghost code (worst-case honest learner).
+                engine.coach_handoff(&step_id)?;
+            }
+            ServerEvent::StepApplied { step_id, .. } => println!("APPLIED {step_id}"),
+            ServerEvent::CheckResult { result } => println!(
+                "CHECK {} passed={} {}",
+                result.name,
+                result.passed,
+                result
+                    .detail
+                    .unwrap_or_default()
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+            ),
+            ServerEvent::PlanUpdated { plan } => {
+                if plan.status == PlanStatus::Done {
+                    plan_done = true;
+                }
+            }
+            ServerEvent::QuestionsAsked { set } => {
+                println!("QUESTIONS (required={}):", set.required);
+                let mut answers = BTreeMap::new();
+                for q in &set.questions {
+                    println!("  ? {}", q.question);
+                    answers.insert(q.id.clone(), "It raises ValueError for unknown codes, and SAVE10 multiplies the total by 0.9.".to_string());
+                }
+                let fb = engine.questions_answer(&set.id, answers).await?;
+                for f in fb {
+                    println!("  graded: {:?} {}", f.correct, f.feedback);
+                }
+            }
+            ServerEvent::UsageUpdated { usage } => println!(
+                "  (usage {}/{} today: {}, {:?})",
+                usage.provider, usage.model, usage.requests_today, usage.privacy
+            ),
+            _ => {}
+        }
+    }
+    println!("\n--- final files ---");
+    for f in ["app/discounts.py", "app/cart.py"] {
+        println!(
+            "## {f}\n{}",
+            std::fs::read_to_string(root.join(f)).unwrap_or_else(|_| "(missing)".into())
+        );
+    }
+    let out = std::process::Command::new("git")
+        .args(["for-each-ref", "refs/veeria"])
+        .current_dir(&root)
+        .output()?;
+    println!("checkpoints:\n{}", String::from_utf8_lossy(&out.stdout));
+    println!("took {:.0} s", started.elapsed().as_secs_f32());
+    Ok(())
+}

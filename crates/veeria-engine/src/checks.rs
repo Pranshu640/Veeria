@@ -20,7 +20,12 @@ pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
         name: "syntax".into(),
         passed: fs.syntax_errors.is_empty(),
         detail: (!fs.syntax_errors.is_empty()).then(|| {
-            let lines: Vec<String> = fs.syntax_errors.iter().take(5).map(|l| l.to_string()).collect();
+            let lines: Vec<String> = fs
+                .syntax_errors
+                .iter()
+                .take(5)
+                .map(|l| l.to_string())
+                .collect();
             format!("{file}: syntax error near line {}", lines.join(", "))
         }),
     })
@@ -28,7 +33,11 @@ pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
 
 /// Runs the project's check command (tests or linter), with a timeout.
 pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -> CheckResult {
-    let shell = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+    let shell = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
     let run = Command::new(shell.0)
         .arg(shell.1)
         .arg(cmd)
@@ -39,16 +48,32 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
         .kill_on_drop(true)
         .output();
     let (passed, detail) = match tokio::time::timeout(timeout, run).await {
-        Err(_) => (false, format!("`{cmd}` timed out after {} s", timeout.as_secs())),
+        Err(_) => (
+            false,
+            format!("`{cmd}` timed out after {} s", timeout.as_secs()),
+        ),
         Ok(Err(e)) => (false, format!("could not run `{cmd}`: {e}")),
         Ok(Ok(o)) => {
             let mut out = String::from_utf8_lossy(&o.stdout).to_string();
             out.push_str(&String::from_utf8_lossy(&o.stderr));
-            let tail: String = out.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            let tail: String = out
+                .lines()
+                .rev()
+                .take(40)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
             (o.status.success(), tail)
         }
     };
-    CheckResult { step_id: step_id.into(), name: cmd.into(), passed, detail: Some(detail).filter(|d| !d.is_empty()) }
+    CheckResult {
+        step_id: step_id.into(),
+        name: cmd.into(),
+        passed,
+        detail: Some(detail).filter(|d| !d.is_empty()),
+    }
 }
 
 async fn git(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
@@ -57,9 +82,16 @@ async fn git(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String>
     for (k, v) in env {
         c.env(k, v);
     }
-    let o = c.output().await.with_context(|| format!("git {}", args.join(" ")))?;
+    let o = c
+        .output()
+        .await
+        .with_context(|| format!("git {}", args.join(" ")))?;
     if !o.status.success() {
-        bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
@@ -73,20 +105,25 @@ pub async fn ensure_repo(root: &Path) -> Result<bool> {
 }
 
 pub async fn current_branch(root: &Path) -> String {
-    git(root, &["rev-parse", "--abbrev-ref", "HEAD"], &[]).await.unwrap_or_else(|_| "main".into())
+    git(root, &["rev-parse", "--abbrev-ref", "HEAD"], &[])
+        .await
+        .unwrap_or_else(|_| "main".into())
 }
 
 /// Snapshots the whole working tree (tracked and untracked, honouring .gitignore)
 /// into a commit under refs/veeria/checkpoints/<name>, without touching the
 /// person's index, branch or stash. Returns the commit id.
 pub async fn snapshot(root: &Path, name: &str, message: &str) -> Result<String> {
-    let tmp = std::env::temp_dir().join(format!("veeria-index-{}", crate::opencode::random_token()));
+    let tmp =
+        std::env::temp_dir().join(format!("veeria-index-{}", crate::opencode::random_token()));
     let idx = tmp.to_string_lossy().to_string();
     let env = [("GIT_INDEX_FILE", idx.as_str())];
     let result = async {
         git(root, &["add", "-A", "."], &env).await?;
         let tree = git(root, &["write-tree"], &env).await?;
-        let parent = git(root, &["rev-parse", "--verify", "-q", "HEAD"], &[]).await.ok();
+        let parent = git(root, &["rev-parse", "--verify", "-q", "HEAD"], &[])
+            .await
+            .ok();
         let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
         if let Some(p) = parent.as_deref() {
             args.extend(["-p", p]);
@@ -98,7 +135,16 @@ pub async fn snapshot(root: &Path, name: &str, message: &str) -> Result<String> 
             ("GIT_COMMITTER_EMAIL", "checkpoints@veeria.local"),
         ];
         let commit = git(root, &args, &ident).await?;
-        git(root, &["update-ref", &format!("refs/veeria/checkpoints/{name}"), &commit], &[]).await?;
+        git(
+            root,
+            &[
+                "update-ref",
+                &format!("refs/veeria/checkpoints/{name}"),
+                &commit,
+            ],
+            &[],
+        )
+        .await?;
         Ok::<String, anyhow::Error>(commit)
     }
     .await;
@@ -113,7 +159,11 @@ pub async fn restore_files(root: &Path, commit: &str, files: &[String]) -> Resul
         match git(root, &["cat-file", "-e", &format!("{commit}:{f}")], &[]).await {
             Ok(_) => {
                 // Raw bytes, not the trimmed helper output.
-                let o = Command::new("git").args(["cat-file", "blob", &format!("{commit}:{f}")]).current_dir(root).output().await?;
+                let o = Command::new("git")
+                    .args(["cat-file", "blob", &format!("{commit}:{f}")])
+                    .current_dir(root)
+                    .output()
+                    .await?;
                 let p = root.join(f);
                 if let Some(d) = p.parent() {
                     std::fs::create_dir_all(d)?;
@@ -142,11 +192,18 @@ mod tests {
         std::fs::write(root.join("a.txt"), "two\n").unwrap();
         std::fs::write(root.join("b.txt"), "new\n").unwrap();
         snapshot(root, "s1", "step 1").await.unwrap();
-        restore_files(root, &c1, &["a.txt".into(), "b.txt".into()]).await.unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+        restore_files(root, &c1, &["a.txt".into(), "b.txt".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "one\n"
+        );
         assert!(!root.join("b.txt").exists());
         // The person's index is untouched (nothing staged).
-        let staged = git(root, &["diff", "--cached", "--name-only"], &[]).await.unwrap();
+        let staged = git(root, &["diff", "--cached", "--name-only"], &[])
+            .await
+            .unwrap();
         assert_eq!(staged, "");
     }
 
@@ -155,7 +212,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let ok = command("s", d.path(), "echo fine", Duration::from_secs(10)).await;
         assert!(ok.passed);
-        let bad = command("s", d.path(), "echo broken >&2; exit 3", Duration::from_secs(10)).await;
+        let bad = command(
+            "s",
+            d.path(),
+            "echo broken >&2; exit 3",
+            Duration::from_secs(10),
+        )
+        .await;
         assert!(!bad.passed);
         assert!(bad.detail.unwrap().contains("broken"));
     }

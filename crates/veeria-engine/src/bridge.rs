@@ -50,13 +50,25 @@ struct CallBody {
 impl Bridge {
     /// Starts the bridge. New calls arrive on the returned receiver; cancelled call ids
     /// on the second one.
-    pub async fn start() -> anyhow::Result<(Bridge, mpsc::UnboundedReceiver<ToolCall>, mpsc::UnboundedReceiver<String>)> {
+    pub async fn start() -> anyhow::Result<(
+        Bridge,
+        mpsc::UnboundedReceiver<ToolCall>,
+        mpsc::UnboundedReceiver<String>,
+    )> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
-        let bridge = Bridge { url: format!("http://{addr}"), token: crate::opencode::random_token(), calls: Default::default() };
+        let bridge = Bridge {
+            url: format!("http://{addr}"),
+            token: crate::opencode::random_token(),
+            calls: Default::default(),
+        };
         let (tx, rx) = mpsc::unbounded_channel();
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
-        let state = AppState { bridge: bridge.clone(), tx, cancel_tx };
+        let state = AppState {
+            bridge: bridge.clone(),
+            tx,
+            cancel_tx,
+        };
         let app = Router::new()
             .route("/call", post(call))
             .route("/wait/{id}", get(wait))
@@ -71,7 +83,8 @@ impl Bridge {
     /// Delivers the answer to a pending call.
     pub fn resolve(&self, id: &str, output: String) {
         if let Some(tx) = self.calls.lock().unwrap().get(id) {
-            let _ = tx.send(Some(output));
+            // send_replace stores the value even when no poller is currently waiting.
+            tx.send_replace(Some(output));
         }
     }
 
@@ -80,23 +93,44 @@ impl Bridge {
     }
 }
 
-async fn call(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<CallBody>) -> Result<Json<Value>, StatusCode> {
+async fn call(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CallBody>,
+) -> Result<Json<Value>, StatusCode> {
     if !s.bridge.authorised(&headers) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let id = format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let (wtx, _) = watch::channel(None);
     s.bridge.calls.lock().unwrap().insert(id.clone(), wtx);
-    let _ = s.tx.send(ToolCall { id: id.clone(), tool: body.tool, session_id: body.session_id, args: body.args });
+    let _ = s.tx.send(ToolCall {
+        id: id.clone(),
+        tool: body.tool,
+        session_id: body.session_id,
+        args: body.args,
+    });
     Ok(Json(json!({ "id": id })))
 }
 
-async fn wait(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, StatusCode> {
+async fn wait(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
     if !s.bridge.authorised(&headers) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let rx = s.bridge.calls.lock().unwrap().get(&id).map(|t| t.subscribe());
-    let Some(mut rx) = rx else { return Err(StatusCode::NOT_FOUND) };
+    let rx = s
+        .bridge
+        .calls
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|t| t.subscribe());
+    let Some(mut rx) = rx else {
+        return Err(StatusCode::NOT_FOUND);
+    };
     let done = |v: &Option<String>| v.clone();
     if let Some(out) = done(&rx.borrow()) {
         s.bridge.calls.lock().unwrap().remove(&id);
@@ -114,7 +148,11 @@ async fn wait(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Stri
     }
 }
 
-async fn cancel(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> StatusCode {
+async fn cancel(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> StatusCode {
     if !s.bridge.authorised(&headers) {
         return StatusCode::UNAUTHORIZED;
     }

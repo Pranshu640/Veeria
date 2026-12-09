@@ -691,16 +691,30 @@ impl Gate {
 
     /// After a failed check: a new step for the same file, right after `step_id`.
     pub fn add_fix_step(&mut self, step_id: &str, problem: &str) -> R<Step> {
-        let pid = self.step_plan.get(step_id).cloned().ok_or_else(|| GateError::NotFound(step_id.into()))?;
-        let plan = self.plans.get_mut(&pid).ok_or_else(|| GateError::NotFound(pid.clone()))?;
-        let pos = plan.steps.iter().position(|s| s.id == step_id).ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let pid = self
+            .step_plan
+            .get(step_id)
+            .cloned()
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let plan = self
+            .plans
+            .get_mut(&pid)
+            .ok_or_else(|| GateError::NotFound(pid.clone()))?;
+        let pos = plan
+            .steps
+            .iter()
+            .position(|s| s.id == step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
         let base = plan.steps[pos].clone();
         let fix = Step {
             id: id("step"),
             plan_id: pid.clone(),
             order: 0,
             file: base.file.clone(),
-            intent: format!("Fix the failed check: {}", problem.lines().next().unwrap_or(problem)),
+            intent: format!(
+                "Fix the failed check: {}",
+                problem.lines().next().unwrap_or(problem)
+            ),
             why: "a check failed after the previous step".into(),
             planned_symbols: vec![],
             tier: Tier::Routine,
@@ -720,7 +734,10 @@ impl Gate {
     pub fn rewind_targets(&mut self, step_id: &str) -> R<(Vec<String>, Vec<Id>)> {
         let plan = self.plan_of_step(step_id)?.clone();
         let pos = plan.steps.iter().position(|s| s.id == step_id).unwrap();
-        let later: Vec<&Step> = plan.steps[pos..].iter().filter(|s| s.status == StepStatus::Applied).collect();
+        let later: Vec<&Step> = plan.steps[pos..]
+            .iter()
+            .filter(|s| s.status == StepStatus::Applied)
+            .collect();
         let mut files: Vec<String> = later.iter().map(|s| s.file.clone()).collect();
         files.sort();
         files.dedup();
@@ -960,8 +977,10 @@ fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Ve
         // A piece of only blank lines joins the piece after it.
         let mut k = 0;
         while k + 2 < bounds.len() {
-            let piece = &lines[(bounds[k] - h.new_start) as usize..(bounds[k + 1] - h.new_start) as usize];
-            if piece.iter().all(|l| l.trim().is_empty()) && (k > 0 || h.old_text.trim().is_empty()) {
+            let piece =
+                &lines[(bounds[k] - h.new_start) as usize..(bounds[k + 1] - h.new_start) as usize];
+            if piece.iter().all(|l| l.trim().is_empty()) && (k > 0 || h.old_text.trim().is_empty())
+            {
                 bounds.remove(k + 1);
             } else {
                 k += 1;
