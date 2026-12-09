@@ -236,13 +236,14 @@ export function Tabs() {
   const tabs = useStore((s) => s.tabs);
   const active = useStore((s) => s.active);
   const reviewFile = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId)?.file : undefined));
+  const dirty = useStore((s) => s.tabs.filter((t) => s.files[t] != null && s.saved[t] != null && s.files[t] !== s.saved[t]).join('\n'));
   return (
     <div className="vx-tabs" role="tablist">
       {tabs.map((t) => (
         <div key={t} role="tab" aria-selected={t === active} className={`vx-tab ${t === active ? 'on' : ''}`} onClick={() => useStore.setState({ active: t })}>
           <Icon name={t === FLOW_TAB ? 'flow' : 'files'} size={13} />
           <span>{t === FLOW_TAB ? 'Flow: add login' : t.split('/').pop()}</span>
-          {t === reviewFile && <span className="vx-tab-dot" title="Waiting for your review" />}
+          {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
           <button
             className="vx-tab-x"
             aria-label="Close tab"

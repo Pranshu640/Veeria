@@ -18,6 +18,11 @@ export function useGlobalKeys() {
         st.toggleAgent();
         return;
       }
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (st.active) void st.saveFile(st.active);
+        return;
+      }
       if (st.paletteOpen) return;
 
       const t = e.target as HTMLElement;

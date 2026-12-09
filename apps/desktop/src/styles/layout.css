@@ -236,3 +236,4 @@
 .vx-crumbs .vx-crumbs-path { flex-shrink: 0; }
 .vx-seg { flex-shrink: 0; }
 .vx-step-syms { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-tab-dot.unsaved { background: var(--text-3); }

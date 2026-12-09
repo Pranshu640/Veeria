@@ -88,6 +88,7 @@ function FeedRow({ item }: { item: FeedItem }) {
     case 'user':
       return <div className="vx-msg-user">{item.text}</div>;
     case 'agent':
+      if (!/[\p{L}\p{N}]/u.test(item.text)) return null; // nothing worth showing yet (a lone "." or whitespace)
       return (
         <div className="vx-msg-agent">
           <div className="vx-avatar"><Lumi mood={item.done ? 'awake' : 'awake'} /></div>

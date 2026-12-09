@@ -5,7 +5,7 @@
 export * from './generated/veeria';
 
 import type {
-  CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsList, FsRead, GraphGet, HunkAsk, HunkConfirmSymbol,
+  CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsList, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
   ThreadCreate, ThreadSend,
 } from './generated/veeria';
@@ -36,6 +36,7 @@ export interface ClientCalls {
   graph_get: GraphGet;
   fs_read: FsRead;
   fs_list: FsList;
+  fs_write: FsWrite;
   models_list: ModelsList;
   models_set_key: ModelsSetKey;
 }

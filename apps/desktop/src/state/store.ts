@@ -43,6 +43,8 @@ interface State {
   theme: 'light' | 'dark';
   panel: Panel;
   files: Record<string, string>;
+  /** Text as last read from or written to disk. A file whose text differs has unsaved edits. */
+  saved: Record<string, string>;
   tree: string[];
   tabs: string[];
   active: string | null;
@@ -72,6 +74,9 @@ interface State {
   open(path: string, line?: number): void;
   closeTab(path: string): void;
   setFile(path: string, text: string): void;
+  /** Set the text as it is on disk (read, applied or saved). */
+  setDisk(path: string, text: string): void;
+  saveFile(path: string): Promise<void>;
   setAgentWidth(w: number): void;
   toggleAgent(): void;
   setPalette(open: boolean): void;
@@ -118,6 +123,7 @@ export const useStore = create<State>((set, get) => ({
   theme: savedTheme ?? 'light',
   panel: 'files',
   files: isDemo ? { ...TASKLY_FILES } : {},
+  saved: isDemo ? { ...TASKLY_FILES } : {},
   tree: isDemo ? [...TASKLY_TREE] : [],
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
   active: isDemo ? 'src/routes/tasks.ts' : null,
@@ -144,7 +150,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as { project: { id: string; name: string; rootPath: string } };
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, files: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, files: {}, saved: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
       const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
       set({ threadId: thread.id });
       localStorage.setItem('veeria.lastProject', rootPath);
@@ -187,7 +193,7 @@ export const useStore = create<State>((set, get) => ({
     const { tabs, core, files } = get();
     if (core && path !== FLOW_TAB && files[path] == null) {
       void safeCall('fs_read', { path }).then((text) => {
-        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setFile(path, text);
+        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
       });
     }
     set({ tabs: tabs.includes(path) ? tabs : [...tabs, path], active: path });
@@ -201,6 +207,24 @@ export const useStore = create<State>((set, get) => ({
   },
   setFile(path, text) {
     set((s) => ({ files: { ...s.files, [path]: text } }));
+  },
+  setDisk(path, text) {
+    set((s) => ({ files: { ...s.files, [path]: text }, saved: { ...s.saved, [path]: text } }));
+  },
+  async saveFile(path) {
+    const { core, files, saved } = get();
+    const text = files[path];
+    if (text == null || text === saved[path]) return;
+    if (core) {
+      try {
+        await call('fs_write', { path, text });
+      } catch (err) {
+        const s = get();
+        set({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't save ${path.split('/').pop()}. ${String(err)}`, done: true }], agentOpen: true });
+        return;
+      }
+    }
+    set((s) => ({ saved: { ...s.saved, [path]: text } }));
   },
   setAgentWidth(w) {
     set({ agentWidth: Math.max(340, Math.min(640, w)) });
@@ -228,7 +252,12 @@ export const useStore = create<State>((set, get) => ({
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t) } : s.thread,
     }));
     const threadId = get().threadId;
-    if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
+    // lumi reads files from disk, so unsaved edits are saved before it starts.
+    const { files, saved } = get();
+    const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
+    void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
+      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
+    });
   },
   answerClarify(feedId, answers) {
     set((s) => ({ feed: s.feed.map((f) => (f.id === feedId && f.kind === 'clarify' ? { ...f, answers } : f)) }));
@@ -393,6 +422,7 @@ function reduce(ev: ServerEvent) {
         currentStepId: ev.stepId,
         stepBefore: { ...s.stepBefore, [ev.stepId]: ev.before },
         files: { ...s.files, [ev.file]: ev.before },
+        saved: { ...s.saved, [ev.file]: ev.before },
         coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false },
         feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
         tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),
@@ -430,6 +460,7 @@ function reduce(ev: ServerEvent) {
       set({
         plan,
         files: step ? { ...s.files, [step.file]: ev.after } : s.files,
+        saved: step ? { ...s.saved, [step.file]: ev.after } : s.saved,
         currentStepId: s.currentStepId === ev.stepId ? null : s.currentStepId,
         focusedHunk: null,
         coach: s.coach?.stepId === ev.stepId ? null : s.coach,
