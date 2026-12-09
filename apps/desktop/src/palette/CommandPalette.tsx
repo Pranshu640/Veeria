@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB } from '../state/store';
 import { toggleTheme } from '../state/prefs';
+import { openFolder, recentProjects } from '../state/workspace';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { symbolsOf } from './symbols';
@@ -78,6 +79,11 @@ export function CommandPalette() {
         { id: 'c-coach', group: 'Commands', label: st.thread.mode === 'coach' ? 'Switch to Review mode' : 'Switch to Coach mode', hint: st.thread.mode === 'coach' ? 'lumi writes' : 'you write, lumi checks', icon: 'coach', run: () => { close(); st.setMode(st.thread.mode === 'coach' ? 'review' : 'coach'); } },
         { id: 'c-agent', group: 'Commands', label: 'Toggle agent panel', hint: '⌘J', icon: 'grip', run: () => { close(); st.toggleAgent(); } },
         { id: 'c-reload', group: 'Commands', label: 'Reload file tree', icon: 'undo', run: () => { close(); void st.loadTree(); } },
+        { id: 'c-split', group: 'Commands', label: 'Split editor right', hint: '⌘\\', icon: 'split', run: () => { close(); st.splitRight(); } },
+        { id: 'c-reopen', group: 'Commands', label: 'Reopen closed tab', hint: '⌘⇧T', icon: 'undo', run: () => { close(); st.reopenClosed(); } },
+        { id: 'c-closeall', group: 'Commands', label: 'Close all tabs', icon: 'close', run: () => { close(); st.closeTabs('all'); } },
+        ...(st.core ? [{ id: 'c-open', group: 'Commands', label: 'Open folder…', hint: '⌘O', icon: 'folder' as const, run: () => { close(); void openFolder(); } }] : []),
+        ...recentProjects().filter((r) => r.path !== st.project?.rootPath).map((r) => ({ id: `c-recent-${r.path}`, group: 'Commands', label: `Open recent: ${r.name}`, hint: r.path, icon: 'folder' as const, run: () => { close(); void openFolder(r.path); } })),
       ];
       return rank(cmds);
     }

@@ -157,7 +157,7 @@ export function Explorer() {
     }
     setSel([n.path]);
     setAnchor(n.path);
-    if (n.file) useStore.getState().open(n.path);
+    if (n.file) useStore.getState().open(n.path, undefined, true);
     else setCollapsed((c) => { const s = new Set(c); if (s.has(n.path)) s.delete(n.path); else s.add(n.path); return s; });
   };
 
@@ -344,6 +344,7 @@ function TreeRow(p: RowProps) {
     onDragOver: (e: React.DragEvent) => p.onDragOver(e, node),
     onDrop: p.onDrop,
     onClick: (e: React.MouseEvent) => p.onClick(e, node),
+    onDoubleClick: () => node.file && useStore.getState().keepTab(node.path),
     onContextMenu: (e: React.MouseEvent) => p.onMenu(e, node),
   };
 

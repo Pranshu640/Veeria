@@ -69,6 +69,18 @@
 .vx-tab-x { border: 0; background: transparent; color: var(--text-4); width: 20px; height: 20px; border-radius: var(--r-1); display: flex; align-items: center; justify-content: center; cursor: pointer; visibility: hidden; }
 .vx-tab:hover .vx-tab-x, .vx-tab.on .vx-tab-x { visibility: visible; }
 .vx-tab-x:hover { background: var(--raised); color: var(--text); }
+.vx-groups { flex: 1; min-height: 0; display: flex; }
+.vx-group { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vx-group + .vx-group { border-left: 1px solid var(--line); }
+.vx-group:not(.focused) .vx-tab.on { box-shadow: inset 0 -2px 0 var(--text-4); }
+.vx-tabs-rest { flex: 1; min-width: 24px; }
+.vx-tabs-split { align-self: center; margin: 0 6px; flex: none; color: var(--text-3); }
+.vx-tab.preview .vx-tab-name { font-style: italic; }
+.vx-tab-hint { color: var(--text-4); font-size: 11px; }
+.vx-tab.pinned .vx-tab-x.pin { visibility: visible; color: var(--text-3); }
+.vx-tab.drop-before { box-shadow: inset 2px 0 0 var(--lamp); }
+.vx-tab.drop-after { box-shadow: inset -2px 0 0 var(--lamp); }
+.vx-menu-item:disabled { color: var(--text-4); cursor: default; background: none; }
 .vx-crumbs {
   height: 36px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px;
   font-size: 12px; border-bottom: 1px solid var(--line); background: var(--bg);
@@ -226,6 +238,15 @@
 .vx-welcome-actions { display: flex; gap: 8px; margin-top: 8px; }
 .vx-welcome-actions .btn { min-height: 36px; padding: 0 16px; font-size: 13.5px; }
 .vx-welcome-error { color: var(--removed); font-family: var(--font-mono); font-size: 12px; }
+.vx-recent { width: min(440px, 100%); margin-top: 12px; display: flex; flex-direction: column; }
+.vx-recent-head { font-size: 11.5px; padding: 0 8px 4px; }
+.vx-recent-row { display: flex; align-items: center; gap: 4px; border-radius: var(--r-2); }
+.vx-recent-row:hover { background: var(--panel); }
+.vx-recent-row .btn { visibility: hidden; margin-right: 4px; }
+.vx-recent-row:hover .btn { visibility: visible; }
+.vx-recent-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text); text-align: left; cursor: pointer; }
+.vx-recent-name { flex: none; }
+.vx-recent-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: right; }
 .vx-welcome-foot { font-size: 12px; margin-top: 24px !important; }
 .vx-tool { min-width: 0; }
 .vx-tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

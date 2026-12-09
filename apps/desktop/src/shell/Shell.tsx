@@ -139,29 +139,3 @@ export function StatusBar() {
   );
 }
 
-/* ---------- Tabs ---------- */
-
-export function Tabs() {
-  const tabs = useStore((s) => s.tabs);
-  const active = useStore((s) => s.active);
-  const reviewFile = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId)?.file : undefined));
-  const dirty = useStore((s) => s.tabs.filter((t) => s.files[t] != null && s.saved[t] != null && s.files[t] !== s.saved[t]).join('\n'));
-  return (
-    <div className="vx-tabs" role="tablist">
-      {tabs.map((t) => (
-        <div key={t} role="tab" aria-selected={t === active} className={`vx-tab ${t === active ? 'on' : ''}`} onClick={() => useStore.setState({ active: t })}>
-          {t === FLOW_TAB || t === SETTINGS_TAB || t.startsWith(DIFF_PREFIX) ? <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : 'changes'} size={13} /> : <Icon name={fileIcon(t).icon} size={13} color={fileIcon(t).color} />}
-          <span>{t === FLOW_TAB ? 'Flow view' : t === SETTINGS_TAB ? 'Settings' : t.startsWith(DIFF_PREFIX) ? `${t.split('/').pop()} (diff)` : t.split('/').pop()}</span>
-          {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
-          <button
-            className="vx-tab-x"
-            aria-label="Close tab"
-            onClick={(e) => { e.stopPropagation(); useStore.getState().closeTab(t); }}
-          >
-            <Icon name="close" size={12} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}

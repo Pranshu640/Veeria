@@ -18,6 +18,8 @@ const P: Record<string, ReactElement> = {
   branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 7v10M18 9c0 5-6 4-12 8" /></>,
   spin: <path d="M12 3a9 9 0 1 0 9 9" />,
   dot: <circle cx="12" cy="12" r="4" />,
+  split: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></>,
+  pin: <><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></>,
   ring: <circle cx="12" cy="12" r="5" />,
   play: <path d="M7 5l12 7-12 7z" />,
   folder: <path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,

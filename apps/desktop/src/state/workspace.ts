@@ -1,0 +1,144 @@
+import type { editor as MonacoEditor } from 'monaco-editor';
+import { useStore, isViewTab, type EditorGroup, type Panel } from './store';
+
+const DIFF_PREFIX = 'diff://';
+
+/**
+ * Where you were in each project: groups and tabs, cursors and scroll, panels.
+ * Kept in localStorage per project folder until the core's workspace storage lands (VEE-015).
+ */
+interface Workspace {
+  groups: EditorGroup[];
+  focus: number;
+  panel: Panel;
+  agentOpen: boolean;
+  termOpen: boolean;
+  views: Record<string, MonacoEditor.ICodeEditorViewState>;
+  closed: string[];
+}
+
+export interface RecentProject {
+  path: string;
+  name: string;
+  at: number;
+}
+
+const RECENT = 'veeria.recentProjects';
+const wsKey = (root: string) => `veeria.ws:${root}`;
+
+/** Cursor and scroll per file, shared by the editors. */
+export const viewStates = new Map<string, MonacoEditor.ICodeEditorViewState>();
+
+export function recentProjects(): RecentProject[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as RecentProject[];
+    if (list.length) return list;
+  } catch { /* fall through */ }
+  const last = localStorage.getItem('veeria.lastProject');
+  return last ? [{ path: last, name: last.split(/[\\/]/).pop() ?? last, at: 0 }] : [];
+}
+
+export function rememberProject(path: string, name: string) {
+  const list = [{ path, name, at: Date.now() }, ...recentProjects().filter((p) => p.path !== path)].slice(0, 10);
+  localStorage.setItem(RECENT, JSON.stringify(list));
+}
+
+export function forgetProject(path: string) {
+  localStorage.setItem(RECENT, JSON.stringify(recentProjects().filter((p) => p.path !== path)));
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+let restoring = false;
+
+export function saveWorkspaceSoon() {
+  if (restoring) return;
+  clearTimeout(timer);
+  timer = setTimeout(saveWorkspace, 400);
+}
+
+export function saveWorkspace() {
+  const s = useStore.getState();
+  if (!s.project) return;
+  const groups = s.groups.map((g, i) => (i === s.focus ? { tabs: s.tabs, active: s.active, preview: s.preview, pinned: s.pinned } : g));
+  const open = new Set(groups.flatMap((g) => g.tabs));
+  const views: Workspace['views'] = {};
+  for (const [p, v] of viewStates) if (open.has(p)) views[p] = v;
+  const ws: Workspace = { groups, focus: s.focus, panel: s.panel, agentOpen: s.agentOpen, termOpen: s.termOpen, views, closed: s.closed };
+  try {
+    localStorage.setItem(wsKey(s.project.rootPath), JSON.stringify(ws));
+  } catch { /* storage full: the next save tries again */ }
+}
+
+/** Puts back the tabs that still exist after the tree has loaded. */
+export function restoreWorkspace() {
+  const s = useStore.getState();
+  if (!s.project) return;
+  let ws: Workspace;
+  try {
+    ws = JSON.parse(localStorage.getItem(wsKey(s.project.rootPath)) ?? 'null') as Workspace;
+  } catch { return; }
+  if (!ws?.groups?.length) return;
+  const exists = new Set(s.tree);
+  const ok = (t: string) => (t.startsWith(DIFF_PREFIX) ? exists.has(t.slice(DIFF_PREFIX.length)) : isViewTab(t) || exists.has(t));
+  const groups = ws.groups
+    .map((g) => {
+      const tabs = g.tabs.filter(ok);
+      return { tabs, active: g.active && tabs.includes(g.active) ? g.active : tabs[tabs.length - 1] ?? null, preview: g.preview && tabs.includes(g.preview) ? g.preview : null, pinned: g.pinned.filter((t) => tabs.includes(t)) };
+    })
+    .filter((g, i, all) => g.tabs.length || all.length === 1);
+  if (!groups.length) return;
+  const focus = Math.min(ws.focus, groups.length - 1);
+  for (const [p, v] of Object.entries(ws.views ?? {})) viewStates.set(p, v);
+  restoring = true;
+  const f = groups[focus];
+  useStore.setState({
+    groups,
+    focus,
+    tabs: f.tabs,
+    active: f.active,
+    preview: f.preview,
+    pinned: f.pinned,
+    closed: (ws.closed ?? []).filter(ok),
+    panel: ws.panel ?? s.panel,
+    agentOpen: ws.agentOpen ?? s.agentOpen,
+    termOpen: ws.termOpen ?? s.termOpen,
+  });
+  restoring = false;
+  useStore.getState().ensureFiles(groups.flatMap((g) => g.tabs));
+}
+
+/** Saves on every layout change while a project is open. */
+export function wireWorkspace() {
+  let prev = useStore.getState();
+  useStore.subscribe((s) => {
+    if (s.project && (s.groups !== prev.groups || s.focus !== prev.focus || s.panel !== prev.panel || s.agentOpen !== prev.agentOpen || s.termOpen !== prev.termOpen || s.closed !== prev.closed)) saveWorkspaceSoon();
+    prev = s;
+  });
+  window.addEventListener('beforeunload', saveWorkspace);
+  // The store announces a project once its tree has loaded.
+  window.addEventListener('veeria:project-opened', () => {
+    const p = useStore.getState().project;
+    if (!p) return;
+    rememberProject(p.rootPath, p.name);
+    restoreWorkspace();
+  });
+  if (prev.project && prev.tree.length) restoreWorkspace();
+}
+
+/** Opens a project folder, asking for one when no path is given. Saves the current workspace first. */
+export async function openFolder(path?: string | null) {
+  let root = path;
+  if (!root) {
+    if (!useStore.getState().core) return;
+    const { open: pick } = await import('@tauri-apps/plugin-dialog');
+    const picked = await pick({ directory: true, multiple: false, title: 'Open a project folder' });
+    root = typeof picked === 'string' ? picked : null;
+  }
+  if (!root) return;
+  saveWorkspace();
+  try {
+    await useStore.getState().openProject(root);
+  } catch {
+    // shown from the store
+  }
+}
