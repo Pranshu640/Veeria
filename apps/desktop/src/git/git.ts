@@ -48,6 +48,8 @@ export const git = {
 };
 
 type GitState = {
+  /** A commit message waiting in the commit box (from "Commit these steps"). */
+  draft: string | null;
   status: GitStatus | null;
   log: GitCommit[];
   error: string | null;
@@ -56,6 +58,7 @@ type GitState = {
 };
 
 export const useGit = create<GitState>((set) => ({
+  draft: null,
   status: null,
   log: [],
   error: null,
@@ -72,6 +75,19 @@ export const useGit = create<GitState>((set) => ({
 }));
 
 /** Whether a status letter pair counts as staged. */
+/** A commit message for a finished plan: its goal, then one line per applied step. */
+export function planMessage(plan: { goal: string; steps: { file: string; intent: string; status: string }[] }) {
+  const goal = plan.goal.replace(/\.$/, '');
+  const subject = goal.length > 68 ? goal.slice(0, 67).trimEnd() + '…' : goal;
+  const body = plan.steps.filter((s) => s.status === 'applied').map((s) => `- ${s.file}: ${s.intent.replace(/\.$/, '')}`).join('\n');
+  return body ? `${subject}\n\n${body}\n\nReviewed step by step in veeria.` : subject;
+}
+
+export function commitPlanSteps(plan: Parameters<typeof planMessage>[0]) {
+  useGit.setState({ draft: planMessage(plan) });
+  useStore.getState().setPanel('changes');
+}
+
 export const isStaged = (f: GitFile) => f.index !== ' ' && f.index !== '?';
 export const isUnstaged = (f: GitFile) => f.worktree !== ' ' || f.index === '?';
 export function label(f: GitFile, staged: boolean) {

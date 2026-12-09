@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore, stepHunks } from '../state/store';
 import { Icon } from '../shell/Icon';
-import { git, useGit, isStaged, isUnstaged, label, type GitFile } from './git';
+import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile } from './git';
 
 export const DIFF_PREFIX = 'diff://';
 
@@ -16,6 +16,10 @@ export function SourceControl() {
   const [note, setNote] = useState<string | null>(null);
   const [opErr, setOpErr] = useState<string | null>(null);
   useEffect(() => { void useGit.getState().refresh(); }, []);
+  const draft = useGit((s) => s.draft);
+  useEffect(() => { if (draft) { setMsg(draft); useGit.setState({ draft: null }); } }, [draft]);
+  const plan = useStore((s) => s.plan);
+  const applied = plan?.steps.filter((x) => x.status === 'applied').length ?? 0;
 
   const files = status?.files ?? [];
   const staged = files.filter(isStaged);
@@ -62,13 +66,18 @@ export function SourceControl() {
         <>
           <div className="vx-scm-commit">
             <textarea
+              rows={msg.includes('\n') ? Math.min(8, msg.split('\n').length + 1) : 2}
               value={msg}
               onChange={(e) => setMsg(e.target.value)}
               placeholder={staged.length ? `Message for ${staged.length} staged file${staged.length > 1 ? 's' : ''}` : 'Commit message (commits every change)'}
-              rows={2}
               spellCheck
               onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void commit(); } }}
             />
+            {!msg && plan && applied > 0 && files.length > 0 && (
+              <button className="btn ghost sm vx-scm-suggest" onClick={() => setMsg(planMessage(plan))}>
+                <Icon name="edit" size={12} /> Use lumi's plan as the message
+              </button>
+            )}
             <button className="btn primary sm" disabled={!msg.trim() || busy || files.length === 0} onClick={() => void commit()}>
               {busy ? 'Committing…' : staged.length ? 'Commit staged' : 'Commit all'} <kbd>⌘↵</kbd>
             </button>

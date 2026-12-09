@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity } from '@veeria/contracts';
+import { commitPlanSteps } from '../git/git';
 import { useStore, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
 import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from '../shell/Icon';
@@ -236,7 +237,12 @@ function PlanCard() {
             <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
           </>
         ) : (
-          <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
+          <>
+            {plan.steps.length > 0 && plan.steps.every((x) => x.status === 'applied' || x.status === 'skipped') && (
+              <button className="btn primary sm" onClick={() => commitPlanSteps(plan)}><Icon name="branch" size={13} /> Commit these steps</button>
+            )}
+            <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
+          </>
         )}
       </div>
     </div>
