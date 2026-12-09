@@ -5,6 +5,8 @@ import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
 import { SearchPanel } from '../search/SearchPanel';
 import { Explorer } from './Explorer';
+import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
+import { useGit } from '../git/git';
 
 export function Wordmark() {
   return (
@@ -88,32 +90,8 @@ export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
-      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
+      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
     </aside>
-  );
-}
-
-function ChangesPanel() {
-  const plan = useStore((s) => s.plan);
-  const hunks = useStore((s) => s.hunks);
-  return (
-    <>
-      <div className="vx-side-head">changes</div>
-      {!plan && <p className="muted" style={{ padding: '0 16px' }}>Nothing proposed yet. Ask lumi for a change and each file shows up here as it is proposed.</p>}
-      {plan?.steps.map((st) => {
-        const hs = stepHunks(hunks, st.id).filter((h) => h.tier !== 'mechanical');
-        const open = hs.filter((h) => h.decision === 'pending').length;
-        return (
-          <div key={st.id} className="vx-tree-row" onClick={() => useStore.getState().open(st.file)} style={{ paddingLeft: 12 }}>
-            <span className="mono muted" style={{ width: 16 }}>{st.order}</span>
-            <span className="vx-ellipsis">{st.file.split('/').pop()}</span>
-            <span className="vx-tree-badge" style={{ color: st.status === 'applied' ? 'var(--added)' : open ? 'var(--accent-text)' : 'var(--text-4)' }}>
-              {st.status === 'applied' ? 'applied' : st.status === 'reviewing' ? (st.mode === 'coach' ? 'yours' : `${open} open`) : 'planned'}
-            </span>
-          </div>
-        );
-      })}
-    </>
   );
 }
 
@@ -142,11 +120,13 @@ export function StatusBar() {
   const line = useStore((s) => s.thread.line);
   const mood = useStore((s) => s.thread.mood);
   const project = useStore((s) => s.project);
+  const branch = useGit((s) => s.status?.branch);
+  const dirtyCount = useGit((s) => s.status?.files.length ?? 0);
   const providers = useStore((s) => new Set(s.models.map((m) => m.provider)).size);
   const privacy = useStore((s) => s.models.find((m) => `${m.provider}/${m.model}` === s.settings?.model)?.privacy ?? s.usage.privacy);
   return (
     <footer className="vx-status">
-      <span><Icon name="branch" size={12} /> main</span>
+      <button className="vx-status-btn" onClick={() => useStore.getState().setPanel('changes')} title="Source control"><Icon name="branch" size={12} /> {branch ?? 'no git'}{dirtyCount ? ` · ${dirtyCount} changed` : ''}</button>
       <span>{mode === 'coach' ? 'Coach mode' : 'Review mode'}</span>
       {project && <ModelChip compact />}
       {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
@@ -169,8 +149,8 @@ export function Tabs() {
     <div className="vx-tabs" role="tablist">
       {tabs.map((t) => (
         <div key={t} role="tab" aria-selected={t === active} className={`vx-tab ${t === active ? 'on' : ''}`} onClick={() => useStore.setState({ active: t })}>
-          <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : 'files'} size={13} />
-          <span>{t === FLOW_TAB ? 'Flow view' : t === SETTINGS_TAB ? 'Settings' : t.split('/').pop()}</span>
+          <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : t.startsWith(DIFF_PREFIX) ? 'changes' : 'files'} size={13} />
+          <span>{t === FLOW_TAB ? 'Flow view' : t === SETTINGS_TAB ? 'Settings' : t.startsWith(DIFF_PREFIX) ? `${t.split('/').pop()} (diff)` : t.split('/').pop()}</span>
           {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
           <button
             className="vx-tab-x"

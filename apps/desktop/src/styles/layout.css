@@ -364,3 +364,33 @@
 .vx-menu-item .muted { font-size: 11px; }
 .vx-menu-sep { height: 1px; margin: 4px 0; background: var(--line); }
 .vx-menu-note { padding: 6px 8px; color: var(--text-2); line-height: 1.4; }
+
+/* ---------- Source control ---------- */
+.vx-scm { display: flex; flex-direction: column; }
+.vx-scm-head { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
+.vx-scm-branch { font-size: 11px; display: inline-flex; align-items: center; gap: 3px; font-weight: 400; }
+.vx-scm-commit { display: flex; flex-direction: column; gap: 6px; padding: 0 6px 8px; }
+.vx-scm-commit textarea { resize: vertical; min-height: 48px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font: inherit; font-size: 12.5px; color: var(--text); outline: 0; }
+.vx-scm-commit textarea:focus { border-color: var(--text-3); }
+.vx-scm-commit .btn { justify-content: center; }
+.vx-scm-note { font-size: 12px; }
+.vx-scm-err { font-size: 12px; color: var(--removed); white-space: pre-wrap; }
+.vx-scm-group { display: flex; align-items: center; gap: 6px; padding: 8px 10px 4px; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.vx-scm-all { height: 20px; padding: 0 6px; font-size: 11px; font-weight: 400; }
+.vx-scm-empty { padding: 0 10px; font-size: 12px; }
+.vx-scm-row { padding-left: 12px; }
+.vx-scm-dir { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.vx-scm-letter { width: 12px; text-align: center; font-size: 11px; flex-shrink: 0; }
+.vx-scm-act { opacity: 0; }
+.vx-scm-row:hover .vx-scm-act { opacity: 1; }
+.vx-scm-deleted { text-decoration: line-through; }
+.vx-scm-log { display: flex; align-items: baseline; gap: 8px; padding: 3px 10px; font-size: 12px; }
+.vx-scm-log .mono { font-size: 11px; flex-shrink: 0; }
+.vx-scm-ago { margin-left: auto; font-size: 11px; flex-shrink: 0; }
+.vx-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vx-diff-host { flex: 1; min-height: 0; }
+.vx-branch-wrap { position: relative; }
+button.vx-scm-branch { background: none; border: 0; padding: 2px 4px; border-radius: 3px; cursor: pointer; }
+button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
+.vx-branch-menu { position: absolute; top: 24px; right: 0; width: 240px; gap: 2px; }
+.vx-branch-menu .vx-input { margin-bottom: 2px; }
