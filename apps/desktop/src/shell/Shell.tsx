@@ -8,6 +8,7 @@ import { SearchPanel } from '../search/SearchPanel';
 import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
 import { useGit } from '../git/git';
+import { LearnPanel } from '../learn/LearnPanel';
 import { useProblemCounts } from '../terminal/BottomViews';
 import { runCommand, shortcutOf } from '../commands/registry';
 
@@ -93,7 +94,7 @@ export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
-      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
+      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : panel === 'learn' ? <LearnPanel /> : <Placeholder panel={panel} />}
     </aside>
   );
 }

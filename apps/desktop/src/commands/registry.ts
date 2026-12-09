@@ -88,6 +88,8 @@ export const COMMANDS: Command[] = [
   { id: 'view.search', title: 'Search', category: 'View', icon: 'search', menu: 'view', when: hasProject, run: () => st().setPanel('search') },
   { id: 'view.scm', title: 'Source control', category: 'Git', keys: ['ctrl+shift+g'], icon: 'branch', hint: 'commit, branches', menu: 'view', when: hasProject, run: () => st().setPanel('changes') },
   { id: 'view.flow', title: 'Flow view', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open(FLOW_TAB) },
+  { id: 'view.learn', title: 'Learn', category: 'View', icon: 'learn', menu: 'view', when: hasProject, run: () => st().setPanel('learn') },
+  { id: 'view.codeMap', title: 'Code map', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open('veeria://learn') },
   { id: 'view.models', title: 'Models', category: 'View', icon: 'models', menu: 'view', when: hasProject, run: () => st().setPanel('models') },
   { id: 'view.agent', title: 'Toggle agent panel', category: 'View', keys: ['mod+j'], icon: 'grip', menu: 'view', sep: true, when: hasProject, run: () => st().toggleAgent() },
   { id: 'view.terminal', title: 'Toggle terminal', category: 'Terminal', keys: ['ctrl+`'], icon: 'code', menu: 'view', when: hasProject, run: () => { const s = st(); if (s.termOpen && s.bottom !== 'terminal') s.setBottom('terminal'); else { useStore.setState({ bottom: 'terminal' }); s.setTerm(!s.termOpen); } } },

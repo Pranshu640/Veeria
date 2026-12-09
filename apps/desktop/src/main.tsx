@@ -14,6 +14,7 @@ import { wireWorkspace } from './state/workspace';
 import { wireMenu } from './commands/menu';
 import { wireLangs } from './editor/langs';
 import { wireOnboardingDefaults } from './onboarding/sample';
+import { wireOwnership } from './learn/ownership';
 
 document.documentElement.dataset.theme = useStore.getState().theme;
 // macOS draws the window buttons over our title bar (titleBarStyle Overlay); leave room for them.
@@ -23,6 +24,7 @@ wireWorkspace();
 wireMenu();
 wireLangs();
 wireOnboardingDefaults();
+wireOwnership();
 
 // Dev only: open a project on start (VITE_VEERIA_OPEN=/path pnpm tauri dev).
 if (import.meta.env.DEV && import.meta.env.VITE_VEERIA_OPEN && useStore.getState().core) {

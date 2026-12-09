@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from './state/store';
 import { SettingsView } from './settings/SettingsView';
 import { ShortcutsView } from './commands/ShortcutsView';
+import { CodeMap, LEARN_TAB } from './learn/CodeMap';
 import { SHORTCUTS_TAB } from './commands/registry';
 import { DiffView } from './git/DiffView';
 import { DIFF_PREFIX } from './git/SourceControl';
@@ -96,6 +97,7 @@ function Center({ g }: { g: number }) {
   if (active === FLOW_TAB) return <FlowView />;
   if (active === SETTINGS_TAB) return <SettingsView />;
   if (active === SHORTCUTS_TAB) return <ShortcutsView />;
+  if (active === LEARN_TAB) return <CodeMap />;
   if (active.startsWith(DIFF_PREFIX)) return <DiffView key={active} path={active.slice(DIFF_PREFIX.length)} />;
   return <CodeEditor path={active} />;
 }
