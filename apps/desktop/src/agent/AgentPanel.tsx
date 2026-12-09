@@ -221,7 +221,7 @@ function PlanCard() {
                       {st.mode === 'coach' ? 'you write, lumi checks' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
                     </span>
                   )}
-                  <span className="mono muted" style={{ fontSize: 11 }}>{st.plannedSymbols.join(', ')}</span>
+                  <span className="mono muted vx-step-syms" title={st.plannedSymbols.join(', ')}>{st.plannedSymbols.join(', ')}</span>
                 </div>
               </div>
             </li>

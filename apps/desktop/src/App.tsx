@@ -64,11 +64,11 @@ function EditorHeader() {
   const here = step && step.file === active;
   return (
     <div className={`vx-crumbs ${here ? 'step' : ''}`}>
-      <span className="muted">{crumbs.join(' › ')}</span>
+      <span className="muted vx-crumbs-path">{crumbs.join(' › ')}</span>
       <span style={{ flex: 1 }} />
       {here && step.mode === 'review' && (
         <>
-          <span className="muted">Step {step.order} of {total} · {step.intent}</span>
+          <span className="muted vx-crumbs-step" title={step.intent}>Step {step.order} of {total} · {step.intent}</span>
           <span className="px" style={{ color: open ? 'var(--accent-text)' : 'var(--added)' }}>{open ? `${open} open` : 'all decided'}</span>
           <button className="btn primary sm" disabled={open > 0} onClick={() => useStore.getState().applyStep(step.id)}>
             Apply <kbd>⌘↵</kbd>

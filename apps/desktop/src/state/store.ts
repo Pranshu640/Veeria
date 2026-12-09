@@ -303,7 +303,26 @@ function titleFrom(t: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+function eventThread(ev: ServerEvent): string | undefined {
+  if ('threadId' in ev) return ev.threadId;
+  if (ev.type === 'thread.updated') return ev.thread.id;
+  if (ev.type === 'plan.proposed' || ev.type === 'plan.updated') return ev.plan.threadId;
+  if (ev.type === 'questions.asked') return ev.set.threadId;
+  return undefined;
+}
+
+// When the agent hands over (plan, step, hints, idle), nothing it was doing is still running.
+function settleTools(feed: FeedItem[]): FeedItem[] {
+  return feed.map((f) => (f.kind === 'tools' && f.items.some((t) => t.state === 'run') ? { ...f, items: f.items.map((t) => (t.state === 'run' ? { ...t, state: 'done' as const } : t)) } : f));
+}
+
 function reduce(ev: ServerEvent) {
+  const s0 = useStore.getState();
+  const tid = eventThread(ev);
+  if (s0.core && tid && s0.threadId && tid !== s0.threadId) return;
+  if (ev.type === 'plan.proposed' || ev.type === 'step.proposed' || ev.type === 'coach.hints' || (ev.type === 'agent.status' && ev.status !== 'working')) {
+    useStore.setState({ feed: settleTools(s0.feed) });
+  }
   const s = useStore.getState();
   const set = useStore.setState;
   switch (ev.type) {
@@ -317,21 +336,29 @@ function reduce(ev: ServerEvent) {
         if (a) set({ asks: { ...s.asks, [id]: { ...a, answer: ev.text, done: !!ev.done } } });
         break;
       }
+      // text is an increment. An empty messageId with done closes every open message.
+      if (!ev.messageId) {
+        if (ev.done) set({ feed: s.feed.map((f) => (f.kind === 'agent' && !f.done ? { ...f, done: true } : f)) });
+        break;
+      }
       const i = s.feed.findIndex((f) => f.id === ev.messageId);
       if (i >= 0) {
         const feed = [...s.feed];
-        feed[i] = { kind: 'agent', id: ev.messageId, text: ev.text, done: !!ev.done };
+        const prev = feed[i] as Extract<FeedItem, { kind: 'agent' }>;
+        feed[i] = { ...prev, text: prev.text + ev.text, done: !!ev.done };
         set({ feed });
       } else set({ feed: [...s.feed, { kind: 'agent', id: ev.messageId, text: ev.text, done: !!ev.done }] });
       break;
     }
     case 'agent.tool': {
+      // A late "run" after lumi handed over (plan or step shown) is already finished.
+      const act = ev.activity.state === 'run' && s.thread.status === 'awaiting-you' ? { ...ev.activity, state: 'done' as const } : ev.activity;
       const last = s.feed[s.feed.length - 1];
       if (last?.kind === 'tools') {
-        const exists = last.items.some((x) => x.id === ev.activity.id);
-        const items = exists ? last.items.map((x) => (x.id === ev.activity.id ? ev.activity : x)) : [...last.items, ev.activity];
+        const exists = last.items.some((x) => x.id === act.id);
+        const items = exists ? last.items.map((x) => (x.id === act.id ? act : x)) : [...last.items, act];
         set({ feed: [...s.feed.slice(0, -1), { ...last, items }] });
-      } else set({ feed: [...s.feed, { kind: 'tools', id: nid('t'), items: [ev.activity] }] });
+      } else set({ feed: [...s.feed, { kind: 'tools', id: nid('t'), items: [act] }] });
       break;
     }
     case 'clarify.asked':

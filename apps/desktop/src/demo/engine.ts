@@ -21,13 +21,11 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
 
   async function say(text: string, id = `m${++msgSeq}`) {
     const words = text.split(/(\s+)/);
-    let acc = '';
     for (let i = 0; i < words.length; i += 4) {
-      acc += words.slice(i, i + 4).join('');
-      emit({ type: 'agent.delta', threadId: T, messageId: id, text: acc });
+      emit({ type: 'agent.delta', threadId: T, messageId: id, text: words.slice(i, i + 4).join('') });
       await sleep(18);
     }
-    emit({ type: 'agent.delta', threadId: T, messageId: id, text, done: true });
+    emit({ type: 'agent.delta', threadId: T, messageId: id, text: '', done: true });
   }
 
   async function tool(label: string, ms = 380) {

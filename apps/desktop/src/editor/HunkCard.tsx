@@ -88,7 +88,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
 
       <div className="vx-card-meta">
         <span className="muted">
-          {risky ? 'Hunk by hunk' : 'One confirm'} because it {h.tierReason}.
+          {risky ? 'Hunk by hunk' : 'One confirm'} · {h.tierReason.replace(/^(it|this) /i, '').replace(/\.$/, '')}
         </span>
         {h.tags.map((t) => (
           <span key={t} className="tag">{t}</span>

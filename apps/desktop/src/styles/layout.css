@@ -231,3 +231,8 @@
 .vx-tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .vx-tool-more { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-align: left; }
 .vx-tool-more:hover .muted { color: var(--text-2); }
+.vx-crumbs > * { white-space: nowrap; flex-shrink: 0; }
+.vx-crumbs .vx-crumbs-step { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vx-crumbs .vx-crumbs-path { flex-shrink: 0; }
+.vx-seg { flex-shrink: 0; }
+.vx-step-syms { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
