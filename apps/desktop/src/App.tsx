@@ -9,6 +9,7 @@ import { AgentPanel } from './agent/AgentPanel';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
+import { TerminalPanel } from './terminal/Terminal';
 
 export function App() {
   const theme = useStore((s) => s.theme);
@@ -31,7 +32,8 @@ export function App() {
         <main className="vx-main">
           <Tabs />
           <EditorHeader />
-          <Center />
+          <div className="vx-center"><Center /></div>
+          <TerminalPanel />
         </main>
         {agentOpen && <AgentPanel />}
       </div>
