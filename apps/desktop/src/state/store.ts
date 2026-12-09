@@ -18,6 +18,9 @@ export type FeedItem =
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
+export const SETTINGS_TAB = 'veeria://settings';
+/** Tabs that are views, not files on disk. */
+export const isViewTab = (t: string) => t.includes('://');
 
 export interface CoachState {
   stepId: string;
@@ -73,6 +76,7 @@ interface State {
   modelsState: 'idle' | 'loading' | 'ready' | 'error';
   modelsError: string | null;
   pickerOpen: boolean;
+  pickerRole: 'strong' | 'fast';
   termOpen: boolean;
   termHeight: number;
 
@@ -83,7 +87,7 @@ interface State {
   open(path: string, line?: number): void;
   closeTab(path: string): void;
   setFile(path: string, text: string): void;
-  setPicker(open: boolean): void;
+  setPicker(open: boolean, role?: 'strong' | 'fast'): void;
   setTerm(open: boolean): void;
   setTermHeight(h: number): void;
   loadModels(): Promise<void>;
@@ -165,6 +169,7 @@ export const useStore = create<State>((set, get) => ({
   modelsState: 'idle',
   modelsError: null,
   pickerOpen: false,
+  pickerRole: 'strong',
   termOpen: false,
   termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
 
@@ -215,7 +220,7 @@ export const useStore = create<State>((set, get) => ({
   },
   open(path, line) {
     const { tabs, core, files } = get();
-    if (core && path !== FLOW_TAB && files[path] == null) {
+    if (core && !isViewTab(path) && files[path] == null) {
       void safeCall('fs_read', { path }).then((text) => {
         if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
       });
@@ -239,8 +244,8 @@ export const useStore = create<State>((set, get) => ({
     set({ termHeight: h });
     localStorage.setItem('veeria.termHeight', String(Math.round(h)));
   },
-  setPicker(open) {
-    set({ pickerOpen: open });
+  setPicker(open, role = 'strong') {
+    set({ pickerOpen: open, pickerRole: role });
     if (open && get().modelsState !== 'ready') void get().loadModels();
   },
   async loadModels() {

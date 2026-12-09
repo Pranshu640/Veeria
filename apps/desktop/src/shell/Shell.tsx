@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useStore, FLOW_TAB, type Panel, stepHunks } from '../state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, type Panel, stepHunks } from '../state/store';
 import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
@@ -59,6 +59,7 @@ const ACTS: [Panel, IconName, string][] = [
 
 export function ActivityBar() {
   const panel = useStore((s) => s.panel);
+  const active = useStore((s) => s.active);
   const open = useStore((s) => {
     const id = s.currentStepId;
     return id ? stepHunks(s.hunks, id).filter((h) => h.decision === 'pending').length : 0;
@@ -72,7 +73,7 @@ export function ActivityBar() {
         </button>
       ))}
       <div style={{ flex: 1 }} />
-      <button className="vx-act" aria-label="Settings" title="Settings">
+      <button className={`vx-act ${active === SETTINGS_TAB ? 'on' : ''}`} aria-label="Settings" title="Settings (⌘,)" onClick={() => useStore.getState().open(SETTINGS_TAB)}>
         <Icon name="settings" size={20} />
       </button>
     </nav>
@@ -243,8 +244,8 @@ export function Tabs() {
     <div className="vx-tabs" role="tablist">
       {tabs.map((t) => (
         <div key={t} role="tab" aria-selected={t === active} className={`vx-tab ${t === active ? 'on' : ''}`} onClick={() => useStore.setState({ active: t })}>
-          <Icon name={t === FLOW_TAB ? 'flow' : 'files'} size={13} />
-          <span>{t === FLOW_TAB ? 'Flow: add login' : t.split('/').pop()}</span>
+          <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : 'files'} size={13} />
+          <span>{t === FLOW_TAB ? 'Flow view' : t === SETTINGS_TAB ? 'Settings' : t.split('/').pop()}</span>
           {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
           <button
             className="vx-tab-x"
