@@ -256,7 +256,11 @@ export function runCommand(id: string, from: 'key' | 'palette' | 'menu' = 'palet
 }
 
 /** The command a key event triggers, if any (enabled ones only). */
+/** True while the shortcuts editor waits for a new chord. */
+export const recorder = { on: false };
+
 export function commandForKey(e: KeyboardEvent): Command | undefined {
+  if (recorder.on) return undefined;
   // Off macOS "mod" is Ctrl, which shells need (Ctrl+W, Ctrl+K ...): in a terminal only
   // chords with Shift or the backquote reach veeria.
   const inTerm = !isMac && !!(e.target as HTMLElement | null)?.closest?.('.xterm');

@@ -454,3 +454,13 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-term-rename { width: 90px; height: 18px; padding: 0 4px; border: 1px solid var(--text-3); border-radius: 3px; background: var(--card); font: inherit; font-size: 12px; color: var(--text); outline: 0; }
 .vx-term-ask { font-size: 12px; gap: 4px; }
 .vx-palette-kbd { flex: none; font-size: 11px; margin-left: 8px; }
+.vx-keys { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.vx-keys-row { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.vx-keys-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.vx-keys-name .muted { font-size: 11.5px; }
+.vx-keys-chord { display: inline-flex; align-items: center; gap: 4px; min-width: 140px; justify-content: flex-end; height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-2); background: none; font: inherit; font-size: 12px; cursor: pointer; }
+.vx-keys-chord:hover { border-color: var(--line-strong); }
+.vx-keys-chord.rec { border-color: var(--lamp); }
+.vx-keys-clash { color: var(--removed); font-size: 11px; }
+.vx-keys-actions { width: 72px; display: flex; gap: 4px; justify-content: flex-end; }
+.vx-keys-foot { font-size: 12px; margin-top: 16px; }

@@ -3,12 +3,14 @@ import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from '../state
 import { Icon } from './Icon';
 import { fileIcon } from './Explorer';
 import { DIFF_PREFIX } from '../git/SourceControl';
+import { SHORTCUTS_TAB } from '../commands/registry';
 
 type Menu = { x: number; y: number; path: string };
 
 function label(t: string) {
   if (t === FLOW_TAB) return 'Flow view';
   if (t === SETTINGS_TAB) return 'Settings';
+  if (t === SHORTCUTS_TAB) return 'Keyboard shortcuts';
   if (t.startsWith(DIFF_PREFIX)) return `${t.split('/').pop()} (diff)`;
   return t.split('/').pop() ?? t;
 }
@@ -103,7 +105,7 @@ export function Tabs({ g = 0 }: { g?: number }) {
             onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path: t }); }}
           >
-            {t === FLOW_TAB || t === SETTINGS_TAB || t.startsWith(DIFF_PREFIX) ? <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : 'changes'} size={13} /> : <Icon name={ic.icon} size={13} color={ic.color} />}
+            {isViewTab(t) ? <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : t === SHORTCUTS_TAB ? 'code' : 'changes'} size={13} /> : <Icon name={ic.icon} size={13} color={ic.color} />}
             <span className="vx-tab-name">{label(t)}</span>
             {hint && <span className="vx-tab-hint">{hint}</span>}
             {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}

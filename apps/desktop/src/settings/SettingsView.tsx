@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
+import { SHORTCUTS_TAB } from '../commands/registry';
 import type { ProjectSettings } from '@veeria/contracts';
 import { useStore } from '../state/store';
 import { call } from '../core/bridge';
@@ -130,6 +131,12 @@ export function SettingsView() {
                 </Section>
               </>
             )}
+
+            <Section title="Keyboard">
+              <Row label="Keyboard shortcuts" hint="See and change every shortcut." keys="keybindings keys hotkeys">
+                <button className="btn sm" onClick={() => useStore.getState().open(SHORTCUTS_TAB)}>Open shortcuts</button>
+              </Row>
+            </Section>
 
             <Section title="Terminal">
               <Row label="Font size" keys="terminal text">
