@@ -1,0 +1,1229 @@
+//! The Change Gate: plans, one-file steps, hunks and decisions. This is pure,
+//! synchronous state; the engine wraps it in a lock and does the waiting.
+//!
+//! Rules enforced here (not requested of the model):
+//! - every plan step names exactly one file inside the project;
+//! - only one step is in review at a time, and a proposal must be for that step's file;
+//! - nothing is written until every hunk is decided (mechanical hunks decide themselves);
+//! - a file changed on disk since the proposal makes its hunks stale.
+
+use crate::graph::{self, symbols::TOP_LEVEL, FileChange, NodeReview, ProjectIndex};
+use crate::hunks::{self, Decided, RawHunk};
+use crate::risk::{self, Annotation, HunkFacts};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use veeria_protocol::*;
+
+pub const MAX_STEPS_PER_PHASE: usize = 8;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanStepArgs {
+    pub file: String,
+    pub intent: String,
+    pub why: String,
+    pub planned_symbols: Vec<String>,
+    pub tier: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanArgs {
+    pub goal: String,
+    pub entry_symbol: String,
+    pub steps: Vec<PlanStepArgs>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditArgs {
+    pub old_string: String,
+    pub new_string: String,
+    #[serde(default)]
+    pub replace_all: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProposeArgs {
+    pub step_id: String,
+    pub file: String,
+    /// Whole new file content (for new files or rewrites).
+    pub content: Option<String>,
+    /// Or search/replace edits on the current file.
+    pub edits: Vec<EditArgs>,
+    /// One annotation per changed function/method/component.
+    pub changes: Vec<Annotation>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Proposal {
+    pub step: Step,
+    pub before: String,
+    pub after: String,
+    pub hunks: Vec<Hunk>,
+    /// Hunks raised by veeria's own checks (for the tuning log).
+    pub raised: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum GateError {
+    #[error("{0}")]
+    Refused(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+type R<T> = Result<T, GateError>;
+
+fn refuse<T>(msg: impl Into<String>) -> R<T> {
+    Err(GateError::Refused(msg.into()))
+}
+
+fn id(prefix: &str) -> String {
+    format!(
+        "{prefix}_{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
+pub struct Gate {
+    pub root: PathBuf,
+    pub settings: ProjectSettings,
+    pub index: ProjectIndex,
+    plans: HashMap<Id, Plan>,
+    step_plan: HashMap<Id, Id>,
+    proposals: HashMap<Id, Proposal>,
+    hunk_step: HashMap<Id, Id>,
+    thread_latest: HashMap<Id, Id>,
+}
+
+impl Gate {
+    pub fn new(root: impl Into<PathBuf>, settings: ProjectSettings) -> Self {
+        let root = root.into();
+        let mut index = ProjectIndex::new(&root);
+        index.refresh();
+        Self {
+            root,
+            settings,
+            index,
+            plans: HashMap::new(),
+            step_plan: HashMap::new(),
+            proposals: HashMap::new(),
+            hunk_step: HashMap::new(),
+            thread_latest: HashMap::new(),
+        }
+    }
+
+    /// Normalises a project-relative path and refuses anything outside the project.
+    pub fn rel(&self, file: &str) -> R<String> {
+        rel_in(&self.root, file)
+    }
+
+    // ---------- plans ----------
+
+    pub fn create_plan(
+        &mut self,
+        thread_id: &str,
+        mode: ThreadMode,
+        args: PlanArgs,
+    ) -> R<(Plan, GraphDelta)> {
+        if args.steps.is_empty() {
+            return refuse("a plan needs at least one step");
+        }
+        let plan_id = id("plan");
+        let mut steps = vec![];
+        for (i, s) in args.steps.iter().enumerate() {
+            let f = s.file.trim();
+            if f.contains(',') || f.contains(' ') && !Path::new(f).exists() || f.contains('*') {
+                return refuse(format!(
+                    "step {} names more than one file ({f}). veeria edits one file per step: split it into one step per file",
+                    i + 1
+                ));
+            }
+            let file = self.rel(f)?;
+            steps.push(Step {
+                id: id("step"),
+                plan_id: plan_id.clone(),
+                order: i as u32 + 1,
+                file,
+                intent: s.intent.trim().to_string(),
+                why: s.why.trim().to_string(),
+                planned_symbols: s.planned_symbols.clone(),
+                tier: if s.tier.as_deref() == Some("risky") {
+                    Tier::Risky
+                } else {
+                    Tier::Routine
+                },
+                status: StepStatus::Planned,
+                mode,
+            });
+        }
+        // Abandon any earlier unfinished plan of this thread.
+        for p in self.plans.values_mut().filter(|p| p.thread_id == thread_id) {
+            if matches!(
+                p.status,
+                PlanStatus::Draft | PlanStatus::Approved | PlanStatus::InProgress
+            ) {
+                p.status = PlanStatus::Abandoned;
+            }
+        }
+        let plan = Plan {
+            id: plan_id.clone(),
+            thread_id: thread_id.to_string(),
+            goal: args.goal.trim().to_string(),
+            entry_symbol: args.entry_symbol.trim().to_string(),
+            steps,
+            status: PlanStatus::Draft,
+        };
+        for s in &plan.steps {
+            self.step_plan.insert(s.id.clone(), plan_id.clone());
+        }
+        let graph = self.plan_graph(&plan);
+        self.thread_latest
+            .insert(thread_id.to_string(), plan_id.clone());
+        self.plans.insert(plan_id, plan.clone());
+        Ok((plan, graph))
+    }
+
+    pub fn plan_graph(&self, plan: &Plan) -> GraphDelta {
+        let steps: Vec<(String, String, Vec<String>)> = plan
+            .steps
+            .iter()
+            .filter(|s| s.status != StepStatus::Skipped)
+            .map(|s| (s.id.clone(), s.file.clone(), s.planned_symbols.clone()))
+            .collect();
+        graph::plan_graph(&self.index, &steps, &plan.entry_symbol)
+    }
+
+    pub fn plan(&self, plan_id: &str) -> R<&Plan> {
+        self.plans
+            .get(plan_id)
+            .ok_or_else(|| GateError::NotFound(plan_id.into()))
+    }
+
+    pub fn plan_of_step(&self, step_id: &str) -> R<&Plan> {
+        let pid = self
+            .step_plan
+            .get(step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        self.plan(pid)
+    }
+
+    pub fn thread_plan(&self, thread_id: &str) -> Option<&Plan> {
+        self.thread_latest
+            .get(thread_id)
+            .and_then(|id| self.plans.get(id))
+            .filter(|p| p.status != PlanStatus::Abandoned)
+    }
+
+    /// The person reorders, removes (status skipped) or edits steps before approving.
+    pub fn update_plan(&mut self, plan_id: &str, steps: Vec<Step>) -> R<Plan> {
+        let root = self.root.clone();
+        let plan = self
+            .plans
+            .get_mut(plan_id)
+            .ok_or_else(|| GateError::NotFound(plan_id.into()))?;
+        if plan.status != PlanStatus::Draft {
+            return refuse("only a draft plan can be edited");
+        }
+        let mut new_steps = vec![];
+        for (i, mut s) in steps.into_iter().enumerate() {
+            s.plan_id = plan_id.to_string();
+            s.order = i as u32 + 1;
+            if s.id.is_empty() {
+                s.id = id("step");
+            }
+            s.file = rel_in(&root, &s.file)?;
+            new_steps.push(s);
+        }
+        plan.steps = new_steps;
+        let plan = plan.clone();
+        for s in &plan.steps {
+            self.step_plan.insert(s.id.clone(), plan_id.to_string());
+        }
+        Ok(plan)
+    }
+
+    pub fn approve_plan(&mut self, plan_id: &str) -> R<Plan> {
+        let plan = self
+            .plans
+            .get_mut(plan_id)
+            .ok_or_else(|| GateError::NotFound(plan_id.into()))?;
+        if plan.status != PlanStatus::Draft {
+            return refuse("plan is not a draft");
+        }
+        plan.status = PlanStatus::Approved;
+        Ok(plan.clone())
+    }
+
+    pub fn abandon_plan(&mut self, plan_id: &str) -> R<Plan> {
+        let plan = self
+            .plans
+            .get_mut(plan_id)
+            .ok_or_else(|| GateError::NotFound(plan_id.into()))?;
+        plan.status = PlanStatus::Abandoned;
+        Ok(plan.clone())
+    }
+
+    fn step_mut(&mut self, step_id: &str) -> R<&mut Step> {
+        let pid = self
+            .step_plan
+            .get(step_id)
+            .cloned()
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let plan = self
+            .plans
+            .get_mut(&pid)
+            .ok_or_else(|| GateError::NotFound(pid.clone()))?;
+        plan.steps
+            .iter_mut()
+            .find(|s| s.id == step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))
+    }
+
+    pub fn step(&self, step_id: &str) -> R<Step> {
+        self.plan_of_step(step_id)?
+            .steps
+            .iter()
+            .find(|s| s.id == step_id)
+            .cloned()
+            .ok_or_else(|| GateError::NotFound(step_id.into()))
+    }
+
+    /// The step the agent may work on now: the first planned/proposed step of the plan.
+    pub fn current_step(&self, plan_id: &str) -> Option<&Step> {
+        self.plans.get(plan_id)?.steps.iter().find(|s| {
+            matches!(
+                s.status,
+                StepStatus::Planned | StepStatus::Proposed | StepStatus::Reviewing
+            )
+        })
+    }
+
+    // ---------- proposals ----------
+
+    pub fn read_file(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.root.join(rel)).unwrap_or_default()
+    }
+
+    pub fn propose(&mut self, args: ProposeArgs) -> R<Proposal> {
+        let step = self.step(&args.step_id).map_err(|_| {
+            GateError::Refused(format!(
+                "unknown stepId {}. Use a stepId from the approved plan",
+                args.step_id
+            ))
+        })?;
+        let plan = self.plan_of_step(&step.id)?.clone();
+        if !matches!(plan.status, PlanStatus::Approved | PlanStatus::InProgress) {
+            return refuse("the plan is not approved yet; wait for the person to approve it");
+        }
+        let current = self.current_step(&plan.id).map(|s| s.id.clone());
+        if current.as_deref() != Some(step.id.as_str()) {
+            let cur = current.and_then(|c| plan.steps.iter().find(|s| s.id == c).cloned());
+            return refuse(match cur {
+                Some(c) => format!(
+                    "one step at a time: the current step is {} ({}, {}). Propose that step first",
+                    c.order, c.id, c.file
+                ),
+                None => "every step of this plan is finished".to_string(),
+            });
+        }
+        let file = self.rel(if args.file.trim().is_empty() {
+            &step.file
+        } else {
+            &args.file
+        })?;
+        if file != step.file {
+            return refuse(format!(
+                "one file per step: step {} is for {}, not {}. If {} needs changes too, finish this step, then ask for a plan update",
+                step.order, step.file, file, file
+            ));
+        }
+        let before = self.read_file(&file);
+        let after = match (&args.content, args.edits.is_empty()) {
+            (Some(c), _) => c.clone(),
+            (None, false) => {
+                let e: Vec<(String, String, bool)> = args
+                    .edits
+                    .iter()
+                    .map(|e| (e.old_string.clone(), e.new_string.clone(), e.replace_all))
+                    .collect();
+                hunks::apply_edits(&before, &e).map_err(GateError::Refused)?
+            }
+            (None, true) => {
+                return refuse("give either content (whole file) or edits (search/replace)")
+            }
+        };
+        let after = if !after.is_empty()
+            && !after.ends_with('\n')
+            && (before.ends_with('\n') || before.is_empty())
+        {
+            format!("{after}\n")
+        } else {
+            after
+        };
+        if after == before {
+            return refuse("the proposal does not change the file");
+        }
+        let raw = hunks::compute(&before, &after);
+        let indent_matters = graph::lang::Lang::from_path(&file) == Some(graph::lang::Lang::Python);
+        let before_syms = graph::parse(&file, &before).unwrap_or_default();
+        let after_syms = graph::parse(&file, &after).unwrap_or_default();
+        let raw = split_by_symbol(raw, &after_syms);
+        // Removed functions that other files still call.
+        let removed_called: Vec<String> = graph::diff_symbols(&before_syms, &after_syms)
+            .into_iter()
+            .filter(|d| d.status == NodeStatus::Removed)
+            .filter_map(|d| d.before)
+            .filter(|s| {
+                self.index
+                    .callers_of(&file, s)
+                    .iter()
+                    .any(|(f, _, _)| f != &file)
+            })
+            .map(|s| s.qualified)
+            .collect();
+
+        let mut out = vec![];
+        let mut raised = vec![];
+        for rh in raw {
+            let symbol = symbol_for(&rh, &before_syms, &after_syms);
+            let ann = match_annotation(&args.changes, &symbol);
+            let mech = hunks::mechanical_reason(&rh, &before, &after, indent_matters);
+            let removes: Vec<String> = removed_called
+                .iter()
+                .filter(|q| {
+                    before_syms.symbols.iter().any(|s| {
+                        &&s.qualified == q
+                            && s.start_line <= rh.range.end
+                            && s.end_line >= rh.range.start
+                    })
+                })
+                .cloned()
+                .collect();
+            let facts = HunkFacts {
+                file: &file,
+                old_text: &rh.old_text,
+                new_text: &rh.new_text,
+                mechanical: mech,
+                removes_called: &removes,
+            };
+            let t = risk::decide(ann, &facts, &self.settings);
+            let hid = id("hunk");
+            if t.raised_by_core {
+                raised.push(hid.clone());
+            }
+            let auto = t.tier == Tier::Mechanical;
+            out.push(Hunk {
+                id: hid,
+                step_id: step.id.clone(),
+                symbol: symbol.clone(),
+                range: rh.range.clone(),
+                old_text: rh.old_text.clone(),
+                new_text: rh.new_text.clone(),
+                title: ann
+                    .map(|a| a.title.trim())
+                    .filter(|t| !t.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        if auto {
+                            format!("Tidy {symbol}")
+                        } else {
+                            format!("Change {symbol}")
+                        }
+                    }),
+                reason: ann
+                    .map(|a| a.reason.trim())
+                    .filter(|t| !t.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        mech.map(|m| format!("{m}; applied by veeria"))
+                            .unwrap_or_else(|| "The agent gave no reason for this change.".into())
+                    }),
+                focus_line: None,
+                tags: ann.map(|a| a.tags.clone()).unwrap_or_default(),
+                concepts: ann.map(|a| a.concepts.clone()).unwrap_or_default(),
+                tier: t.tier,
+                tier_reason: t.reason,
+                decision: if auto {
+                    HunkDecision::Accepted
+                } else {
+                    HunkDecision::Pending
+                },
+                auto: auto.then_some(true),
+                user_text: None,
+                reject_reason: None,
+                viewed_at: None,
+                stale: None,
+            });
+        }
+        // Drop the previous proposal for this step, if any (re-proposal).
+        if let Some(old) = self.proposals.remove(&step.id) {
+            for h in old.hunks {
+                self.hunk_step.remove(&h.id);
+            }
+        }
+        for h in &out {
+            self.hunk_step.insert(h.id.clone(), step.id.clone());
+        }
+        let step_tier = if out.iter().any(|h| h.tier == Tier::Risky) {
+            Tier::Risky
+        } else if out.iter().all(|h| h.tier == Tier::Mechanical) {
+            Tier::Mechanical
+        } else {
+            Tier::Routine
+        };
+        {
+            let s = self.step_mut(&step.id)?;
+            s.status = StepStatus::Reviewing;
+            s.tier = step_tier;
+        }
+        if let Some(p) = self.plans.get_mut(&plan.id) {
+            p.status = PlanStatus::InProgress;
+        }
+        let step = self.step(&step.id)?;
+        let proposal = Proposal {
+            step,
+            before,
+            after,
+            hunks: out,
+            raised,
+        };
+        self.proposals
+            .insert(proposal.step.id.clone(), proposal.clone());
+        Ok(proposal)
+    }
+
+    pub fn proposal(&self, step_id: &str) -> R<&Proposal> {
+        self.proposals
+            .get(step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))
+    }
+
+    fn hunk_mut(&mut self, hunk_id: &str) -> R<&mut Hunk> {
+        let sid = self
+            .hunk_step
+            .get(hunk_id)
+            .cloned()
+            .ok_or_else(|| GateError::NotFound(hunk_id.into()))?;
+        let p = self
+            .proposals
+            .get_mut(&sid)
+            .ok_or_else(|| GateError::NotFound(sid.clone()))?;
+        p.hunks
+            .iter_mut()
+            .find(|h| h.id == hunk_id)
+            .ok_or_else(|| GateError::NotFound(hunk_id.into()))
+    }
+
+    pub fn hunk(&self, hunk_id: &str) -> R<Hunk> {
+        let sid = self
+            .hunk_step
+            .get(hunk_id)
+            .ok_or_else(|| GateError::NotFound(hunk_id.into()))?;
+        self.proposal(sid)?
+            .hunks
+            .iter()
+            .find(|h| h.id == hunk_id)
+            .cloned()
+            .ok_or_else(|| GateError::NotFound(hunk_id.into()))
+    }
+
+    pub fn decide(
+        &mut self,
+        hunk_id: &str,
+        decision: HunkDecision,
+        user_text: Option<String>,
+        reason: Option<String>,
+    ) -> R<Hunk> {
+        let h = self.hunk_mut(hunk_id)?;
+        if h.stale == Some(true) {
+            return refuse(
+                "this hunk is stale: the file changed underneath; the agent will re-propose it",
+            );
+        }
+        match decision {
+            HunkDecision::Pending => {
+                h.decision = HunkDecision::Pending;
+                h.user_text = None;
+                h.reject_reason = None;
+            }
+            HunkDecision::Accepted => h.decision = decision,
+            HunkDecision::Rejected => {
+                h.decision = decision;
+                h.reject_reason = reason.filter(|r| !r.trim().is_empty());
+            }
+            HunkDecision::Edited => {
+                let Some(t) = user_text else {
+                    return refuse("an edit needs the person's text");
+                };
+                h.decision = decision;
+                h.user_text = Some(t);
+            }
+        }
+        Ok(h.clone())
+    }
+
+    /// One confirm for a routine function: accepts every pending routine hunk of the symbol.
+    /// Risky hunks cannot be confirmed as a group.
+    pub fn confirm_symbol(&mut self, step_id: &str, symbol: &str) -> R<Vec<Hunk>> {
+        let p = self
+            .proposals
+            .get_mut(step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let mut out = vec![];
+        for h in p
+            .hunks
+            .iter_mut()
+            .filter(|h| h.symbol == symbol && h.decision == HunkDecision::Pending)
+        {
+            if h.tier == Tier::Risky {
+                continue;
+            }
+            h.decision = HunkDecision::Accepted;
+            out.push(h.clone());
+        }
+        Ok(out)
+    }
+
+    pub fn raise(&mut self, hunk_id: &str) -> R<Hunk> {
+        let h = self.hunk_mut(hunk_id)?;
+        if h.tier != Tier::Risky {
+            h.tier = Tier::Risky;
+            h.tier_reason = format!("raised by you (was: {})", h.tier_reason);
+            if h.auto == Some(true) {
+                h.auto = None;
+                h.decision = HunkDecision::Pending;
+            }
+        }
+        Ok(h.clone())
+    }
+
+    pub fn mark_viewed(&mut self, hunk_id: &str, now_ms: u64) -> R<Hunk> {
+        let h = self.hunk_mut(hunk_id)?;
+        h.viewed_at.get_or_insert(now_ms);
+        Ok(h.clone())
+    }
+
+    pub fn pending(&self, step_id: &str) -> R<usize> {
+        Ok(self
+            .proposal(step_id)?
+            .hunks
+            .iter()
+            .filter(|h| h.decision == HunkDecision::Pending)
+            .count())
+    }
+
+    /// Marks the proposal stale if the file changed on disk since it was proposed.
+    pub fn check_stale(&mut self, step_id: &str) -> R<bool> {
+        let p = self.proposal(step_id)?;
+        let now = self.read_file(&p.step.file);
+        if now == p.before {
+            return Ok(false);
+        }
+        let p = self.proposals.get_mut(step_id).unwrap();
+        for h in p.hunks.iter_mut() {
+            h.stale = Some(true);
+        }
+        Ok(true)
+    }
+
+    /// The text the file will have after applying the decisions.
+    pub fn result_text(&self, step_id: &str) -> R<String> {
+        let p = self.proposal(step_id)?;
+        let decided: Vec<Decided> = p
+            .hunks
+            .iter()
+            .map(|h| Decided {
+                range: &h.range,
+                old_text: &h.old_text,
+                new_text: &h.new_text,
+                decision: h.decision,
+                user_text: h.user_text.as_deref(),
+            })
+            .collect();
+        Ok(hunks::apply(&p.before, &decided))
+    }
+
+    /// Writes the decided file. Refuses while a hunk is pending or the file is stale.
+    pub fn apply(&mut self, step_id: &str) -> R<String> {
+        let pending = self.pending(step_id)?;
+        if pending > 0 {
+            return refuse(format!("{pending} change(s) still need a decision"));
+        }
+        if self.check_stale(step_id)? {
+            return refuse("the file changed on disk since this step was proposed; the agent will re-propose it");
+        }
+        let text = self.result_text(step_id)?;
+        let file = self.proposal(step_id)?.step.file.clone();
+        self.write_file(&file, &text)?;
+        self.finish_step(step_id, StepStatus::Applied)?;
+        Ok(text)
+    }
+
+    pub fn write_file(&mut self, rel: &str, text: &str) -> R<()> {
+        let path = self.root.join(rel);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, text)?;
+        self.index.set_file(rel, text);
+        Ok(())
+    }
+
+    pub fn finish_step(&mut self, step_id: &str, status: StepStatus) -> R<Plan> {
+        self.step_mut(step_id)?.status = status;
+        let pid = self.step_plan.get(step_id).cloned().unwrap();
+        let plan = self.plans.get_mut(&pid).unwrap();
+        if plan
+            .steps
+            .iter()
+            .all(|s| matches!(s.status, StepStatus::Applied | StepStatus::Skipped))
+        {
+            plan.status = PlanStatus::Done;
+        }
+        Ok(plan.clone())
+    }
+
+    /// What the agent hears back after a step: per function, what was accepted,
+    /// rejected (with reason) or rewritten by the person (with their text).
+    pub fn report(&self, step_id: &str, applied_text: &str) -> R<String> {
+        let p = self.proposal(step_id)?;
+        let mut lines = vec![format!(
+            "Step {} ({}) was reviewed and written to disk.",
+            p.step.order, p.step.file
+        )];
+        let (mut acc, mut rej, mut edi, mut auto) = (0, 0, 0, 0);
+        for h in &p.hunks {
+            match (h.decision, h.auto) {
+                (HunkDecision::Accepted, Some(true)) => auto += 1,
+                (HunkDecision::Accepted, _) => acc += 1,
+                (HunkDecision::Rejected, _) => {
+                    rej += 1;
+                    lines.push(format!(
+                        "- REJECTED in {} (lines {}-{}): \"{}\". Reason: {}",
+                        h.symbol,
+                        h.range.start,
+                        h.range.end,
+                        h.title,
+                        h.reject_reason.as_deref().unwrap_or("none given")
+                    ));
+                }
+                (HunkDecision::Edited, _) => {
+                    edi += 1;
+                    lines.push(format!("- EDITED BY THE PERSON in {}: they replaced your version with:\n```\n{}\n```", h.symbol, h.user_text.as_deref().unwrap_or("")));
+                }
+                (HunkDecision::Pending, _) => {}
+            }
+        }
+        lines.insert(
+            1,
+            format!(
+                "Accepted {acc}, rejected {rej}, edited by the person {edi}, mechanical {auto}."
+            ),
+        );
+        lines.push(format!(
+            "The file now reads:\n```\n{}\n```",
+            truncate(applied_text, 6000)
+        ));
+        lines.push("Adapt the next steps to these decisions. Do not re-add rejected code unless the person asks.".into());
+        Ok(lines.join("\n"))
+    }
+
+    /// Flow view for a step's proposal, with review counters on each node.
+    pub fn step_graph(&mut self, step_id: &str) -> R<GraphDelta> {
+        let p = self.proposal(step_id)?.clone();
+        let plan = self.plan_of_step(step_id)?.clone();
+        let after_syms = graph::parse(&p.step.file, &p.after).unwrap_or_default();
+        let before_syms = graph::parse(&p.step.file, &p.before).unwrap_or_default();
+        let mut review: HashMap<String, NodeReview> = HashMap::new();
+        for h in &p.hunks {
+            let sym = after_syms
+                .symbols
+                .iter()
+                .chain(before_syms.symbols.iter())
+                .find(|s| s.qualified == h.symbol);
+            let Some(sym) = sym else { continue };
+            let r = review
+                .entry(graph::node_id(&p.step.file, &sym.qualified))
+                .or_default();
+            r.total += 1;
+            if h.decision != HunkDecision::Pending {
+                r.decided += 1;
+            }
+            r.reason.get_or_insert_with(|| h.reason.clone());
+            r.step_id = Some(step_id.to_string());
+        }
+        // The index holds the proposal's "after" text while it is being reviewed.
+        let disk = self.read_file(&p.step.file);
+        self.index.set_file(&p.step.file, &p.after);
+        let g = graph::build_delta(
+            &self.index,
+            &[FileChange {
+                file: &p.step.file,
+                before: &p.before,
+                after: &p.after,
+            }],
+            &review,
+            GraphScope::Step,
+            Some(&plan.entry_symbol),
+        );
+        self.index.set_file(&p.step.file, &disk);
+        Ok(g)
+    }
+
+    /// Flow view for a whole plan so far: every applied or proposed step's change.
+    pub fn plan_delta(&mut self, plan_id: &str) -> R<GraphDelta> {
+        let plan = self.plan(plan_id)?.clone();
+        let changes: Vec<(String, String, String)> = plan
+            .steps
+            .iter()
+            .filter_map(|s| {
+                self.proposals
+                    .get(&s.id)
+                    .map(|p| (s.file.clone(), p.before.clone(), p.after.clone()))
+            })
+            .collect();
+        if changes.is_empty() {
+            return Ok(self.plan_graph(&plan));
+        }
+        self.index.refresh();
+        let fc: Vec<FileChange> = changes
+            .iter()
+            .map(|(f, b, a)| FileChange {
+                file: f,
+                before: b,
+                after: a,
+            })
+            .collect();
+        Ok(graph::build_delta(
+            &self.index,
+            &fc,
+            &HashMap::new(),
+            GraphScope::Plan,
+            Some(&plan.entry_symbol),
+        ))
+    }
+}
+
+/// Normalises a project-relative path and refuses anything outside the project.
+pub fn rel_in(root: &Path, file: &str) -> R<String> {
+    let f = file.trim().trim_start_matches("./");
+    let p = Path::new(f);
+    let p = if p.is_absolute() {
+        match p.strip_prefix(root) {
+            Ok(r) => r.to_path_buf(),
+            Err(_) => return refuse(format!("{file} is outside the project")),
+        }
+    } else {
+        p.to_path_buf()
+    };
+    if p.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return refuse(format!("{file} is outside the project"));
+    }
+    let s = p.to_string_lossy().replace('\\', "/");
+    if s.is_empty() {
+        return refuse("a step must name one file");
+    }
+    if s.starts_with(".git/") || s == ".git" {
+        return refuse("veeria does not edit .git");
+    }
+    Ok(s)
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.to_string();
+    }
+    let mut end = n;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n... (truncated)", &s[..end])
+}
+
+/// Splits hunks that span several top-level symbols of the new file, so each card
+/// belongs to one function. Pieces after the first become insertions.
+fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Vec<RawHunk> {
+    let mut out = vec![];
+    for h in raw {
+        if h.new_len < 2 {
+            out.push(h);
+            continue;
+        }
+        let new_end = h.new_start + h.new_len - 1;
+        // Top-level symbol starts strictly inside the hunk's new lines.
+        let mut cuts: Vec<u32> = after
+            .symbols
+            .iter()
+            .filter(|s| s.class.is_none() && s.start_line > h.new_start && s.start_line <= new_end)
+            .map(|s| s.start_line)
+            .collect();
+        // Include leading comments/decorators/blank lines with the symbol that follows.
+        cuts.sort();
+        cuts.dedup();
+        if cuts.is_empty() {
+            out.push(h);
+            continue;
+        }
+        let lines: Vec<&str> = h.new_text.split('\n').collect();
+        let mut bounds = vec![h.new_start];
+        for c in cuts {
+            // Pull the cut up over blank lines, comments and decorators directly above it.
+            let mut c2 = c;
+            while c2 > h.new_start + 1 {
+                let l = lines[(c2 - 1 - h.new_start) as usize].trim();
+                if l.is_empty()
+                    || l.starts_with("//")
+                    || l.starts_with('#')
+                    || l.starts_with('@')
+                    || l.starts_with("/*")
+                    || l.starts_with('*')
+                {
+                    c2 -= 1;
+                } else {
+                    break;
+                }
+            }
+            if c2 > *bounds.last().unwrap() {
+                bounds.push(c2);
+            }
+        }
+        bounds.push(new_end + 1);
+        // A piece of only blank lines joins the piece after it.
+        let mut k = 0;
+        while k + 2 < bounds.len() {
+            let piece = &lines[(bounds[k] - h.new_start) as usize..(bounds[k + 1] - h.new_start) as usize];
+            if piece.iter().all(|l| l.trim().is_empty()) && (k > 0 || h.old_text.trim().is_empty()) {
+                bounds.remove(k + 1);
+            } else {
+                k += 1;
+            }
+        }
+        for (k, w) in bounds.windows(2).enumerate() {
+            let (s, e) = (w[0], w[1]);
+            let text = lines[(s - h.new_start) as usize..(e - h.new_start) as usize].join("\n");
+            if k == 0 {
+                out.push(RawHunk {
+                    range: h.range.clone(),
+                    old_text: h.old_text.clone(),
+                    new_text: text,
+                    new_start: s,
+                    new_len: e - s,
+                });
+            } else {
+                let at = h.range.end + 1;
+                out.push(RawHunk {
+                    range: LineRange {
+                        start: at,
+                        end: at - 1,
+                    },
+                    old_text: String::new(),
+                    new_text: text,
+                    new_start: s,
+                    new_len: e - s,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn symbol_for(
+    h: &RawHunk,
+    before: &graph::symbols::FileSymbols,
+    after: &graph::symbols::FileSymbols,
+) -> String {
+    // First non-blank new line decides, else the old range.
+    let pick = |fs: &graph::symbols::FileSymbols, start: u32, len: u32| -> Option<String> {
+        (start..start + len.max(1)).find_map(|l| fs.enclosing(l).map(|s| s.qualified.clone()))
+    };
+    if h.new_len > 0 {
+        if let Some(s) = pick(after, h.new_start, h.new_len) {
+            return s;
+        }
+    }
+    let old_len = (h.range.end + 1).saturating_sub(h.range.start);
+    if old_len > 0 {
+        if let Some(s) = pick(before, h.range.start, old_len) {
+            return s;
+        }
+    }
+    TOP_LEVEL.to_string()
+}
+
+fn match_annotation<'a>(anns: &'a [Annotation], symbol: &str) -> Option<&'a Annotation> {
+    let short = symbol.rsplit('.').next().unwrap_or(symbol);
+    let norm = |s: &str| s.trim().trim_end_matches("()").to_string();
+    anns.iter()
+        .find(|a| norm(&a.symbol) == symbol)
+        .or_else(|| anns.iter().find(|a| norm(&a.symbol) == short))
+        .or_else(|| {
+            anns.iter().find(|a| {
+                !a.symbol.is_empty()
+                    && (symbol.ends_with(&norm(&a.symbol)) || norm(&a.symbol).ends_with(short))
+            })
+        })
+        .or_else(|| {
+            // Imports and module-level code: accept an annotation that says so.
+            (symbol == TOP_LEVEL)
+                .then(|| {
+                    anns.iter().find(|a| {
+                        let s = a.symbol.to_ascii_lowercase();
+                        s.contains("import")
+                            || s.contains("top")
+                            || s.contains("module")
+                            || s.is_empty()
+                    })
+                })
+                .flatten()
+        })
+        .or_else(|| (anns.len() == 1).then(|| &anns[0]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup(files: &[(&str, &str)]) -> (tempfile::TempDir, Gate) {
+        let dir = tempfile::tempdir().unwrap();
+        for (f, s) in files {
+            let p = dir.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        }
+        let g = Gate::new(dir.path(), ProjectSettings::default());
+        (dir, g)
+    }
+
+    fn plan2(g: &mut Gate) -> Plan {
+        let (plan, _) = g
+            .create_plan(
+                "t1",
+                ThreadMode::Review,
+                PlanArgs {
+                    goal: "login".into(),
+                    entry_symbol: "login".into(),
+                    steps: vec![
+                        PlanStepArgs {
+                            file: "src/auth.ts".into(),
+                            intent: "add login".into(),
+                            planned_symbols: vec!["login".into(), "checkPassword".into()],
+                            ..Default::default()
+                        },
+                        PlanStepArgs {
+                            file: "src/routes.ts".into(),
+                            intent: "route".into(),
+                            ..Default::default()
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap()
+    }
+
+    #[test]
+    fn refuses_multi_file_steps_and_paths_outside() {
+        let (_d, mut g) = setup(&[]);
+        let r = g.create_plan(
+            "t",
+            ThreadMode::Review,
+            PlanArgs {
+                steps: vec![PlanStepArgs {
+                    file: "a.ts, b.ts".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        assert!(matches!(r, Err(GateError::Refused(m)) if m.contains("one file per step")));
+        let r = g.create_plan(
+            "t",
+            ThreadMode::Review,
+            PlanArgs {
+                steps: vec![PlanStepArgs {
+                    file: "../etc/passwd".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        assert!(matches!(r, Err(GateError::Refused(m)) if m.contains("outside")));
+    }
+
+    #[test]
+    fn one_step_one_file_and_decisions_apply() {
+        let (_d, mut g) = setup(&[(
+            "src/auth.ts",
+            "export function login(req, res) {\n  res.json({ ok: true });\n}\n",
+        )]);
+        let plan = plan2(&mut g);
+        let s1 = plan.steps[0].id.clone();
+        let s2 = plan.steps[1].id.clone();
+
+        // Wrong order and wrong file are refused.
+        let r = g.propose(ProposeArgs {
+            step_id: s2.clone(),
+            file: "src/routes.ts".into(),
+            content: Some("x\n".into()),
+            ..Default::default()
+        });
+        assert!(matches!(r, Err(GateError::Refused(m)) if m.contains("one step at a time")));
+        let r = g.propose(ProposeArgs {
+            step_id: s1.clone(),
+            file: "src/routes.ts".into(),
+            content: Some("x\n".into()),
+            ..Default::default()
+        });
+        assert!(matches!(r, Err(GateError::Refused(m)) if m.contains("one file per step")));
+
+        let after = "export function login(req, res) {\n  const u = findUser(req.body.email);\n  if (!checkPassword(u, req.body.password)) return res.status(401).end();\n  res.json({ ok: true });\n}\n\nfunction fmt(n) {\n  return `${n}`;\n}\n";
+        let p = g
+            .propose(ProposeArgs {
+                step_id: s1.clone(),
+                file: "src/auth.ts".into(),
+                content: Some(after.into()),
+                changes: vec![
+                    Annotation {
+                        symbol: "login".into(),
+                        title: "Check the password".into(),
+                        reason: "reject bad logins".into(),
+                        tier: Some("risky".into()),
+                        tier_reason: "checks passwords (rule 1)".into(),
+                        ..Default::default()
+                    },
+                    Annotation {
+                        symbol: "fmt".into(),
+                        title: "Format helper".into(),
+                        reason: "display".into(),
+                        tier: Some("routine".into()),
+                        tier_reason: "pure string formatting".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p.hunks.len(), 2, "{:#?}", p.hunks);
+        let login = p
+            .hunks
+            .iter()
+            .find(|h| h.symbol == "login")
+            .unwrap()
+            .clone();
+        let fmt = p.hunks.iter().find(|h| h.symbol == "fmt").unwrap().clone();
+        assert_eq!(login.tier, Tier::Risky);
+        assert_eq!(fmt.tier, Tier::Routine);
+        assert!(g.apply(&s1).is_err(), "pending hunks block apply");
+
+        // Group confirm skips risky hunks.
+        assert!(g.confirm_symbol(&s1, "login").unwrap().is_empty());
+        assert_eq!(g.confirm_symbol(&s1, "fmt").unwrap().len(), 1);
+        g.decide(
+            &login.id,
+            HunkDecision::Rejected,
+            None,
+            Some("use the existing auth helper".into()),
+        )
+        .unwrap();
+        let text = g.apply(&s1).unwrap();
+        assert!(text.contains("function fmt"));
+        assert!(!text.contains("checkPassword"));
+        let report = g.report(&s1, &text).unwrap();
+        assert!(report.contains("REJECTED in login"));
+        assert!(report.contains("use the existing auth helper"));
+        assert_eq!(g.step(&s1).unwrap().status, StepStatus::Applied);
+        assert_eq!(g.current_step(&plan.id).unwrap().id, s2);
+
+        // Graph for the step exists and is rooted.
+        let gd = g.step_graph(&s1).unwrap();
+        assert!(gd.nodes.iter().any(|n| n.name == "fmt"));
+    }
+
+    #[test]
+    fn new_file_splits_into_one_card_per_function() {
+        let (_d, mut g) = setup(&[]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Review,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "util.py".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let p = g
+            .propose(ProposeArgs {
+                step_id: plan.steps[0].id.clone(),
+                file: "util.py".into(),
+                content: Some("import os\n\n\ndef a():\n    return 1\n\n\n# helper\ndef b():\n    return a()\n".into()),
+                changes: vec![],
+                ..Default::default()
+            })
+            .unwrap();
+        let syms: Vec<_> = p.hunks.iter().map(|h| h.symbol.as_str()).collect();
+        assert_eq!(syms, vec![TOP_LEVEL, "a", "b"], "{:#?}", p.hunks);
+        // No annotations: all risky.
+        assert!(p.hunks.iter().all(|h| h.tier == Tier::Risky));
+        for h in &p.hunks {
+            g.decide(&h.id, HunkDecision::Accepted, None, None).unwrap();
+        }
+        let text = g.apply(&plan.steps[0].id).unwrap();
+        assert_eq!(
+            text,
+            "import os\n\n\ndef a():\n    return 1\n\n\n# helper\ndef b():\n    return a()\n"
+        );
+        assert!(p.hunks[2].new_text.trim_start().starts_with("# helper"));
+    }
+
+    #[test]
+    fn stale_file_blocks_apply() {
+        let (d, mut g) = setup(&[("a.py", "x = 1\n")]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Review,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "a.py".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let p = g
+            .propose(ProposeArgs {
+                step_id: plan.steps[0].id.clone(),
+                edits: vec![EditArgs {
+                    old_string: "x = 1".into(),
+                    new_string: "x = 2".into(),
+                    replace_all: false,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        g.decide(&p.hunks[0].id, HunkDecision::Accepted, None, None)
+            .unwrap();
+        std::fs::write(d.path().join("a.py"), "x = 3\n").unwrap();
+        assert!(
+            matches!(g.apply(&plan.steps[0].id), Err(GateError::Refused(m)) if m.contains("changed on disk"))
+        );
+    }
+}

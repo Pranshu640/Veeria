@@ -23,8 +23,8 @@ impl Lang {
             "ts" | "mts" | "cts" => Lang::TypeScript,
             "tsx" => Lang::Tsx,
             "py" | "pyi" => Lang::Python,
-            "rs" | "go" | "java" | "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "rb"
-            | "php" | "scala" | "dart" | "lua" | "ex" | "exs" | "zig" => Lang::Other,
+            "rs" | "go" | "java" | "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs"
+            | "rb" | "php" | "scala" | "dart" | "lua" | "ex" | "exs" | "zig" => Lang::Other,
             _ => return None,
         })
     }

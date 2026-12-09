@@ -28,7 +28,9 @@ pub struct Annotation {
 /// The full guideline text given to the agent: the built-in rules plus the project's own.
 pub fn guidelines_for(project_rules: Option<&str>) -> String {
     match project_rules.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(extra) => format!("{GUIDELINES}\n## Project rules (.veeria/guidelines.md)\n\n{extra}\n"),
+        Some(extra) => {
+            format!("{GUIDELINES}\n## Project rules (.veeria/guidelines.md)\n\n{extra}\n")
+        }
         None => GUIDELINES.to_string(),
     }
 }
@@ -59,13 +61,29 @@ fn rules() -> &'static [Rule] {
 pub fn pattern_hit(old_text: &str, new_text: &str) -> Option<(u8, &'static str)> {
     // Only look at lines that changed, so unrelated context does not trigger.
     let old: std::collections::HashSet<&str> = old_text.lines().map(str::trim).collect();
-    let changed: Vec<&str> = new_text.lines().map(str::trim).filter(|l| !old.contains(l)).collect();
+    let changed: Vec<&str> = new_text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !old.contains(l))
+        .collect();
     let removed: Vec<&str> = {
         let new: std::collections::HashSet<&str> = new_text.lines().map(str::trim).collect();
-        old_text.lines().map(str::trim).filter(|l| !new.contains(l)).collect()
+        old_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !new.contains(l))
+            .collect()
     };
-    let text = changed.iter().chain(removed.iter()).copied().collect::<Vec<_>>().join("\n");
-    rules().iter().find(|r| r.re.is_match(&text)).map(|r| (r.n, r.what))
+    let text = changed
+        .iter()
+        .chain(removed.iter())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    rules()
+        .iter()
+        .find(|r| r.re.is_match(&text))
+        .map(|r| (r.n, r.what))
 }
 
 /// The final tier of a hunk and its one-line reason.
@@ -89,26 +107,48 @@ pub struct HunkFacts<'a> {
 pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSettings) -> Tiered {
     if let Some(why) = facts.mechanical {
         if settings.auto_apply_mechanical && !settings.review_everything {
-            return Tiered { tier: Tier::Mechanical, reason: format!("tool-proven: {why}"), raised_by_core: false };
+            return Tiered {
+                tier: Tier::Mechanical,
+                reason: format!("tool-proven: {why}"),
+                raised_by_core: false,
+            };
         }
     }
-    let agent_tier = ann.and_then(|a| a.tier.as_deref()).map(|t| t.trim().to_ascii_lowercase());
+    let agent_tier = ann
+        .and_then(|a| a.tier.as_deref())
+        .map(|t| t.trim().to_ascii_lowercase());
     let (mut tier, mut reason) = match (ann, agent_tier.as_deref()) {
         (Some(a), Some("risky")) => (Tier::Risky, non_empty(&a.tier_reason, "agent marked risky")),
-        (Some(a), Some("routine")) | (Some(a), Some("mechanical")) => (Tier::Routine, non_empty(&a.tier_reason, "agent marked routine")),
-        (Some(_), _) => (Tier::Risky, "no tier given (rule 10: when in doubt, risky)".to_string()),
-        (None, _) => (Tier::Risky, "the agent did not explain this change (rule 10: when in doubt, risky)".to_string()),
+        (Some(a), Some("routine")) | (Some(a), Some("mechanical")) => (
+            Tier::Routine,
+            non_empty(&a.tier_reason, "agent marked routine"),
+        ),
+        (Some(_), _) => (
+            Tier::Risky,
+            "no tier given (rule 10: when in doubt, risky)".to_string(),
+        ),
+        (None, _) => (
+            Tier::Risky,
+            "the agent did not explain this change (rule 10: when in doubt, risky)".to_string(),
+        ),
     };
     let mut raised = false;
     if tier == Tier::Routine {
         let raise = if settings.review_everything {
             Some("project setting: review everything".to_string())
-        } else if let Some(p) = settings.risky_paths.iter().find(|p| path_matches(facts.file, p)) {
+        } else if let Some(p) = settings
+            .risky_paths
+            .iter()
+            .find(|p| path_matches(facts.file, p))
+        {
             Some(format!("project marks {p} as risky"))
         } else if let Some(f) = facts.removes_called.first() {
-            Some(format!("removes {f}, which other code still calls (rule 8)"))
+            Some(format!(
+                "removes {f}, which other code still calls (rule 8)"
+            ))
         } else {
-            pattern_hit(facts.old_text, facts.new_text).map(|(n, what)| format!("looks like {what} (rule {n})"))
+            pattern_hit(facts.old_text, facts.new_text)
+                .map(|(n, what)| format!("looks like {what} (rule {n})"))
         };
         if let Some(r) = raise {
             tier = Tier::Risky;
@@ -116,12 +156,20 @@ pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSet
             raised = true;
         }
     }
-    Tiered { tier, reason, raised_by_core: raised }
+    Tiered {
+        tier,
+        reason,
+        raised_by_core: raised,
+    }
 }
 
 fn non_empty(s: &str, fallback: &str) -> String {
     let t = s.trim();
-    if t.is_empty() { fallback.to_string() } else { t.to_string() }
+    if t.is_empty() {
+        fallback.to_string()
+    } else {
+        t.to_string()
+    }
 }
 
 /// Simple path patterns: a prefix ("src/auth/"), a suffix ("*.sql") or a substring.
@@ -141,11 +189,22 @@ mod tests {
     use super::*;
 
     fn facts<'a>(new_text: &'a str) -> HunkFacts<'a> {
-        HunkFacts { file: "src/app.ts", old_text: "", new_text, mechanical: None, removes_called: &[] }
+        HunkFacts {
+            file: "src/app.ts",
+            old_text: "",
+            new_text,
+            mechanical: None,
+            removes_called: &[],
+        }
     }
 
     fn ann(tier: &str) -> Annotation {
-        Annotation { symbol: "f".into(), tier: Some(tier.into()), tier_reason: "pure formatting helper".into(), ..Default::default() }
+        Annotation {
+            symbol: "f".into(),
+            tier: Some(tier.into()),
+            tier_reason: "pure formatting helper".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -156,7 +215,11 @@ mod tests {
         let t = decide(Some(&ann("risky")), &facts("return a + b"), &s);
         assert_eq!(t.tier, Tier::Risky);
         // Pattern safety net lifts a routine label.
-        let t = decide(Some(&ann("routine")), &facts("const rows = await db.query('SELECT * FROM users')"), &s);
+        let t = decide(
+            Some(&ann("routine")),
+            &facts("const rows = await db.query('SELECT * FROM users')"),
+            &s,
+        );
         assert_eq!(t.tier, Tier::Risky);
         assert!(t.raised_by_core);
         assert!(t.reason.contains("rule 3"), "{}", t.reason);
@@ -168,25 +231,49 @@ mod tests {
     fn settings_raise() {
         let mut s = ProjectSettings::default();
         s.risky_paths = vec!["src/billing/".into()];
-        let f = HunkFacts { file: "src/billing/plan.ts", old_text: "", new_text: "x", mechanical: None, removes_called: &[] };
+        let f = HunkFacts {
+            file: "src/billing/plan.ts",
+            old_text: "",
+            new_text: "x",
+            mechanical: None,
+            removes_called: &[],
+        };
         assert_eq!(decide(Some(&ann("routine")), &f, &s).tier, Tier::Risky);
         s.risky_paths.clear();
         s.review_everything = true;
-        assert_eq!(decide(Some(&ann("routine")), &facts("x"), &s).tier, Tier::Risky);
+        assert_eq!(
+            decide(Some(&ann("routine")), &facts("x"), &s).tier,
+            Tier::Risky
+        );
     }
 
     #[test]
     fn mechanical_is_tool_only() {
         let s = ProjectSettings::default();
-        let f = HunkFacts { file: "a.ts", old_text: "f(){}", new_text: "f() {}", mechanical: Some("whitespace and formatting only"), removes_called: &[] };
+        let f = HunkFacts {
+            file: "a.ts",
+            old_text: "f(){}",
+            new_text: "f() {}",
+            mechanical: Some("whitespace and formatting only"),
+            removes_called: &[],
+        };
         assert_eq!(decide(Some(&ann("risky")), &f, &s).tier, Tier::Mechanical);
         // The agent cannot claim mechanical.
-        assert_eq!(decide(Some(&ann("mechanical")), &facts("x"), &s).tier, Tier::Routine);
+        assert_eq!(
+            decide(Some(&ann("mechanical")), &facts("x"), &s).tier,
+            Tier::Routine
+        );
     }
 
     #[test]
     fn unchanged_context_does_not_trigger() {
-        assert_eq!(pattern_hit("const password = read();\nx = 1", "const password = read();\nx = 2"), None);
+        assert_eq!(
+            pattern_hit(
+                "const password = read();\nx = 1",
+                "const password = read();\nx = 2"
+            ),
+            None
+        );
         assert!(pattern_hit("", "subprocess.run(cmd)").is_some());
     }
 }

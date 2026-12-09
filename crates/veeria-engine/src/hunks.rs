@@ -19,7 +19,9 @@ pub struct RawHunk {
 
 fn split_lines(s: &str) -> Vec<&str> {
     // Keep it simple and stable: lines without terminators.
-    s.split_inclusive('\n').map(|l| l.strip_suffix('\n').unwrap_or(l)).collect()
+    s.split_inclusive('\n')
+        .map(|l| l.strip_suffix('\n').unwrap_or(l))
+        .collect()
 }
 
 /// Line-level hunks between `before` and `after`. Changes separated by fewer than
@@ -27,13 +29,18 @@ fn split_lines(s: &str) -> Vec<&str> {
 pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
     let a = split_lines(before);
     let b = split_lines(after);
-    let diff = TextDiff::configure().algorithm(similar::Algorithm::Patience).diff_slices(&a, &b);
+    let diff = TextDiff::configure()
+        .algorithm(similar::Algorithm::Patience)
+        .diff_slices(&a, &b);
     let mut out: Vec<RawHunk> = vec![];
     let mut cur: Option<(usize, usize, usize, usize)> = None; // old_start, old_end(excl), new_start, new_end(excl)
     let flush = |c: (usize, usize, usize, usize), out: &mut Vec<RawHunk>| {
         let (os, oe, ns, ne) = c;
         out.push(RawHunk {
-            range: LineRange { start: os as u32 + 1, end: oe as u32 },
+            range: LineRange {
+                start: os as u32 + 1,
+                end: oe as u32,
+            },
             old_text: a[os..oe].join("\n"),
             new_text: b[ns..ne].join("\n"),
             new_start: ns as u32 + 1,
@@ -53,9 +60,22 @@ pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
                     flush(c, &mut out);
                 }
             }
-            DiffOp::Delete { old_index, old_len, new_index } => extend(&mut cur, old_index, old_len, new_index, 0),
-            DiffOp::Insert { old_index, new_index, new_len } => extend(&mut cur, old_index, 0, new_index, new_len),
-            DiffOp::Replace { old_index, old_len, new_index, new_len } => extend(&mut cur, old_index, old_len, new_index, new_len),
+            DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index,
+            } => extend(&mut cur, old_index, old_len, new_index, 0),
+            DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => extend(&mut cur, old_index, 0, new_index, new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => extend(&mut cur, old_index, old_len, new_index, new_len),
         }
     }
     if let Some(c) = cur {
@@ -64,7 +84,13 @@ pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
     out
 }
 
-fn extend(cur: &mut Option<(usize, usize, usize, usize)>, oi: usize, ol: usize, ni: usize, nl: usize) {
+fn extend(
+    cur: &mut Option<(usize, usize, usize, usize)>,
+    oi: usize,
+    ol: usize,
+    ni: usize,
+    nl: usize,
+) {
     match cur {
         Some(c) => {
             c.1 = c.1.max(oi + ol);
@@ -76,17 +102,37 @@ fn extend(cur: &mut Option<(usize, usize, usize, usize)>, oi: usize, ol: usize, 
 
 /// Why a hunk is mechanical, if a tool can prove it does not change behaviour.
 /// `indent_matters` is true for languages where leading whitespace is syntax (Python).
-pub fn mechanical_reason(h: &RawHunk, before: &str, after: &str, indent_matters: bool) -> Option<&'static str> {
+pub fn mechanical_reason(
+    h: &RawHunk,
+    before: &str,
+    after: &str,
+    indent_matters: bool,
+) -> Option<&'static str> {
     let norm = |s: &str| tokens(s, indent_matters);
     if norm(&h.old_text) == norm(&h.new_text) {
         return Some("whitespace and formatting only");
     }
     // Import reordering (possibly mixed with formatting): the file's import set is
     // unchanged and the non-import code differs only in whitespace.
-    let imports = |s: &str| -> HashSet<String> { s.lines().filter(|l| is_import(l)).map(|l| l.trim().to_string()).collect() };
-    let code = |s: &str| -> String { norm(&s.lines().filter(|l| !is_import(l)).collect::<Vec<_>>().join("\n")) };
+    let imports = |s: &str| -> HashSet<String> {
+        s.lines()
+            .filter(|l| is_import(l))
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let code = |s: &str| -> String {
+        norm(
+            &s.lines()
+                .filter(|l| !is_import(l))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    };
     let touches_imports = h.old_text.lines().chain(h.new_text.lines()).any(is_import);
-    if touches_imports && code(&h.old_text) == code(&h.new_text) && imports(before) == imports(after) {
+    if touches_imports
+        && code(&h.old_text) == code(&h.new_text)
+        && imports(before) == imports(after)
+    {
         return Some("import order only");
     }
     None
@@ -97,7 +143,9 @@ pub fn mechanical_reason(h: &RawHunk, before: &str, after: &str, indent_matters:
 fn tokens(s: &str, indent_matters: bool) -> String {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r#"[A-Za-z0-9_$]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S"#).unwrap());
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r#"[A-Za-z0-9_$]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S"#).unwrap()
+    });
     let mut out = String::new();
     for line in s.lines() {
         if line.trim().is_empty() {
@@ -116,7 +164,9 @@ fn tokens(s: &str, indent_matters: bool) -> String {
 
 fn is_import(l: &str) -> bool {
     let t = l.trim_start();
-    t.starts_with("import ") || t.starts_with("from ") && t.contains(" import ") || t.starts_with("use ") && t.ends_with(';')
+    t.starts_with("import ")
+        || t.starts_with("from ") && t.contains(" import ")
+        || t.starts_with("use ") && t.ends_with(';')
         || t.starts_with("const ") && t.contains("= require(")
 }
 
@@ -188,7 +238,10 @@ pub fn apply_edits(text: &str, edits: &[(String, String, bool)]) -> Result<Strin
                 s = new.clone();
                 continue;
             }
-            return Err(format!("edit {}: oldString is empty but the file is not; use content for a whole new file", n + 1));
+            return Err(format!(
+                "edit {}: oldString is empty but the file is not; use content for a whole new file",
+                n + 1
+            ));
         }
         let count = s.matches(old.as_str()).count();
         match (count, all) {
@@ -216,14 +269,38 @@ mod tests {
         assert_eq!(hs[2].range, LineRange { start: 8, end: 7 }); // insertion at end
         let decided: Vec<Decided> = hs
             .iter()
-            .map(|h| Decided { range: &h.range, old_text: &h.old_text, new_text: &h.new_text, decision: HunkDecision::Accepted, user_text: None })
+            .map(|h| Decided {
+                range: &h.range,
+                old_text: &h.old_text,
+                new_text: &h.new_text,
+                decision: HunkDecision::Accepted,
+                user_text: None,
+            })
             .collect();
         assert_eq!(apply(before, &decided), after);
         // Reject the middle one, edit the last.
         let decided = vec![
-            Decided { range: &hs[0].range, old_text: &hs[0].old_text, new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None },
-            Decided { range: &hs[1].range, old_text: &hs[1].old_text, new_text: &hs[1].new_text, decision: HunkDecision::Rejected, user_text: None },
-            Decided { range: &hs[2].range, old_text: &hs[2].old_text, new_text: &hs[2].new_text, decision: HunkDecision::Edited, user_text: Some("H") },
+            Decided {
+                range: &hs[0].range,
+                old_text: &hs[0].old_text,
+                new_text: &hs[0].new_text,
+                decision: HunkDecision::Accepted,
+                user_text: None,
+            },
+            Decided {
+                range: &hs[1].range,
+                old_text: &hs[1].old_text,
+                new_text: &hs[1].new_text,
+                decision: HunkDecision::Rejected,
+                user_text: None,
+            },
+            Decided {
+                range: &hs[2].range,
+                old_text: &hs[2].old_text,
+                new_text: &hs[2].new_text,
+                decision: HunkDecision::Edited,
+                user_text: Some("H"),
+            },
         ];
         assert_eq!(apply(before, &decided), "a\nB\nc\nd\ne\nf\ng\nH\n");
     }
@@ -233,7 +310,13 @@ mod tests {
         let hs = compute("", "x\ny\n");
         assert_eq!(hs.len(), 1);
         assert_eq!(hs[0].range, LineRange { start: 1, end: 0 });
-        let d = [Decided { range: &hs[0].range, old_text: "", new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None }];
+        let d = [Decided {
+            range: &hs[0].range,
+            old_text: "",
+            new_text: &hs[0].new_text,
+            decision: HunkDecision::Accepted,
+            user_text: None,
+        }];
         assert_eq!(apply("", &d), "x\ny\n");
     }
 
@@ -241,7 +324,13 @@ mod tests {
     fn deletion_applies() {
         let before = "a\nb\nc\n";
         let hs = compute(before, "a\nc\n");
-        let d = [Decided { range: &hs[0].range, old_text: &hs[0].old_text, new_text: &hs[0].new_text, decision: HunkDecision::Accepted, user_text: None }];
+        let d = [Decided {
+            range: &hs[0].range,
+            old_text: &hs[0].old_text,
+            new_text: &hs[0].new_text,
+            decision: HunkDecision::Accepted,
+            user_text: None,
+        }];
         assert_eq!(apply(before, &d), "a\nc\n");
     }
 
@@ -250,10 +339,16 @@ mod tests {
         let before = "import b from 'b'\nimport a from 'a'\nfunction f(){return 1}\n";
         let after = "import a from 'a'\nimport b from 'b'\nfunction f() {\n  return 1\n}\n";
         let hs = compute(before, after);
-        let reasons: Vec<_> = hs.iter().map(|h| mechanical_reason(h, before, after, false)).collect();
+        let reasons: Vec<_> = hs
+            .iter()
+            .map(|h| mechanical_reason(h, before, after, false))
+            .collect();
         assert!(reasons.iter().all(|r| r.is_some()), "{hs:#?} {reasons:?}");
         let real = compute("x = 1\n", "x = 2\n");
-        assert_eq!(mechanical_reason(&real[0], "x = 1\n", "x = 2\n", true), None);
+        assert_eq!(
+            mechanical_reason(&real[0], "x = 1\n", "x = 2\n", true),
+            None
+        );
         // Python indentation is syntax: re-indenting is not mechanical.
         let (b, a) = ("if x:\n    y()\nz()\n", "if x:\n    y()\n    z()\n");
         let hs = compute(b, a);
@@ -266,7 +361,10 @@ mod tests {
     #[test]
     fn search_replace_edits() {
         let t = "def f():\n    return 1\n";
-        assert_eq!(apply_edits(t, &[("return 1".into(), "return 2".into(), false)]).unwrap(), "def f():\n    return 2\n");
+        assert_eq!(
+            apply_edits(t, &[("return 1".into(), "return 2".into(), false)]).unwrap(),
+            "def f():\n    return 2\n"
+        );
         assert!(apply_edits(t, &[("nope".into(), "x".into(), false)]).is_err());
     }
 }

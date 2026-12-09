@@ -67,7 +67,11 @@ pub fn extract(lang: Lang, source: &str) -> FileSymbols {
                 return basic::extract(source);
             };
             let mut out = FileSymbols::default();
-            let mut w = Walker { src: source.as_bytes(), lang, out: &mut out };
+            let mut w = Walker {
+                src: source.as_bytes(),
+                lang,
+                out: &mut out,
+            };
             w.walk(tree.root_node(), &Ctx::default());
             collect_errors(tree.root_node(), &mut out.syntax_errors);
             out.symbols.sort_by_key(|s| (s.start_line, s.end_line));
@@ -104,16 +108,32 @@ struct Walker<'a> {
     out: &'a mut FileSymbols,
 }
 
-const ROUTE_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "all", "use", "route", "head", "options"];
+const ROUTE_METHODS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "all", "use", "route", "head", "options",
+];
 
 impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> String {
         n.utf8_text(self.src).unwrap_or("").to_string()
     }
 
-    fn push(&mut self, node: Node, qualified: String, short: String, kind: NodeKind, class: Option<String>) -> usize {
+    fn push(
+        &mut self,
+        node: Node,
+        qualified: String,
+        short: String,
+        kind: NodeKind,
+        class: Option<String>,
+    ) -> usize {
         let text = self.text(node);
-        let signature = text.lines().next().unwrap_or("").trim().trim_end_matches('{').trim().to_string();
+        let signature = text
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('{')
+            .trim()
+            .to_string();
         self.out.symbols.push(Symbol {
             qualified,
             short,
@@ -185,7 +205,13 @@ impl<'a> Walker<'a> {
             "class_declaration" | "class" | "abstract_class_declaration" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n);
-                    let i = self.push(node, Self::qualify(ctx, &name), name.clone(), NodeKind::Class, ctx.class.clone());
+                    let i = self.push(
+                        node,
+                        Self::qualify(ctx, &name),
+                        name.clone(),
+                        NodeKind::Class,
+                        ctx.class.clone(),
+                    );
                     next.class = Some(name);
                     next.owner = Some(i);
                 }
@@ -193,31 +219,62 @@ impl<'a> Walker<'a> {
             "method_definition" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n);
-                    let i = self.push(node, Self::qualify(ctx, &name), name, NodeKind::Method, ctx.class.clone());
+                    let i = self.push(
+                        node,
+                        Self::qualify(ctx, &name),
+                        name,
+                        NodeKind::Method,
+                        ctx.class.clone(),
+                    );
                     next.owner = Some(i);
                 }
             }
             "variable_declarator" | "public_field_definition" | "field_definition" => {
-                let name_node = node.child_by_field_name("name").or_else(|| node.child_by_field_name("property"));
+                let name_node = node
+                    .child_by_field_name("name")
+                    .or_else(|| node.child_by_field_name("property"));
                 let value = node.child_by_field_name("value");
                 if let (Some(n), Some(v)) = (name_node, value) {
-                    if matches!(v.kind(), "arrow_function" | "function_expression" | "function") {
+                    if matches!(
+                        v.kind(),
+                        "arrow_function" | "function_expression" | "function"
+                    ) {
                         let name = self.text(n);
-                        let k = if kind == "variable_declarator" { Self::js_fn_kind(&name, v) } else { NodeKind::Method };
+                        let k = if kind == "variable_declarator" {
+                            Self::js_fn_kind(&name, v)
+                        } else {
+                            NodeKind::Method
+                        };
                         // Use the whole declaration statement for the range when possible.
-                        let span = node.parent().filter(|p| p.kind().ends_with("declaration")).unwrap_or(node);
-                        let span = span.parent().filter(|p| p.kind() == "export_statement").unwrap_or(span);
-                        let i = self.push(span, Self::qualify(ctx, &name), name, k, ctx.class.clone());
+                        let span = node
+                            .parent()
+                            .filter(|p| p.kind().ends_with("declaration"))
+                            .unwrap_or(node);
+                        let span = span
+                            .parent()
+                            .filter(|p| p.kind() == "export_statement")
+                            .unwrap_or(span);
+                        let i =
+                            self.push(span, Self::qualify(ctx, &name), name, k, ctx.class.clone());
                         next.owner = Some(i);
                     }
                 }
             }
             "call_expression" | "new_expression" => {
-                let f = node.child_by_field_name("function").or_else(|| node.child_by_field_name("constructor"));
+                let f = node
+                    .child_by_field_name("function")
+                    .or_else(|| node.child_by_field_name("constructor"));
                 if let Some(f) = f {
                     let line = node.start_position().row as u32 + 1;
                     match f.kind() {
-                        "identifier" => self.record_call(ctx, Call { name: self.text(f), receiver: None, line }),
+                        "identifier" => self.record_call(
+                            ctx,
+                            Call {
+                                name: self.text(f),
+                                receiver: None,
+                                line,
+                            },
+                        ),
                         "member_expression" => {
                             let prop = f.child_by_field_name("property").map(|p| self.text(p));
                             let obj = f.child_by_field_name("object").map(|o| self.text(o));
@@ -228,7 +285,14 @@ impl<'a> Walker<'a> {
                                         next.owner = Some(i);
                                     }
                                 }
-                                self.record_call(ctx, Call { name: p, receiver: obj, line });
+                                self.record_call(
+                                    ctx,
+                                    Call {
+                                        name: p,
+                                        receiver: obj,
+                                        line,
+                                    },
+                                );
                             }
                         }
                         _ => {}
@@ -247,11 +311,25 @@ impl<'a> Walker<'a> {
         if !matches!(first.kind(), "string" | "template_string") {
             return None;
         }
-        let path = self.text(*first).trim_matches(|c| c == '"' || c == '\'' || c == '`').to_string();
-        let handler = list.iter().rev().find(|n| matches!(n.kind(), "arrow_function" | "function_expression" | "function"))?;
+        let path = self
+            .text(*first)
+            .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+            .to_string();
+        let handler = list.iter().rev().find(|n| {
+            matches!(
+                n.kind(),
+                "arrow_function" | "function_expression" | "function"
+            )
+        })?;
         let name = format!("{} {}", method.to_ascii_uppercase(), path);
         let _ = handler;
-        Some(self.push(call, Self::qualify(ctx, &name), name, NodeKind::Route, ctx.class.clone()))
+        Some(self.push(
+            call,
+            Self::qualify(ctx, &name),
+            name,
+            NodeKind::Route,
+            ctx.class.clone(),
+        ))
     }
 
     fn visit_python(&mut self, node: Node, kind: &str, ctx: &Ctx, next: &mut Ctx) {
@@ -260,11 +338,20 @@ impl<'a> Walker<'a> {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n);
                     // Decorated route handlers: @app.get("/x") / @router.post / @app.route
-                    let span = node.parent().filter(|p| p.kind() == "decorated_definition").unwrap_or(node);
-                    let route = if span.kind() == "decorated_definition" { self.py_route(span) } else { None };
+                    let span = node
+                        .parent()
+                        .filter(|p| p.kind() == "decorated_definition")
+                        .unwrap_or(node);
+                    let route = if span.kind() == "decorated_definition" {
+                        self.py_route(span)
+                    } else {
+                        None
+                    };
                     let (qualified, k) = match route {
                         Some(r) => (r, NodeKind::Route),
-                        None if ctx.class.is_some() => (Self::qualify(ctx, &name), NodeKind::Method),
+                        None if ctx.class.is_some() => {
+                            (Self::qualify(ctx, &name), NodeKind::Method)
+                        }
                         None => (name.clone(), NodeKind::Function),
                     };
                     let i = self.push(span, qualified, name, k, ctx.class.clone());
@@ -274,8 +361,17 @@ impl<'a> Walker<'a> {
             "class_definition" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n);
-                    let span = node.parent().filter(|p| p.kind() == "decorated_definition").unwrap_or(node);
-                    let i = self.push(span, Self::qualify(ctx, &name), name.clone(), NodeKind::Class, ctx.class.clone());
+                    let span = node
+                        .parent()
+                        .filter(|p| p.kind() == "decorated_definition")
+                        .unwrap_or(node);
+                    let i = self.push(
+                        span,
+                        Self::qualify(ctx, &name),
+                        name.clone(),
+                        NodeKind::Class,
+                        ctx.class.clone(),
+                    );
                     next.class = Some(name);
                     next.owner = Some(i);
                 }
@@ -284,12 +380,26 @@ impl<'a> Walker<'a> {
                 if let Some(f) = node.child_by_field_name("function") {
                     let line = node.start_position().row as u32 + 1;
                     match f.kind() {
-                        "identifier" => self.record_call(ctx, Call { name: self.text(f), receiver: None, line }),
+                        "identifier" => self.record_call(
+                            ctx,
+                            Call {
+                                name: self.text(f),
+                                receiver: None,
+                                line,
+                            },
+                        ),
                         "attribute" => {
                             let attr = f.child_by_field_name("attribute").map(|a| self.text(a));
                             let obj = f.child_by_field_name("object").map(|o| self.text(o));
                             if let Some(a) = attr {
-                                self.record_call(ctx, Call { name: a, receiver: obj, line });
+                                self.record_call(
+                                    ctx,
+                                    Call {
+                                        name: a,
+                                        receiver: obj,
+                                        line,
+                                    },
+                                );
                             }
                         }
                         _ => {}
@@ -306,7 +416,10 @@ impl<'a> Walker<'a> {
             Regex::new(r#"^@\w+(?:\.\w+)*\.(get|post|put|patch|delete|route|api_route|websocket)\(\s*["']([^"']*)["']"#).unwrap()
         });
         let mut c = decorated.walk();
-        for d in decorated.children(&mut c).filter(|d| d.kind() == "decorator") {
+        for d in decorated
+            .children(&mut c)
+            .filter(|d| d.kind() == "decorator")
+        {
             let t = self.text(d);
             if let Some(m) = re.captures(&t) {
                 let method = match &m[1] {
@@ -345,12 +458,16 @@ mod basic {
 
     fn call_re() -> &'static Regex {
         static RE: OnceLock<Regex> = OnceLock::new();
-        RE.get_or_init(|| Regex::new(r"(?:([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.|->|::))?([A-Za-z_][A-Za-z0-9_]*)\s*\(").unwrap())
+        RE.get_or_init(|| {
+            Regex::new(r"(?:([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.|->|::))?([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+                .unwrap()
+        })
     }
 
     const KEYWORDS: &[&str] = &[
-        "if", "for", "while", "switch", "match", "return", "catch", "sizeof", "fn", "func", "def", "function", "else",
-        "new", "loop", "Some", "Ok", "Err", "println", "print", "format", "vec", "assert",
+        "if", "for", "while", "switch", "match", "return", "catch", "sizeof", "fn", "func", "def",
+        "function", "else", "new", "loop", "Some", "Ok", "Err", "println", "print", "format",
+        "vec", "assert",
     ];
 
     pub fn extract(source: &str) -> FileSymbols {
@@ -363,7 +480,10 @@ mod basic {
                 if t.starts_with("//") || t.starts_with('#') || t.starts_with('*') {
                     return None;
                 }
-                c_like_re().captures(l).map(|c| c[1].to_string()).filter(|n| !KEYWORDS.contains(&n.as_str()))
+                c_like_re()
+                    .captures(l)
+                    .map(|c| c[1].to_string())
+                    .filter(|n| !KEYWORDS.contains(&n.as_str()))
             });
             if let Some(n) = name {
                 starts.push((i, n, l.len() - l.trim_start().len()));
@@ -377,7 +497,10 @@ mod basic {
                 .find(|(_, _, ind)| ind <= indent)
                 .map(|(s, _, _)| s.saturating_sub(1))
                 .unwrap_or(lines.len().saturating_sub(1));
-            let end = (*start..=end).rev().find(|j| !lines[*j].trim().is_empty()).unwrap_or(*start);
+            let end = (*start..=end)
+                .rev()
+                .find(|j| !lines[*j].trim().is_empty())
+                .unwrap_or(*start);
             let text = lines[*start..=end].join("\n");
             let mut calls = vec![];
             for (j, l) in lines.iter().enumerate().take(end + 1).skip(start + 1) {
@@ -386,7 +509,11 @@ mod basic {
                     if KEYWORDS.contains(&n.as_str()) {
                         continue;
                     }
-                    calls.push(Call { name: n, receiver: c.get(1).map(|m| m.as_str().to_string()), line: j as u32 + 1 });
+                    calls.push(Call {
+                        name: n,
+                        receiver: c.get(1).map(|m| m.as_str().to_string()),
+                        line: j as u32 + 1,
+                    });
                 }
             }
             out.symbols.push(Symbol {
@@ -396,7 +523,11 @@ mod basic {
                 class: None,
                 start_line: *start as u32 + 1,
                 end_line: end as u32 + 1,
-                signature: lines[*start].trim().trim_end_matches('{').trim().to_string(),
+                signature: lines[*start]
+                    .trim()
+                    .trim_end_matches('{')
+                    .trim()
+                    .to_string(),
                 text,
                 calls,
             });
@@ -434,7 +565,11 @@ function LoginForm() { return <form onSubmit={login}></form>; }
 app.post("/login", (req, res) => login(req, res));
 "#;
         let fs = extract(Lang::Tsx, src);
-        let names: Vec<_> = fs.symbols.iter().map(|s| (s.qualified.as_str(), s.kind)).collect();
+        let names: Vec<_> = fs
+            .symbols
+            .iter()
+            .map(|s| (s.qualified.as_str(), s.kind))
+            .collect();
         assert!(names.contains(&("hashPassword", NodeKind::Function)));
         assert!(names.contains(&("login", NodeKind::Function)));
         assert!(names.contains(&("UserService", NodeKind::Class)));
@@ -444,7 +579,11 @@ app.post("/login", (req, res) => login(req, res));
         let login = fs.symbols.iter().find(|s| s.qualified == "login").unwrap();
         let calls: Vec<_> = login.calls.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(calls, vec!["findUser", "checkPassword", "json"]);
-        let route = fs.symbols.iter().find(|s| s.kind == NodeKind::Route).unwrap();
+        let route = fs
+            .symbols
+            .iter()
+            .find(|s| s.kind == NodeKind::Route)
+            .unwrap();
         assert!(route.calls.iter().any(|c| c.name == "login"));
         assert!(fs.syntax_errors.is_empty());
     }
@@ -472,11 +611,19 @@ if __name__ == "__main__":
     main()
 "#;
         let fs = extract(Lang::Python, src);
-        let names: Vec<_> = fs.symbols.iter().map(|s| (s.qualified.as_str(), s.kind)).collect();
+        let names: Vec<_> = fs
+            .symbols
+            .iter()
+            .map(|s| (s.qualified.as_str(), s.kind))
+            .collect();
         assert!(names.contains(&("hash_password", NodeKind::Function)));
         assert!(names.contains(&("Users.create", NodeKind::Method)));
         assert!(names.contains(&("POST /login", NodeKind::Route)));
-        let login = fs.symbols.iter().find(|s| s.kind == NodeKind::Route).unwrap();
+        let login = fs
+            .symbols
+            .iter()
+            .find(|s| s.kind == NodeKind::Route)
+            .unwrap();
         assert_eq!(login.short, "login");
         let calls: Vec<_> = login.calls.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(calls, vec!["find_user", "check", "hash_password"]);
@@ -495,7 +642,11 @@ if __name__ == "__main__":
         let fs = extract(Lang::Other, src);
         let names: Vec<_> = fs.symbols.iter().map(|s| s.short.as_str()).collect();
         assert_eq!(names, vec!["main", "parse"]);
-        let calls: Vec<_> = fs.symbols[0].calls.iter().map(|c| c.name.as_str()).collect();
+        let calls: Vec<_> = fs.symbols[0]
+            .calls
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
         assert_eq!(calls, vec!["parse", "run"]);
     }
 }

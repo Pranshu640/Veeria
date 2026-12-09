@@ -10,11 +10,32 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use symbols::{FileSymbols, Symbol};
-use veeria_protocol::{EdgeStatus, GraphDelta, GraphEdge, GraphNode, GraphScope, NodeKind, NodeStatus};
+use veeria_protocol::{
+    EdgeStatus, GraphDelta, GraphEdge, GraphNode, GraphScope, NodeKind, NodeStatus,
+};
 
 const SKIP_DIRS: &[&str] = &[
-    ".git", "node_modules", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "env", "__pycache__",
-    ".mypy_cache", ".pytest_cache", ".tox", "coverage", ".turbo", ".cache", "vendor", ".veeria", ".opencode",
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+    "out",
+    "target",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".tox",
+    "coverage",
+    ".turbo",
+    ".cache",
+    "vendor",
+    ".veeria",
+    ".opencode",
 ];
 const MAX_FILES: usize = 5000;
 const MAX_FILE_BYTES: u64 = 1_000_000;
@@ -37,7 +58,10 @@ pub struct ProjectIndex {
 
 impl ProjectIndex {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into(), files: BTreeMap::new() }
+        Self {
+            root: root.into(),
+            files: BTreeMap::new(),
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -50,7 +74,9 @@ impl ProjectIndex {
         let mut stack = vec![self.root.clone()];
         let mut count = 0;
         while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
             for e in rd.flatten() {
                 let p = e.path();
                 let name = e.file_name().to_string_lossy().to_string();
@@ -75,7 +101,11 @@ impl ProjectIndex {
                 }
                 let mtime = meta.and_then(|m| m.modified().ok());
                 seen.insert(rel.clone());
-                if self.files.get(&rel).is_some_and(|(t, _)| *t == mtime && mtime.is_some()) {
+                if self
+                    .files
+                    .get(&rel)
+                    .is_some_and(|(t, _)| *t == mtime && mtime.is_some())
+                {
                     continue;
                 }
                 if let Ok(src) = std::fs::read_to_string(&p) {
@@ -148,7 +178,10 @@ impl ProjectIndex {
 }
 
 fn rel_path(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/")
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 fn resolve(
@@ -160,10 +193,18 @@ fn resolve(
     let mut out: Vec<(String, bool)> = vec![];
     let mut seen = HashSet::new();
     for c in calls {
-        let Some(cands) = idx.get(c.name.as_str()) else { continue };
-        let self_call = matches!(c.receiver.as_deref(), Some("this") | Some("self") | Some("cls"));
+        let Some(cands) = idx.get(c.name.as_str()) else {
+            continue;
+        };
+        let self_call = matches!(
+            c.receiver.as_deref(),
+            Some("this") | Some("self") | Some("cls")
+        );
         let picked: Vec<&(&str, &Symbol)> = if self_call {
-            cands.iter().filter(|(f, s)| *f == file && s.class.as_deref() == class).collect()
+            cands
+                .iter()
+                .filter(|(f, s)| *f == file && s.class.as_deref() == class)
+                .collect()
         } else {
             let same_file: Vec<_> = cands.iter().filter(|(f, _)| *f == file).collect();
             if !same_file.is_empty() && c.receiver.is_none() {
@@ -207,14 +248,34 @@ fn similarity(a: &str, b: &str) -> f32 {
 /// name, then pairs leftovers by body similarity to catch renames.
 pub fn diff_symbols(before: &FileSymbols, after: &FileSymbols) -> Vec<SymbolChange> {
     let mut out = vec![];
-    let bmap: HashMap<&str, &Symbol> = before.symbols.iter().map(|s| (s.qualified.as_str(), s)).collect();
-    let amap: HashMap<&str, &Symbol> = after.symbols.iter().map(|s| (s.qualified.as_str(), s)).collect();
-    let mut removed: Vec<&Symbol> = before.symbols.iter().filter(|s| !amap.contains_key(s.qualified.as_str())).collect();
+    let bmap: HashMap<&str, &Symbol> = before
+        .symbols
+        .iter()
+        .map(|s| (s.qualified.as_str(), s))
+        .collect();
+    let amap: HashMap<&str, &Symbol> = after
+        .symbols
+        .iter()
+        .map(|s| (s.qualified.as_str(), s))
+        .collect();
+    let mut removed: Vec<&Symbol> = before
+        .symbols
+        .iter()
+        .filter(|s| !amap.contains_key(s.qualified.as_str()))
+        .collect();
     for a in &after.symbols {
         match bmap.get(a.qualified.as_str()) {
             Some(b) => {
-                let status = if normalise(&b.text) == normalise(&a.text) { NodeStatus::Unchanged } else { NodeStatus::Modified };
-                out.push(SymbolChange { status, before: Some((*b).clone()), after: Some(a.clone()) });
+                let status = if normalise(&b.text) == normalise(&a.text) {
+                    NodeStatus::Unchanged
+                } else {
+                    NodeStatus::Modified
+                };
+                out.push(SymbolChange {
+                    status,
+                    before: Some((*b).clone()),
+                    after: Some(a.clone()),
+                });
             }
             None => {
                 // Rename or move: the most similar removed symbol of the same kind.
@@ -222,21 +283,41 @@ pub fn diff_symbols(before: &FileSymbols, after: &FileSymbols) -> Vec<SymbolChan
                     .iter()
                     .enumerate()
                     .filter(|(_, r)| r.kind == a.kind)
-                    .map(|(i, r)| (i, similarity(&r.text.replacen(&r.short, "", 1), &a.text.replacen(&a.short, "", 1))))
+                    .map(|(i, r)| {
+                        (
+                            i,
+                            similarity(
+                                &r.text.replacen(&r.short, "", 1),
+                                &a.text.replacen(&a.short, "", 1),
+                            ),
+                        )
+                    })
                     .filter(|(_, s)| *s >= 0.7)
                     .max_by(|x, y| x.1.total_cmp(&y.1));
                 match best {
                     Some((i, _)) => {
                         let r = removed.remove(i);
-                        out.push(SymbolChange { status: NodeStatus::Modified, before: Some(r.clone()), after: Some(a.clone()) });
+                        out.push(SymbolChange {
+                            status: NodeStatus::Modified,
+                            before: Some(r.clone()),
+                            after: Some(a.clone()),
+                        });
                     }
-                    None => out.push(SymbolChange { status: NodeStatus::Added, before: None, after: Some(a.clone()) }),
+                    None => out.push(SymbolChange {
+                        status: NodeStatus::Added,
+                        before: None,
+                        after: Some(a.clone()),
+                    }),
                 }
             }
         }
     }
     for r in removed {
-        out.push(SymbolChange { status: NodeStatus::Removed, before: Some(r.clone()), after: None });
+        out.push(SymbolChange {
+            status: NodeStatus::Removed,
+            before: Some(r.clone()),
+            after: None,
+        });
     }
     out
 }
@@ -276,7 +357,9 @@ pub fn build_delta(
     let mut changed_ids: Vec<String> = vec![];
 
     for ch in changes {
-        let (Some(b), Some(a)) = (parse(ch.file, ch.before), parse(ch.file, ch.after)) else { continue };
+        let (Some(b), Some(a)) = (parse(ch.file, ch.before), parse(ch.file, ch.after)) else {
+            continue;
+        };
         let diffs = diff_symbols(&b, &a);
         for d in &diffs {
             if d.status == NodeStatus::Unchanged || d.current().kind == NodeKind::Class {
@@ -285,7 +368,11 @@ pub fn build_delta(
             let cur = d.current();
             let id = node_id(ch.file, &cur.qualified);
             let r = review.get(&id).cloned().unwrap_or_default();
-            let status = if r.total > r.decided { NodeStatus::Review } else { d.status };
+            let status = if r.total > r.decided {
+                NodeStatus::Review
+            } else {
+                d.status
+            };
             nodes.insert(
                 id.clone(),
                 GraphNode {
@@ -338,20 +425,29 @@ pub fn build_delta(
                     if cid == id {
                         continue;
                     }
-                    edges.entry((cid, id.clone())).or_insert(if certain { EdgeStatus::Existing } else { EdgeStatus::Maybe });
+                    edges.entry((cid, id.clone())).or_insert(if certain {
+                        EdgeStatus::Existing
+                    } else {
+                        EdgeStatus::Maybe
+                    });
                 }
             }
         }
     }
 
     // Make sure every edge end has a node (unchanged neighbours in grey outline).
-    let ends: Vec<String> = edges.keys().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+    let ends: Vec<String> = edges
+        .keys()
+        .flat_map(|(a, b)| [a.clone(), b.clone()])
+        .collect();
     for id in ends {
         if nodes.contains_key(&id) {
             continue;
         }
         if let Some((file, q)) = id.split_once("::") {
-            let sym = index.file(file).and_then(|fs| fs.symbols.iter().find(|s| s.qualified == q));
+            let sym = index
+                .file(file)
+                .and_then(|fs| fs.symbols.iter().find(|s| s.qualified == q));
             nodes.insert(
                 id.clone(),
                 GraphNode {
@@ -379,7 +475,12 @@ pub fn build_delta(
         nodes: nodes.into_values().collect(),
         edges: edges
             .into_iter()
-            .map(|((from, to), status)| GraphEdge { id: format!("{from}->{to}"), from, to, status })
+            .map(|((from, to), status)| GraphEdge {
+                id: format!("{from}->{to}"),
+                from,
+                to,
+                status,
+            })
             .collect(),
     }
 }
@@ -397,19 +498,29 @@ fn pick_root(
     hint: Option<&str>,
 ) -> String {
     if let Some(h) = hint {
-        if let Some(n) = nodes.values().find(|n| n.id == h || n.name == h || n.id.ends_with(&format!("::{h}"))) {
+        if let Some(n) = nodes
+            .values()
+            .find(|n| n.id == h || n.name == h || n.id.ends_with(&format!("::{h}")))
+        {
             return n.id.clone();
         }
     }
     let incoming: HashSet<&String> = edges.keys().map(|(_, b)| b).collect();
-    let mut roots: Vec<&GraphNode> = nodes.values().filter(|n| !incoming.contains(&n.id)).collect();
+    let mut roots: Vec<&GraphNode> = nodes
+        .values()
+        .filter(|n| !incoming.contains(&n.id))
+        .collect();
     roots.sort_by_key(|n| match n.kind {
         NodeKind::Route => 0,
         NodeKind::Component => 1,
         _ if changed.contains(&n.id) => 2,
         _ => 3,
     });
-    roots.first().map(|n| n.id.clone()).or_else(|| changed.first().cloned()).unwrap_or_default()
+    roots
+        .first()
+        .map(|n| n.id.clone())
+        .or_else(|| changed.first().cloned())
+        .unwrap_or_default()
 }
 
 /// A coarse layer name for grouping: ui, routes, services, data, tests, or the top folder.
@@ -418,7 +529,15 @@ pub fn layer_of(file: &str) -> String {
     let has = |xs: &[&str]| xs.iter().any(|x| f.contains(x));
     if has(&["test", "spec"]) {
         "tests"
-    } else if has(&["component", "pages/", "views/", "ui/", ".tsx", ".jsx", "templates/"]) {
+    } else if has(&[
+        "component",
+        "pages/",
+        "views/",
+        "ui/",
+        ".tsx",
+        ".jsx",
+        "templates/",
+    ]) {
         "ui"
     } else if has(&["route", "controller", "handler", "api/", "endpoints"]) {
         "routes"
@@ -427,31 +546,52 @@ pub fn layer_of(file: &str) -> String {
     } else if has(&["service", "lib/", "core/", "utils", "helpers"]) {
         "services"
     } else {
-        return f.split('/').next().filter(|_| f.contains('/')).unwrap_or("app").to_string();
+        return f
+            .split('/')
+            .next()
+            .filter(|_| f.contains('/'))
+            .unwrap_or("app")
+            .to_string();
     }
     .to_string()
 }
 
 /// Graph of planned work, before any code exists: planned symbols become dashed nodes,
 /// existing symbols they name keep their real neighbours.
-pub fn plan_graph(index: &ProjectIndex, steps: &[(String, String, Vec<String>)], entry: &str) -> GraphDelta {
+pub fn plan_graph(
+    index: &ProjectIndex,
+    steps: &[(String, String, Vec<String>)],
+    entry: &str,
+) -> GraphDelta {
     // steps: (step id, file, planned symbols)
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
     let mut edges: BTreeMap<(String, String), EdgeStatus> = BTreeMap::new();
     let mut planned: Vec<String> = vec![];
     for (step_id, file, syms) in steps {
         for name in syms {
-            let existing = index.file(file).and_then(|fs| fs.symbols.iter().find(|s| &s.qualified == name || &s.short == name));
+            let existing = index.file(file).and_then(|fs| {
+                fs.symbols
+                    .iter()
+                    .find(|s| &s.qualified == name || &s.short == name)
+            });
             let id = node_id(file, existing.map(|s| s.qualified.as_str()).unwrap_or(name));
             nodes.insert(
                 id.clone(),
                 GraphNode {
                     id: id.clone(),
-                    name: existing.map(|s| s.qualified.clone()).unwrap_or_else(|| name.clone()),
+                    name: existing
+                        .map(|s| s.qualified.clone())
+                        .unwrap_or_else(|| name.clone()),
                     file: file.clone(),
-                    kind: existing.map(|s| s.kind).unwrap_or_else(|| guess_kind(name, file)),
+                    kind: existing
+                        .map(|s| s.kind)
+                        .unwrap_or_else(|| guess_kind(name, file)),
                     layer: Some(layer_of(file)),
-                    status: if existing.is_some() { NodeStatus::Modified } else { NodeStatus::Planned },
+                    status: if existing.is_some() {
+                        NodeStatus::Modified
+                    } else {
+                        NodeStatus::Planned
+                    },
                     decided: None,
                     total: None,
                     signature_before: existing.map(|s| s.signature.clone()),
@@ -463,7 +603,14 @@ pub fn plan_graph(index: &ProjectIndex, steps: &[(String, String, Vec<String>)],
             planned.push(id.clone());
             if let Some(s) = existing {
                 for (cf, cs, certain) in index.callers_of(file, s) {
-                    edges.insert((node_id(&cf, &cs.qualified), id.clone()), if certain { EdgeStatus::Existing } else { EdgeStatus::Maybe });
+                    edges.insert(
+                        (node_id(&cf, &cs.qualified), id.clone()),
+                        if certain {
+                            EdgeStatus::Existing
+                        } else {
+                            EdgeStatus::Maybe
+                        },
+                    );
                 }
             }
         }
@@ -471,10 +618,15 @@ pub fn plan_graph(index: &ProjectIndex, steps: &[(String, String, Vec<String>)],
     // Planned flow: consecutive steps are assumed to call down the chain (dashed "maybe").
     for w in planned.windows(2) {
         if w[0].split("::").next() != w[1].split("::").next() {
-            edges.entry((w[0].clone(), w[1].clone())).or_insert(EdgeStatus::Maybe);
+            edges
+                .entry((w[0].clone(), w[1].clone()))
+                .or_insert(EdgeStatus::Maybe);
         }
     }
-    let ends: Vec<String> = edges.keys().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+    let ends: Vec<String> = edges
+        .keys()
+        .flat_map(|(a, b)| [a.clone(), b.clone()])
+        .collect();
     for id in ends {
         if let (false, Some((file, q))) = (nodes.contains_key(&id), id.split_once("::")) {
             nodes.insert(
@@ -501,7 +653,15 @@ pub fn plan_graph(index: &ProjectIndex, steps: &[(String, String, Vec<String>)],
         scope: GraphScope::Plan,
         root_id,
         nodes: nodes.into_values().collect(),
-        edges: edges.into_iter().map(|((from, to), status)| GraphEdge { id: format!("{from}->{to}"), from, to, status }).collect(),
+        edges: edges
+            .into_iter()
+            .map(|((from, to), status)| GraphEdge {
+                id: format!("{from}->{to}"),
+                from,
+                to,
+                status,
+            })
+            .collect(),
     }
 }
 
@@ -522,26 +682,63 @@ fn guess_kind(name: &str, file: &str) -> NodeKind {
 
 /// Every symbol in the project and who calls it (for "who calls this?" and codebase tours).
 pub fn symbol_graph(index: &ProjectIndex, file: &str, qualified: &str) -> GraphDelta {
-    let Some(sym) = index.file(file).and_then(|fs| fs.symbols.iter().find(|s| s.qualified == qualified)).cloned() else {
-        return GraphDelta { scope: GraphScope::Symbol, root_id: node_id(file, qualified), nodes: vec![], edges: vec![] };
+    let Some(sym) = index
+        .file(file)
+        .and_then(|fs| fs.symbols.iter().find(|s| s.qualified == qualified))
+        .cloned()
+    else {
+        return GraphDelta {
+            scope: GraphScope::Symbol,
+            root_id: node_id(file, qualified),
+            nodes: vec![],
+            edges: vec![],
+        };
     };
-    let mut d = GraphDelta { scope: GraphScope::Symbol, root_id: String::new(), nodes: vec![], edges: vec![] };
+    let mut d = GraphDelta {
+        scope: GraphScope::Symbol,
+        root_id: String::new(),
+        nodes: vec![],
+        edges: vec![],
+    };
     let id = node_id(file, qualified);
     let mut edges: Vec<GraphEdge> = vec![];
     for (t, certain) in index.resolve_calls(file, &sym) {
-        edges.push(GraphEdge { id: format!("{id}->{t}"), from: id.clone(), to: t, status: if certain { EdgeStatus::Existing } else { EdgeStatus::Maybe } });
+        edges.push(GraphEdge {
+            id: format!("{id}->{t}"),
+            from: id.clone(),
+            to: t,
+            status: if certain {
+                EdgeStatus::Existing
+            } else {
+                EdgeStatus::Maybe
+            },
+        });
     }
     for (cf, cs, certain) in index.callers_of(file, &sym) {
         let cid = node_id(&cf, &cs.qualified);
-        edges.push(GraphEdge { id: format!("{cid}->{id}"), from: cid, to: id.clone(), status: if certain { EdgeStatus::Existing } else { EdgeStatus::Maybe } });
+        edges.push(GraphEdge {
+            id: format!("{cid}->{id}"),
+            from: cid,
+            to: id.clone(),
+            status: if certain {
+                EdgeStatus::Existing
+            } else {
+                EdgeStatus::Maybe
+            },
+        });
     }
-    let mut ids: Vec<String> = edges.iter().flat_map(|e| [e.from.clone(), e.to.clone()]).collect();
+    let mut ids: Vec<String> = edges
+        .iter()
+        .flat_map(|e| [e.from.clone(), e.to.clone()])
+        .collect();
     ids.push(id.clone());
     ids.sort();
     ids.dedup();
     for nid in ids {
         let (f, q) = nid.split_once("::").unwrap_or(("", &nid));
-        let s = index.file(f).and_then(|fs| fs.symbols.iter().find(|s| s.qualified == q));
+        let s = index
+            .file(f)
+            .and_then(|fs| fs.symbols.iter().find(|s| s.qualified == q));
         d.nodes.push(GraphNode {
             id: nid.clone(),
             name: q.into(),
@@ -576,8 +773,16 @@ mod tests {
     fn delta_for_a_multi_file_login_change() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        write(root, "src/db.ts", "export function findUser(email) { return db.query(email); }\n");
-        write(root, "src/routes.ts", "import { login } from './auth';\napp.post('/login', (req, res) => login(req, res));\n");
+        write(
+            root,
+            "src/db.ts",
+            "export function findUser(email) { return db.query(email); }\n",
+        );
+        write(
+            root,
+            "src/routes.ts",
+            "import { login } from './auth';\napp.post('/login', (req, res) => login(req, res));\n",
+        );
         let before_auth = "export function login(req, res) {\n  res.json({ ok: true });\n}\n";
         let after_auth = "export function login(req, res) {\n  const u = findUser(req.body.email);\n  if (!checkPassword(u, req.body.password)) return res.status(401).end();\n  res.json({ ok: true });\n}\n\nfunction checkPassword(u, p) {\n  return u && u.hash === hash(p);\n}\n";
         write(root, "src/auth.ts", after_auth);
@@ -585,20 +790,45 @@ mod tests {
         idx.refresh();
         let delta = build_delta(
             &idx,
-            &[FileChange { file: "src/auth.ts", before: before_auth, after: after_auth }],
+            &[FileChange {
+                file: "src/auth.ts",
+                before: before_auth,
+                after: after_auth,
+            }],
             &HashMap::new(),
             GraphScope::Step,
             None,
         );
-        let find = |id: &str| delta.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("missing {id}: {:#?}", delta.nodes));
+        let find = |id: &str| {
+            delta
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .unwrap_or_else(|| panic!("missing {id}: {:#?}", delta.nodes))
+        };
         assert_eq!(find("src/auth.ts::login").status, NodeStatus::Modified);
         assert_eq!(find("src/auth.ts::checkPassword").status, NodeStatus::Added);
         assert_eq!(find("src/db.ts::findUser").status, NodeStatus::Unchanged);
         assert_eq!(find("src/routes.ts::POST /login").kind, NodeKind::Route);
-        let edge = |a: &str, b: &str| delta.edges.iter().find(|e| e.from == a && e.to == b).map(|e| e.status);
-        assert_eq!(edge("src/auth.ts::login", "src/db.ts::findUser"), Some(EdgeStatus::New));
-        assert_eq!(edge("src/auth.ts::login", "src/auth.ts::checkPassword"), Some(EdgeStatus::New));
-        assert_eq!(edge("src/routes.ts::POST /login", "src/auth.ts::login"), Some(EdgeStatus::Existing));
+        let edge = |a: &str, b: &str| {
+            delta
+                .edges
+                .iter()
+                .find(|e| e.from == a && e.to == b)
+                .map(|e| e.status)
+        };
+        assert_eq!(
+            edge("src/auth.ts::login", "src/db.ts::findUser"),
+            Some(EdgeStatus::New)
+        );
+        assert_eq!(
+            edge("src/auth.ts::login", "src/auth.ts::checkPassword"),
+            Some(EdgeStatus::New)
+        );
+        assert_eq!(
+            edge("src/routes.ts::POST /login", "src/auth.ts::login"),
+            Some(EdgeStatus::Existing)
+        );
         assert_eq!(delta.root_id, "src/routes.ts::POST /login");
     }
 
@@ -620,11 +850,20 @@ mod tests {
         idx.refresh();
         let g = plan_graph(
             &idx,
-            &[("s1".into(), "app.py".into(), vec!["main".into()]), ("s2".into(), "auth.py".into(), vec!["login".into()])],
+            &[
+                ("s1".into(), "app.py".into(), vec!["main".into()]),
+                ("s2".into(), "auth.py".into(), vec!["login".into()]),
+            ],
             "main",
         );
-        assert_eq!(g.nodes.iter().find(|n| n.name == "login").unwrap().status, NodeStatus::Planned);
-        assert_eq!(g.nodes.iter().find(|n| n.name == "main").unwrap().status, NodeStatus::Modified);
+        assert_eq!(
+            g.nodes.iter().find(|n| n.name == "login").unwrap().status,
+            NodeStatus::Planned
+        );
+        assert_eq!(
+            g.nodes.iter().find(|n| n.name == "main").unwrap().status,
+            NodeStatus::Modified
+        );
         assert_eq!(g.root_id, "app.py::main");
     }
 }

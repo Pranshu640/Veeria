@@ -345,36 +345,65 @@ pub enum ServerEvent {
         done: Option<bool>,
     },
     #[serde(rename = "agent.tool")]
-    AgentTool { thread_id: Id, activity: ToolActivity },
+    AgentTool {
+        thread_id: Id,
+        activity: ToolActivity,
+    },
     #[serde(rename = "agent.status")]
-    AgentStatus { thread_id: Id, status: ThreadStatus, mood: LumiMood, line: String },
+    AgentStatus {
+        thread_id: Id,
+        status: ThreadStatus,
+        mood: LumiMood,
+        line: String,
+    },
     #[serde(rename = "agent.error")]
     AgentError { thread_id: Id, message: String },
     #[serde(rename = "clarify.asked")]
-    ClarifyAsked { thread_id: Id, questions: Vec<ClarifyQuestion> },
+    ClarifyAsked {
+        thread_id: Id,
+        questions: Vec<ClarifyQuestion>,
+    },
     #[serde(rename = "plan.proposed")]
     PlanProposed { plan: Plan, graph: GraphDelta },
     #[serde(rename = "plan.updated")]
     PlanUpdated { plan: Plan },
     #[serde(rename = "step.proposed")]
-    StepProposed { step: Step, hunks: Vec<Hunk>, before: String, graph: GraphDelta },
+    StepProposed {
+        step: Step,
+        hunks: Vec<Hunk>,
+        before: String,
+        graph: GraphDelta,
+    },
     #[serde(rename = "hunk.updated")]
     HunkUpdated { hunk: Hunk },
     /// Answer to a side question on one hunk (hunk_ask).
     #[serde(rename = "hunk.answered")]
-    HunkAnswered { hunk_id: Id, question: String, answer: String },
+    HunkAnswered {
+        hunk_id: Id,
+        question: String,
+        answer: String,
+    },
     #[serde(rename = "step.applied")]
     StepApplied { step_id: Id, after: String },
     #[serde(rename = "check.result")]
     CheckResult { result: CheckResult },
     #[serde(rename = "coach.hints")]
-    CoachHints { step_id: Id, file: String, before: String, hints: Vec<CoachHint> },
+    CoachHints {
+        step_id: Id,
+        file: String,
+        before: String,
+        hints: Vec<CoachHint>,
+    },
     #[serde(rename = "coach.feedback")]
     CoachFeedback { feedback: CoachFeedback },
     #[serde(rename = "questions.asked")]
     QuestionsAsked { set: QuestionSet },
     #[serde(rename = "questions.graded")]
-    QuestionsGraded { set_id: Id, feedback: Vec<AnswerFeedback>, cleared: bool },
+    QuestionsGraded {
+        set_id: Id,
+        feedback: Vec<AnswerFeedback>,
+        cleared: bool,
+    },
     #[serde(rename = "usage.updated")]
     UsageUpdated { usage: UsageInfo },
     #[serde(rename = "provider.limited")]
