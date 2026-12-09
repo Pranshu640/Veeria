@@ -1,4 +1,4 @@
-// Shared contracts between the claudex desktop UI and the claudex core (Rust/Tauri + engine).
+// Shared contracts between the veeria desktop UI and the veeria core (Rust/Tauri + engine).
 // Mirrors the data model in the product spec v1.0 ("Data model, events and APIs").
 
 export type Id = string;
@@ -43,7 +43,7 @@ export interface Hunk {
   newText: string;
   title: string;
   reason: string;
-  /** Optional "line N" callout: the line that matters most, in the new text (1-based, absolute). */
+  /** Optional "line N" callout: the line that matters most, 1-based within newText. */
   focusLine?: number;
   tags: string[];
   concepts: string[];
@@ -136,7 +136,7 @@ export interface UsageInfo {
   limitToday?: number;
 }
 
-/** Events pushed from the core to the UI over the Tauri event "claudex://event". */
+/** Events pushed from the core to the UI over the Tauri event "veeria://event". */
 export type ServerEvent =
   | { type: 'agent.delta'; threadId: Id; messageId: Id; text: string; done?: boolean }
   | { type: 'agent.tool'; threadId: Id; activity: ToolActivity }
@@ -150,7 +150,7 @@ export type ServerEvent =
   | { type: 'usage.updated'; usage: UsageInfo }
   | { type: 'provider.limited'; provider: string; resetAt: number };
 
-/** Calls from the UI to the core. Tauri command names are the keys, prefixed "claudex_". */
+/** Calls from the UI to the core. Invoked as "plugin:veeria|<key>" (Tauri plugin crate tauri-plugin-veeria). */
 export interface ClientCalls {
   thread_send: { threadId: Id; text: string; mode: ThreadMode };
   thread_cancel: { threadId: Id };
@@ -160,10 +160,14 @@ export interface ClientCalls {
   hunk_decide: { hunkId: Id; decision: Exclude<HunkDecision, 'pending'>; userText?: string; reason?: string };
   hunk_ask: { hunkId: Id; question: string };
   step_apply: { stepId: Id };
+  /** Coach mode: the person wrote the step themselves; the core checks and applies their text. */
+  coach_submit: { stepId: Id; text: string };
+  /** Raise a hunk's tier from the card ("review this hunk by hunk"). */
+  hunk_raise: { hunkId: Id };
   checkpoint_rewind: { stepId: Id };
   graph_get: { scope: GraphDelta['scope']; id: Id };
   fs_read: { path: string };
   fs_list: { path: string };
 }
 
-export const EVENT_CHANNEL = 'claudex://event';
+export const EVENT_CHANNEL = 'veeria://event';

@@ -10,9 +10,6 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@claudex/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
       '@fontsource-variable/bricolage-grotesque':
         specifier: ^5.3.1
         version: 5.3.1
@@ -28,6 +25,9 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
+      '@veeria/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       elkjs:
         specifier: ^0.12.2
         version: 0.12.2

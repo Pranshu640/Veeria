@@ -1,0 +1,100 @@
+/* veeria design tokens. Light: warm paper. Dark: neutral grey, no tint.
+   One accent (lamp). 4px grid. Weights 400 and 500 only. */
+
+:root {
+  --font-display: 'Bricolage Grotesque Variable', 'Geist Variable', system-ui, sans-serif;
+  --font-ui: 'Geist Variable', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-pixel: 'Pixelify Sans', monospace;
+
+  --r-1: 4px;
+  --r-2: 6px;
+  --r-3: 8px;
+  --r-4: 12px;
+
+  --ginger: #e08a3c;
+  --night: #2b3a67;
+  --lamp: #f5c542;
+
+  --activity-w: 48px;
+  --tree-w: 260px;
+  --agent-w: 420px;
+  --titlebar-h: 44px;
+  --statusbar-h: 28px;
+  --tabs-h: 40px;
+}
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fffdf8;
+  --panel: #f8f4ec;
+  --chrome: #f4efe5;
+  --card: #ffffff;
+  --raised: #ede6d8;
+  --line: #e6dfd1;
+  --line-strong: #ddd4c3;
+  --text: #1f1c17;
+  --text-2: #6b6458;
+  --text-3: #7d7568;
+  --text-4: #b3ab9c;
+  --accent-text: #9a6a12;
+  --lamp-wash: #fff4cc;
+  --lamp-edge: #e0a920;
+  --added: #2f8a4e;
+  --added-bg: #eaf6ec;
+  --added-bar: #7cc495;
+  --removed: #c8432f;
+  --removed-bg: #fcedea;
+  --removed-bar: #e89a8a;
+  --moss: #3e7c5a;
+  --primary-bg: #1f1c17;
+  --primary-fg: #fffdf8;
+  --primary-hover: #3a352c;
+  --shadow-1: 0 1px 2px rgba(31, 28, 23, 0.05);
+  --shadow-2: 0 8px 24px rgba(31, 28, 23, 0.12), 0 1px 2px rgba(31, 28, 23, 0.06);
+  --scrim: rgba(31, 28, 23, 0.18);
+  --syn-comment: #a39b8b;
+  --syn-string: #2f7a4a;
+  --syn-keyword: #9c3d7a;
+  --syn-type: #8a5a12;
+  --syn-number: #b04a2e;
+  --syn-fn: #1f1c17;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #141414;
+  --panel: #1a1a1a;
+  --chrome: #101010;
+  --card: #1f1f1f;
+  --raised: #262626;
+  --line: #2a2a2a;
+  --line-strong: #353535;
+  --text: #ededed;
+  --text-2: #a8a8a8;
+  --text-3: #8c8c8c;
+  --text-4: #5c5c5c;
+  --accent-text: #f5c542;
+  --lamp-wash: rgba(245, 197, 66, 0.09);
+  --lamp-edge: #f5c542;
+  --added: #6fc48c;
+  --added-bg: rgba(111, 196, 140, 0.1);
+  --added-bar: #4f9a69;
+  --removed: #f0846f;
+  --removed-bg: rgba(240, 132, 111, 0.1);
+  --removed-bar: #b5604f;
+  --moss: #6fc48c;
+  --primary-bg: #ededed;
+  --primary-fg: #141414;
+  --primary-hover: #d4d4d4;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px #2a2a2a;
+  --scrim: rgba(0, 0, 0, 0.45);
+  --syn-comment: #6e6e6e;
+  --syn-string: #9fd4a8;
+  --syn-keyword: #d4a0c8;
+  --syn-type: #e6c17a;
+  --syn-number: #f0a487;
+  --syn-fn: #ededed;
+}

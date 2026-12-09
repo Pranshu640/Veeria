@@ -1,0 +1,184 @@
+import type { ClientCalls, Hunk, ServerEvent, Step } from '@veeria/contracts';
+import { compose } from '../core/compose';
+import { TASKLY_FILES } from './taskly';
+import { PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
+
+// Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let msgSeq = 0;
+
+export function createDemoEngine(emit: (ev: ServerEvent) => void) {
+  const files: Record<string, string> = { ...TASKLY_FILES };
+  const plan = structuredClone(PLAN);
+  const hunks = new Map<string, Hunk>();
+  const befores = new Map<string, string>();
+  let stage: 'idle' | 'clarifying' | 'planned' | 'running' | 'done' = 'idle';
+  const T = 't1';
+
+  const status = (s: 'working' | 'awaiting-you' | 'idle' | 'done', mood: 'awake' | 'look' | 'happy' | 'sleep', line: string) =>
+    emit({ type: 'agent.status', threadId: T, status: s, mood, line });
+
+  async function say(text: string, id = `m${++msgSeq}`) {
+    const words = text.split(/(\s+)/);
+    let acc = '';
+    for (let i = 0; i < words.length; i += 4) {
+      acc += words.slice(i, i + 4).join('');
+      emit({ type: 'agent.delta', threadId: T, messageId: id, text: acc });
+      await sleep(18);
+    }
+    emit({ type: 'agent.delta', threadId: T, messageId: id, text, done: true });
+  }
+
+  async function tool(label: string, ms = 380) {
+    const id = `a${++msgSeq}`;
+    emit({ type: 'agent.tool', threadId: T, activity: { id, label, state: 'run' } });
+    await sleep(ms);
+    emit({ type: 'agent.tool', threadId: T, activity: { id, label, state: 'done' } });
+  }
+
+  function setStep(s: Step, patch: Partial<Step>) {
+    Object.assign(s, patch);
+  }
+
+  async function propose(order: number) {
+    const s = plan.steps.find((x) => x.order === order);
+    if (!s) return wrapUp();
+    plan.status = 'in-progress';
+    status('working', 'awake', 'writing');
+    await tool(s.mode === 'coach' ? `Preparing hints for ${s.file}` : `Writing ${s.file}`, 650);
+    const before = files[s.file] ?? '';
+    befores.set(s.id, before);
+    const hs = (STEP_HUNKS[s.id] ?? []).map((h) => structuredClone(h));
+    hs.forEach((h) => hunks.set(h.id, h));
+    setStep(s, { status: 'reviewing' });
+    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
+    status('awaiting-you', 'look', 'your turn');
+  }
+
+  async function applied(s: Step, after: string) {
+    files[s.file] = after;
+    setStep(s, { status: 'applied' });
+    emit({ type: 'step.applied', stepId: s.id, after });
+    status('working', 'awake', 'checking');
+    await tool('Running tsc --noEmit', 700);
+    emit({ type: 'check.result', result: { stepId: s.id, name: 'tsc --noEmit', passed: true, detail: 'No type errors' } });
+    status('working', 'happy', 'got it');
+    await sleep(900);
+    await propose(s.order + 1);
+  }
+
+  async function wrapUp() {
+    stage = 'done';
+    plan.status = 'done';
+    await say(
+      'Done. Login runs from the form through POST /auth/login to postLogin, then login, which checks the password with bcrypt and starts a session. You reviewed every risky hunk line by line and wrote the route yourself. The Flow view shows the whole path.',
+      'wrap',
+    );
+    status('done', 'happy', 'got it');
+  }
+
+  async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {
+    switch (name) {
+      case 'thread_send': {
+        const { text } = args as ClientCalls['thread_send'];
+        if (stage === 'idle') {
+          stage = 'clarifying';
+          status('working', 'awake', 'reading');
+          await sleep(300);
+          await tool('Reading src/routes/auth.ts');
+          await tool('Reading src/controllers/authController.ts');
+          await tool('Reading src/models/user.ts');
+          await tool('Finding callers of createSession', 500);
+          await say('I read the auth route, the controller and the user model. Sign-up already hashes with bcrypt and starts a cookie session, so login can reuse both. Two quick questions first.');
+          emit({
+            type: 'clarify.asked',
+            threadId: T,
+            questions: [
+              { id: 'q1', question: 'What should the error say when sign-in fails?', suggestions: ['One message for any failure', 'Say which field was wrong'] },
+              { id: 'q2', question: 'Where should the form send people after sign-in?', suggestions: ['The task list', 'Back where they came from'] },
+            ],
+          });
+          status('awaiting-you', 'look', 'your turn');
+        } else {
+          status('working', 'awake', 'thinking');
+          await sleep(500);
+          await say(text.trim().endsWith('?') ? 'Good question. Ask it on a card with ? and I will answer next to the code it is about.' : 'Noted. I will take that into the next step.');
+          status(stage === 'done' ? 'done' : 'awaiting-you', stage === 'done' ? 'happy' : 'look', stage === 'done' ? 'got it' : 'your turn');
+        }
+        return;
+      }
+      case 'clarify_answer': {
+        stage = 'planned';
+        status('working', 'awake', 'planning');
+        await tool('Tracing the call path from the form to the database', 700);
+        await say('Here is the plan: five steps, one file each, starting from the data and ending at the form. Steps 1 to 3 touch auth and SQL, so those hunks are yours to decide one by one. Step 4 is one line next to /register, so I set it to Coach mode: you write it and I check.');
+        emit({ type: 'plan.proposed', plan: structuredClone(plan), graph: PLAN_GRAPH });
+        status('awaiting-you', 'look', 'your turn');
+        return;
+      }
+      case 'plan_update': {
+        const { steps } = args as ClientCalls['plan_update'];
+        plan.steps = structuredClone(steps);
+        return;
+      }
+      case 'plan_approve': {
+        stage = 'running';
+        plan.status = 'approved';
+        await propose(1);
+        return;
+      }
+      case 'hunk_decide': {
+        const a = args as ClientCalls['hunk_decide'];
+        const h = hunks.get(a.hunkId);
+        if (!h) return;
+        h.decision = a.decision;
+        if (a.userText != null) h.userText = a.userText;
+        if (a.reason) h.rejectReason = a.reason;
+        emit({ type: 'hunk.updated', hunk: structuredClone(h) });
+        return;
+      }
+      case 'hunk_raise': {
+        const h = hunks.get((args as ClientCalls['hunk_raise']).hunkId);
+        if (!h) return;
+        h.tier = 'risky';
+        h.tierReason = 'raised by you';
+        emit({ type: 'hunk.updated', hunk: structuredClone(h) });
+        return;
+      }
+      case 'hunk_ask': {
+        const { hunkId, question } = args as ClientCalls['hunk_ask'];
+        const h = hunks.get(hunkId);
+        status('working', 'awake', 'thinking');
+        await sleep(400);
+        const answer = ANSWERS[hunkId] ?? `Short version: ${h?.reason ?? ''} If that does not answer "${question}", ask me in the chat and I will go deeper.`;
+        await say(answer, `ask:${hunkId}`);
+        status('awaiting-you', 'look', 'your turn');
+        return;
+      }
+      case 'step_apply': {
+        const s = plan.steps.find((x) => x.id === (args as ClientCalls['step_apply']).stepId);
+        if (!s) return;
+        const hs = [...hunks.values()].filter((h) => h.stepId === s.id);
+        await applied(s, compose(befores.get(s.id) ?? '', hs).text);
+        return;
+      }
+      case 'coach_submit': {
+        const { stepId, text } = args as ClientCalls['coach_submit'];
+        const s = plan.steps.find((x) => x.id === stepId);
+        if (s) await applied(s, text);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  return { call };
+}
+
+const ANSWERS: Record<string, string> = {
+  h1b: 'If the email were pasted into the SQL string, an email like x\' OR 1=1 -- would end the string early and change the query. With $1 the database receives the email as data, separately from the SQL, so it can never be run as code.',
+  h2b: 'Without the dummy hash, a request for an unknown email returns almost instantly while a real one waits for bcrypt (about 100 ms at cost 12). Timing those responses tells an attacker which emails have accounts. Comparing against a dummy hash makes both paths take the same time.',
+  h3a: 'httpOnly means document.cookie cannot see the session id, so an injected script cannot steal it. sameSite lax means the browser does not send the cookie on cross-site POSTs, which blocks most CSRF. secure only in production, because local dev runs over plain http.',
+};

@@ -1,10 +1,10 @@
 {
-  "name": "claudex",
+  "name": "veeria",
   "private": true,
   "packageManager": "pnpm@10.0.0",
   "scripts": {
-    "dev": "pnpm --filter @claudex/desktop dev",
-    "build": "pnpm --filter @claudex/desktop build",
+    "dev": "pnpm --filter @veeria/desktop dev",
+    "build": "pnpm --filter @veeria/desktop build",
     "typecheck": "pnpm -r typecheck"
   }
 }

@@ -1,4 +1,4 @@
-# claudex
+# veeria
 
 A desktop IDE for developers who build with AI agents. Tauri 2 shell, Monaco editor, OpenCode engine.
 

@@ -1,5 +1,5 @@
 {
-  "name": "@claudex/desktop",
+  "name": "@veeria/desktop",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@claudex/contracts": "workspace:*",
+    "@veeria/contracts": "workspace:*",
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
