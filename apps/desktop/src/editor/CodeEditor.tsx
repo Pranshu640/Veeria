@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { monaco, modelFor } from './monaco';
 import { useStore, stepHunks, reviewUnits } from '../state/store';
 import { usePrefs } from '../state/prefs';
+import { viewStates, saveWorkspaceSoon } from '../state/workspace';
 import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
@@ -71,11 +72,16 @@ export function CodeEditor({ path }: { path: string }) {
     if (!editor || reviewing) return;
     const m = modelFor(path, useStore.getState().files[path] ?? '');
     editor.setModel(m);
+    const vs = viewStates.get(path);
+    if (vs) editor.restoreViewState(vs);
     // Between steps the file is yours: type freely, ⌘S saves. A file under review is shown by ReviewLayer instead.
     editor.updateOptions({ readOnly: false });
     setBoundPath(path);
     const sub = m.onDidChangeContent(() => useStore.getState().setFile(path, m.getValue()));
-    return () => { sub.dispose(); setBoundPath(null); };
+    // Cursor and scroll come back when the tab or the project is reopened.
+    const keep = () => { const v = editor.saveViewState(); if (v && editor.getModel() === m) { viewStates.set(path, v); saveWorkspaceSoon(); } };
+    const subs = [editor.onDidChangeCursorPosition(keep), editor.onDidScrollChange(keep)];
+    return () => { keep(); sub.dispose(); subs.forEach((d) => d.dispose()); setBoundPath(null); };
   }, [editor, path, reviewing, coaching]);
 
   // Keep the model in sync when the core writes the file (a step was applied).

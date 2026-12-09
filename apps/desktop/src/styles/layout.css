@@ -238,6 +238,15 @@
 .vx-welcome-actions { display: flex; gap: 8px; margin-top: 8px; }
 .vx-welcome-actions .btn { min-height: 36px; padding: 0 16px; font-size: 13.5px; }
 .vx-welcome-error { color: var(--removed); font-family: var(--font-mono); font-size: 12px; }
+.vx-recent { width: min(440px, 100%); margin-top: 12px; display: flex; flex-direction: column; }
+.vx-recent-head { font-size: 11.5px; padding: 0 8px 4px; }
+.vx-recent-row { display: flex; align-items: center; gap: 4px; border-radius: var(--r-2); }
+.vx-recent-row:hover { background: var(--panel); }
+.vx-recent-row .btn { visibility: hidden; margin-right: 4px; }
+.vx-recent-row:hover .btn { visibility: visible; }
+.vx-recent-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text); text-align: left; cursor: pointer; }
+.vx-recent-name { flex: none; }
+.vx-recent-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: right; }
 .vx-welcome-foot { font-size: 12px; margin-top: 24px !important; }
 .vx-tool { min-width: 0; }
 .vx-tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

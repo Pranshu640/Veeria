@@ -103,6 +103,8 @@ export interface State {
   setPanel(p: Panel): void;
   open(path: string, line?: number, preview?: boolean): void;
   closeTab(path: string): void;
+  /** Reads files that have tabs but no text yet. */
+  ensureFiles(paths: string[]): void;
   closeTabs(which: 'others' | 'right' | 'all' | 'saved', path?: string): void;
   keepTab(path: string): void;
   pinTab(path: string, pinned: boolean): void;
@@ -249,6 +251,7 @@ export const useStore = create<State>((set, get) => ({
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
       await get().loadTree();
+      window.dispatchEvent(new Event('veeria:project-opened'));
     } catch (err) {
       set({ openError: String(err) });
       throw err;
@@ -362,6 +365,16 @@ export const useStore = create<State>((set, get) => ({
       preview: preview ? (had && s.preview !== path ? s.preview : path) : s.preview === path ? null : tabs.includes(s.preview ?? '') ? s.preview : null,
     }));
     if (line) set({ revealLine: { path, line, n: Date.now() } });
+  },
+  ensureFiles(paths) {
+    const { core, files } = get();
+    if (!core) return;
+    for (const path of new Set(paths)) {
+      if (isViewTab(path) || files[path] != null) continue;
+      void safeCall('fs_read', { path }).then((text) => {
+        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
+      });
+    }
   },
   closeTab(path) {
     const { tabs, active } = get();

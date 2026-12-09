@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useStore, stepHunks, reviewUnits, SETTINGS_TAB } from './store';
 import { unitDecision } from '../editor/HunkCard';
+import { openFolder } from './workspace';
 
 /** Global keyboard: ⌘K palette, ⌘J agent panel, and the review keymap (J/K, A, R, ?, E, Enter, ⌘Enter). */
 export function useGlobalKeys() {
@@ -27,6 +28,11 @@ export function useGlobalKeys() {
       if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         st.setPalette(true, ':');
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void openFolder();
         return;
       }
       if (mod && !e.shiftKey && e.key === '\\') {
