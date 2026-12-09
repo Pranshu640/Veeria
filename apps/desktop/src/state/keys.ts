@@ -18,6 +18,11 @@ export function useGlobalKeys() {
         st.toggleAgent();
         return;
       }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        st.setPanel('search');
+        return;
+      }
       if (mod && e.key === ',') {
         e.preventDefault();
         st.open(SETTINGS_TAB);
