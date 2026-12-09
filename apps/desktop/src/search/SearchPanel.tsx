@@ -54,6 +54,11 @@ export function SearchPanel() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [showRepl, setShowRepl] = useState(false);
+  const [repl, setRepl] = useState('');
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [gen, setGen] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
@@ -79,7 +84,7 @@ export function SearchPanel() {
       }
     }, 180);
     return () => { signal.stop = true; clearTimeout(t); };
-  }, [q, regex, cs, glob, project]);
+  }, [q, regex, cs, glob, project, gen]);
 
   const groups = useMemo(() => {
     const g = new Map<string, Hit[]>();
@@ -90,22 +95,87 @@ export function SearchPanel() {
     try { return q ? new RegExp(regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), cs ? 'g' : 'gi') : null; } catch { return null; }
   }, [q, regex, cs]);
 
+  const replacing = showRepl && re != null;
+  const busyFile = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId)?.file : undefined));
+
+  // Replace in one file: every match, or only the one at line:col. Saves through fs_write.
+  const replaceIn = async (path: string, only?: Hit) => {
+    if (!re) return 0;
+    if (path === busyFile) throw new Error(`${path.split('/').pop()} is under review. Finish that step first.`);
+    const st = useStore.getState();
+    let text = st.files[path];
+    if (text == null) text = isDemo ? '' : ((await (await import('../core/bridge')).call('fs_read', { path })) as string);
+    const lines = text.split('\n');
+    let n = 0;
+    const r = new RegExp(re.source, re.flags);
+    const targets = only ? [only.line - 1] : lines.map((_, i) => i);
+    for (const i of targets) {
+      if (lines[i] == null) continue;
+      if (only) {
+        r.lastIndex = only.col - 1;
+        const sticky = new RegExp(re.source, re.flags.replace('g', '') + 'y');
+        sticky.lastIndex = only.col - 1;
+        const m = sticky.exec(lines[i]);
+        if (!m) continue;
+        lines[i] = lines[i].slice(0, m.index) + m[0].replace(new RegExp(re.source, re.flags.replace('g', '')), repl) + lines[i].slice(m.index + m[0].length);
+        n++;
+      } else {
+        lines[i] = lines[i].replace(r, (...args) => { n++; return args[0].replace(new RegExp(re.source, re.flags.replace('g', '')), repl); });
+      }
+    }
+    if (!n) return 0;
+    st.setFile(path, lines.join('\n'));
+    await st.saveFile(path);
+    return n;
+  };
+  const doReplace = async (paths: string[], only?: Hit) => {
+    setErr(null); setNote(null); setConfirmAll(false);
+    let total = 0, files = 0;
+    const failed: string[] = [];
+    for (const p of paths) {
+      try { const n = await replaceIn(p, only); if (n) { total += n; files++; } }
+      catch (e) { failed.push(e instanceof Error ? e.message : String(e)); }
+    }
+    if (failed.length) setErr(failed.join(' '));
+    setNote(`Replaced ${total} in ${files} file${files === 1 ? '' : 's'}. ⌘Z in a file undoes it there; the git panel shows every change.`);
+    setGen((g) => g + 1);
+  };
+
   return (
     <>
       <div className="vx-side-head">Search</div>
       <div className="vx-search">
         <div className="vx-search-box">
+          <button className="vx-search-opt vx-search-toggle" title={showRepl ? 'Hide replace' : 'Replace'} aria-expanded={showRepl} onClick={() => setShowRepl(!showRepl)}>
+            <span style={{ display: 'inline-flex', transform: showRepl ? 'rotate(90deg)' : 'none' }}><Icon name="chev" size={11} /></span>
+          </button>
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the project" spellCheck={false} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
           <button className={`vx-search-opt ${cs ? 'on' : ''}`} title="Match case" aria-pressed={cs} onClick={() => setCs(!cs)}>Aa</button>
           <button className={`vx-search-opt mono ${regex ? 'on' : ''}`} title="Regular expression" aria-pressed={regex} onClick={() => setRegex(!regex)}>.*</button>
           <button className={`vx-search-opt ${showGlob || glob ? 'on' : ''}`} title="Only some files" aria-pressed={showGlob} onClick={() => setShowGlob(!showGlob)}>…</button>
         </div>
+        {showRepl && (
+          <div className="vx-search-box">
+            <input value={repl} onChange={(e) => { setRepl(e.target.value); setConfirmAll(false); }} placeholder={regex ? 'Replace with, $1 for groups' : 'Replace with'} spellCheck={false} />
+            <button className="vx-search-opt" title="Replace all" disabled={!hits.length} onClick={() => setConfirmAll(true)}>All</button>
+          </div>
+        )}
+        {confirmAll && (
+          <div className="vx-search-confirm">
+            <span>Replace {hits.length} matches in {groups.length} files with <span className="mono">{repl || '(nothing)'}</span>? Files are saved.</span>
+            <div>
+              <button className="btn primary sm" onClick={() => void doReplace(groups.map(([p]) => p))}>Replace all</button>
+              <button className="btn ghost sm" onClick={() => setConfirmAll(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
         {showGlob && (
           <input className="vx-input mono vx-search-glob" value={glob} onChange={(e) => setGlob(e.target.value)} placeholder="files to include, e.g. src/**/*.ts" spellCheck={false} />
         )}
         <div className="vx-search-meta muted">
           {err ? <span style={{ color: 'var(--removed)' }}>{err}</span>
             : busy ? 'Searching…'
+            : note ? note
             : q ? `${hits.length}${hits.length >= MAX_HITS ? '+' : ''} results in ${groups.length} files` : ''}
         </div>
       </div>
@@ -120,11 +190,13 @@ export function SearchPanel() {
                 <span className="muted vx-sr-dir">{path.split('/').slice(0, -1).join('/')}</span>
                 <span style={{ flex: 1 }} />
                 <span className="muted mono">{hs.length}</span>
+                {replacing && <span className="vx-sr-act" role="button" title="Replace in this file" onClick={(e) => { e.stopPropagation(); void doReplace([path]); }}>Replace</span>}
               </button>
               {open && hs.map((h) => (
                 <button key={`${h.line}:${h.col}`} className="vx-sr-hit" onClick={() => useStore.getState().open(h.path, h.line)} title={`${h.path}:${h.line}`}>
                   <span className="muted mono vx-sr-ln">{h.line}</span>
-                  <span className="mono vx-sr-text">{highlight(h.text, h.col, re)}</span>
+                  <span className="mono vx-sr-text">{highlight(h.text, h.col, re, replacing ? repl : null)}</span>
+                  {replacing && <span className="vx-sr-act" role="button" title="Replace this one" onClick={(e) => { e.stopPropagation(); void doReplace([h.path], h); }}>Replace</span>}
                 </button>
               ))}
             </div>
@@ -136,7 +208,7 @@ export function SearchPanel() {
   );
 }
 
-function highlight(text: string, col: number, re: RegExp | null) {
+function highlight(text: string, col: number, re: RegExp | null, repl: string | null = null) {
   const t = text.replace(/\t/g, '  ');
   // Show the match near the start when the line is long.
   const start = Math.max(0, col - 1 - 10);
@@ -149,7 +221,8 @@ function highlight(text: string, col: number, re: RegExp | null) {
   let guard = 0;
   while ((m = re.exec(shown)) && guard++ < 50) {
     if (m[0] === '') { re.lastIndex++; continue; }
-    parts.push(shown.slice(last, m.index), <mark key={m.index}>{m[0]}</mark>);
+    const single = new RegExp(re.source, re.flags.replace('g', ''));
+    parts.push(shown.slice(last, m.index), repl == null ? <mark key={m.index}>{m[0]}</mark> : <span key={m.index}><del>{m[0]}</del><ins>{m[0].replace(single, repl)}</ins></span>);
     last = m.index + m[0].length;
   }
   parts.push(shown.slice(last));

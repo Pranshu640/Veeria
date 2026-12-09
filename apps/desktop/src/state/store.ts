@@ -60,6 +60,8 @@ interface State {
   agentWidth: number;
   agentOpen: boolean;
   paletteOpen: boolean;
+  /** What the palette input starts with: '' files, '>' commands, '@' symbols, ':' line. */
+  palettePrefix: string;
   revealLine: { path: string; line: number; n: number } | null;
 
   thread: { title: string; status: ThreadStatus; mood: LumiMood; line: string; mode: ThreadMode };
@@ -109,7 +111,7 @@ interface State {
   saveFile(path: string): Promise<void>;
   setAgentWidth(w: number): void;
   toggleAgent(): void;
-  setPalette(open: boolean): void;
+  setPalette(open: boolean, prefix?: string): void;
   setMode(m: ThreadMode): void;
   focusHunk(id: string | null): void;
 
@@ -168,6 +170,7 @@ export const useStore = create<State>((set, get) => ({
   agentWidth: 420,
   agentOpen: true,
   paletteOpen: false,
+  palettePrefix: '',
   revealLine: null,
 
   thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: 'review' },
@@ -376,8 +379,8 @@ export const useStore = create<State>((set, get) => ({
   toggleAgent() {
     set((s) => ({ agentOpen: !s.agentOpen }));
   },
-  setPalette(paletteOpen) {
-    set({ paletteOpen });
+  setPalette(paletteOpen, palettePrefix = '') {
+    set({ paletteOpen, palettePrefix });
   },
   setMode(mode) {
     set((s) => ({ thread: { ...s.thread, mode } }));
