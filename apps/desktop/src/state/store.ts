@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  CheckResult, ClarifyQuestion, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
+  CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { call, onEvent } from '../core/bridge';
@@ -23,7 +23,8 @@ export interface CoachState {
   file: string;
   index: number;
   wrong: number;
-  done: string[];
+  revealed: boolean;
+  feedback?: CoachFeedback;
 }
 
 interface State {
@@ -72,6 +73,7 @@ interface State {
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
+  coachReveal(): void;
   coachSubmit(text: string): void;
 }
 
@@ -163,7 +165,7 @@ export const useStore = create<State>((set, get) => ({
     if (!plan) return;
     const steps = plan.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
     set({ plan: { ...plan, steps } });
-    void call('plan_update', { planId: plan.id, steps });
+    void call('plan_update', { planId: plan.id, steps, comment: null });
   },
   approvePlan() {
     const plan = get().plan;
@@ -175,7 +177,7 @@ export const useStore = create<State>((set, get) => ({
     const h = get().hunks[hunkId];
     if (!h) return;
     set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
-    void call('hunk_decide', { hunkId, decision, ...extra });
+    void call('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
   },
   raise(hunkId) {
     void call('hunk_raise', { hunkId });
@@ -191,12 +193,19 @@ export const useStore = create<State>((set, get) => ({
     const c = get().coach;
     if (!c) return;
     if (!ok) return set({ coach: { ...c, wrong: c.wrong + 1 } });
-    set({ coach: { ...c, index: c.index + 1, wrong: 0, done: [...c.done, String(c.index)] } });
+    set({ coach: { ...c, index: c.index + 1, wrong: 0, revealed: false } });
+  },
+  coachReveal() {
+    const c = get().coach;
+    if (!c || c.revealed) return;
+    set({ coach: { ...c, revealed: true } });
+    const h = c.hints[c.index];
+    if (h) void call('coach_reveal', { hintId: h.id });
   },
   coachSubmit(text) {
     const c = get().coach;
     if (!c) return;
-    set({ coach: null });
+    set({ coach: { ...c, index: c.hints.length } });
     void call('coach_submit', { stepId: c.stepId, text });
   },
 }));
@@ -256,12 +265,33 @@ function reduce(ev: ServerEvent) {
         stepBefore: { ...s.stepBefore, [ev.step.id]: ev.before },
         feed: [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.step.id }],
         focusedHunk: firstOpen?.id ?? null,
-        coach: ev.step.mode === 'coach' ? { stepId: ev.step.id, hints: ev.coach ?? [], file: ev.step.file, index: 0, wrong: 0, done: [] } : null,
+        coach: null,
         tree: s.tree.includes(ev.step.file) ? s.tree : [...s.tree, ev.step.file].sort(),
       });
       useStore.getState().open(ev.step.file);
       break;
     }
+    case 'coach.hints':
+      set({ coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false } });
+      break;
+    case 'coach.feedback':
+      if (s.coach?.stepId === ev.feedback.stepId) set({ coach: { ...s.coach, feedback: ev.feedback } });
+      break;
+    case 'hunk.answered':
+      set({ asks: { ...s.asks, [ev.hunkId]: { question: ev.question, answer: ev.answer, done: true } } });
+      break;
+    case 'agent.error':
+      set({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: ev.message, done: true }] });
+      break;
+    case 'thread.updated':
+      set({ thread: { ...s.thread, title: ev.thread.title, mode: ev.thread.mode, status: ev.thread.status } });
+      break;
+    case 'plan.updated':
+      set({ plan: ev.plan });
+      break;
+    case 'questions.asked':
+    case 'questions.graded':
+      break;
     case 'hunk.updated':
       set({ hunks: { ...s.hunks, [ev.hunk.id]: ev.hunk } });
       break;
@@ -276,6 +306,7 @@ function reduce(ev: ServerEvent) {
         files: step ? { ...s.files, [step.file]: ev.after } : s.files,
         currentStepId: s.currentStepId === ev.stepId ? null : s.currentStepId,
         focusedHunk: null,
+        coach: s.coach?.stepId === ev.stepId ? null : s.coach,
       });
       break;
     }

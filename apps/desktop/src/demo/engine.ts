@@ -52,7 +52,8 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     const hs = (STEP_HUNKS[s.id] ?? []).map((h) => structuredClone(h));
     hs.forEach((h) => hunks.set(h.id, h));
     setStep(s, { status: 'reviewing' });
-    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH, coach: s.mode === 'coach' ? COACH[s.id] : undefined });
+    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
+    if (s.mode === 'coach') emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [] });
     status('awaiting-you', 'look', 'your turn');
   }
 
@@ -134,6 +135,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!h) return;
         h.decision = a.decision;
         if (a.userText != null) h.userText = a.userText;
+        if (a.decision === 'pending') h.rejectReason = undefined;
         if (a.reason) h.rejectReason = a.reason;
         emit({ type: 'hunk.updated', hunk: structuredClone(h) });
         return;
@@ -152,7 +154,8 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         status('working', 'awake', 'thinking');
         await sleep(400);
         const answer = ANSWERS[hunkId] ?? `Short version: ${h?.reason ?? ''} If that does not answer "${question}", ask me in the chat and I will go deeper.`;
-        await say(answer, `ask:${hunkId}`);
+        await sleep(600);
+        emit({ type: 'hunk.answered', hunkId, question, answer });
         status('awaiting-you', 'look', 'your turn');
         return;
       }
@@ -166,7 +169,11 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       case 'coach_submit': {
         const { stepId, text } = args as ClientCalls['coach_submit'];
         const s = plan.steps.find((x) => x.id === stepId);
-        if (s) await applied(s, text);
+        if (!s) return;
+        status('working', 'awake', 'checking your code');
+        await tool(`Checking your lines in ${s.file}`, 600);
+        emit({ type: 'coach.feedback', feedback: { stepId, passed: true, notes: [{ line: 7, text: 'Matches the /register pattern. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' }] } });
+        await applied(s, text);
         return;
       }
       default:

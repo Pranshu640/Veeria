@@ -261,10 +261,19 @@ function StepCard({ stepId }: { stepId: string }) {
             <div key={h.id} className={`vx-unit ${i === coach.index ? 'on' : ''}`}>
               <Icon name={i < coach.index ? 'check' : i === coach.index ? 'edit' : 'ring'} size={13} color={i < coach.index ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
               <span className="mono" style={{ flex: "none" }}>line {h.line}</span>
-              <span className="muted vx-ellipsis">{h.why}</span>
+              <span className="muted vx-ellipsis">{h.text}</span>
             </div>
           ))}
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; lumi checks each line.</p>
+          {coach?.feedback ? (
+            coach.feedback.notes.map((n, i) => (
+              <div key={i} className="vx-unit auto">
+                <Icon name={coach.feedback!.passed ? 'check' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : 'var(--removed)'} />
+                <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
+              </div>
+            ))
+          ) : (
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; lumi checks it.</p>
+          )}
         </div>
       ) : (
         <div className="vx-units">

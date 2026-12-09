@@ -215,21 +215,16 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
 export const COACH: Record<string, CoachHint[]> = {
   s4: [
     {
-      id: 'c1', line: 7, insert: true,
-      accept: ["authRouter.post('/login', postLogin);", 'authRouter.post("/login", postLogin);'],
-      partial: "authRouter.post('/login', …);",
-      full: "authRouter.post('/login', postLogin);",
-      why: 'Register the login route the same way /register is registered, one line above.',
+      id: 'c1', stepId: 's4', line: 7, symbol: 'POST /auth/login',
+      text: 'Register POST /login and point it at postLogin.',
+      reason: 'Same shape as the /register line above it.',
+      ghost: "authRouter.post('/login', postLogin);",
     },
     {
-      id: 'c2', line: 2,
-      accept: [
-        "import { postLogin, postRegister } from '../controllers/authController';",
-        "import { postRegister, postLogin } from '../controllers/authController';",
-      ],
-      partial: 'import { postLogin, … }',
-      full: "import { postLogin, postRegister } from '../controllers/authController';",
-      why: 'postLogin is used now but not imported. Add it to the import on line 2.',
+      id: 'c2', stepId: 's4', line: 2, symbol: 'imports',
+      text: 'Import postLogin next to postRegister.',
+      reason: 'The route uses postLogin now, but nothing imports it yet.',
+      ghost: "import { postLogin, postRegister } from '../controllers/authController';",
     },
   ],
 };
