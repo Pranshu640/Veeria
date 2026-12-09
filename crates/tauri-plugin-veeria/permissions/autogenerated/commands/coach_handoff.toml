@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-coach-handoff"
+description = "Enables the coach_handoff command without any pre-configured scope."
+commands.allow = ["coach_handoff"]
+
+[[permission]]
+identifier = "deny-coach-handoff"
+description = "Denies the coach_handoff command without any pre-configured scope."
+commands.deny = ["coach_handoff"]

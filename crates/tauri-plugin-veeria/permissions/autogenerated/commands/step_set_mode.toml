@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-step-set-mode"
+description = "Enables the step_set_mode command without any pre-configured scope."
+commands.allow = ["step_set_mode"]
+
+[[permission]]
+identifier = "deny-step-set-mode"
+description = "Denies the step_set_mode command without any pre-configured scope."
+commands.deny = ["step_set_mode"]

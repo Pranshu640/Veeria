@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-clarify-answer"
+description = "Enables the clarify_answer command without any pre-configured scope."
+commands.allow = ["clarify_answer"]
+
+[[permission]]
+identifier = "deny-clarify-answer"
+description = "Denies the clarify_answer command without any pre-configured scope."
+commands.deny = ["clarify_answer"]

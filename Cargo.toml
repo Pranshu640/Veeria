@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/veeria-protocol", "crates/veeria-engine"]
+exclude = ["crates/tauri-plugin-veeria"]
 
 [workspace.package]
 version = "0.1.0"

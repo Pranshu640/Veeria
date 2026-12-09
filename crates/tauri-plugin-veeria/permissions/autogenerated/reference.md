@@ -1,0 +1,664 @@
+## Default Permission
+
+Everything the veeria desktop UI needs: all veeria commands.
+
+#### This default permission set includes the following:
+
+- `allow-project-open`
+- `allow-project-settings-update`
+- `allow-thread-create`
+- `allow-thread-send`
+- `allow-thread-cancel`
+- `allow-clarify-answer`
+- `allow-plan-update`
+- `allow-plan-approve`
+- `allow-hunk-decide`
+- `allow-hunk-confirm-symbol`
+- `allow-hunk-ask`
+- `allow-hunk-raise`
+- `allow-hunk-viewed`
+- `allow-step-apply`
+- `allow-step-set-mode`
+- `allow-coach-submit`
+- `allow-coach-handoff`
+- `allow-questions-answer`
+- `allow-checkpoint-rewind`
+- `allow-graph-get`
+- `allow-fs-read`
+- `allow-fs-list`
+- `allow-models-list`
+- `allow-models-set-key`
+
+## Permission Table
+
+<table>
+<tr>
+<th>Identifier</th>
+<th>Description</th>
+</tr>
+
+
+<tr>
+<td>
+
+`veeria:allow-checkpoint-rewind`
+
+</td>
+<td>
+
+Enables the checkpoint_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoint-rewind`
+
+</td>
+<td>
+
+Denies the checkpoint_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-clarify-answer`
+
+</td>
+<td>
+
+Enables the clarify_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-clarify-answer`
+
+</td>
+<td>
+
+Denies the clarify_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-coach-handoff`
+
+</td>
+<td>
+
+Enables the coach_handoff command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-coach-handoff`
+
+</td>
+<td>
+
+Denies the coach_handoff command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-coach-submit`
+
+</td>
+<td>
+
+Enables the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-coach-submit`
+
+</td>
+<td>
+
+Denies the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-list`
+
+</td>
+<td>
+
+Enables the fs_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-list`
+
+</td>
+<td>
+
+Denies the fs_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-read`
+
+</td>
+<td>
+
+Enables the fs_read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-read`
+
+</td>
+<td>
+
+Denies the fs_read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-graph-get`
+
+</td>
+<td>
+
+Enables the graph_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-graph-get`
+
+</td>
+<td>
+
+Denies the graph_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-ask`
+
+</td>
+<td>
+
+Enables the hunk_ask command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-ask`
+
+</td>
+<td>
+
+Denies the hunk_ask command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-confirm-symbol`
+
+</td>
+<td>
+
+Enables the hunk_confirm_symbol command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-confirm-symbol`
+
+</td>
+<td>
+
+Denies the hunk_confirm_symbol command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-decide`
+
+</td>
+<td>
+
+Enables the hunk_decide command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-decide`
+
+</td>
+<td>
+
+Denies the hunk_decide command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-raise`
+
+</td>
+<td>
+
+Enables the hunk_raise command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-raise`
+
+</td>
+<td>
+
+Denies the hunk_raise command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-viewed`
+
+</td>
+<td>
+
+Enables the hunk_viewed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-viewed`
+
+</td>
+<td>
+
+Denies the hunk_viewed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-models-list`
+
+</td>
+<td>
+
+Enables the models_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-list`
+
+</td>
+<td>
+
+Denies the models_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-models-set-key`
+
+</td>
+<td>
+
+Enables the models_set_key command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-set-key`
+
+</td>
+<td>
+
+Denies the models_set_key command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-plan-approve`
+
+</td>
+<td>
+
+Enables the plan_approve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-plan-approve`
+
+</td>
+<td>
+
+Denies the plan_approve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-plan-update`
+
+</td>
+<td>
+
+Enables the plan_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-plan-update`
+
+</td>
+<td>
+
+Denies the plan_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-project-open`
+
+</td>
+<td>
+
+Enables the project_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-project-open`
+
+</td>
+<td>
+
+Denies the project_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-project-settings-update`
+
+</td>
+<td>
+
+Enables the project_settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-project-settings-update`
+
+</td>
+<td>
+
+Denies the project_settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-questions-answer`
+
+</td>
+<td>
+
+Enables the questions_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-questions-answer`
+
+</td>
+<td>
+
+Denies the questions_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-step-apply`
+
+</td>
+<td>
+
+Enables the step_apply command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-step-apply`
+
+</td>
+<td>
+
+Denies the step_apply command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-step-set-mode`
+
+</td>
+<td>
+
+Enables the step_set_mode command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-step-set-mode`
+
+</td>
+<td>
+
+Denies the step_set_mode command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-thread-cancel`
+
+</td>
+<td>
+
+Enables the thread_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-cancel`
+
+</td>
+<td>
+
+Denies the thread_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-thread-create`
+
+</td>
+<td>
+
+Enables the thread_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-create`
+
+</td>
+<td>
+
+Denies the thread_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-thread-send`
+
+</td>
+<td>
+
+Enables the thread_send command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-send`
+
+</td>
+<td>
+
+Denies the thread_send command without any pre-configured scope.
+
+</td>
+</tr>
+</table>

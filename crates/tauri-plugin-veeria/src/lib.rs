@@ -1,0 +1,198 @@
+//! Tauri 2 plugin for veeria.
+//!
+//! ```ignore
+//! tauri::Builder::default().plugin(tauri_plugin_veeria::init())
+//! ```
+//!
+//! - Commands: `invoke("plugin:veeria|<name>", args)`; argument objects are the
+//!   structs in `veeria_protocol::calls` (camelCase keys).
+//! - Events: every `ServerEvent` is emitted on `veeria://event`.
+//! - OpenCode: bundle it as a sidecar (`bundle.externalBin: ["binaries/opencode"]`) or
+//!   set `VEERIA_OPENCODE_BIN`; the engine finds it next to the app executable.
+//! - Capability: add `"veeria:default"` to the window's capability file.
+
+use std::collections::BTreeMap;
+use tauri::{
+    plugin::{Builder, TauriPlugin},
+    Emitter, Manager, Runtime, State,
+};
+use veeria_engine::{Engine, EngineConfig};
+use veeria_protocol::*;
+
+type Res<T> = Result<T, String>;
+
+fn e<E: std::fmt::Display>(err: E) -> String {
+    err.to_string()
+}
+
+#[tauri::command]
+async fn project_open(engine: State<'_, Engine>, root_path: String) -> Res<ProjectOpened> {
+    engine.open_project(&root_path).await.map_err(e)
+}
+
+#[tauri::command]
+async fn project_settings_update(engine: State<'_, Engine>, project_id: String, settings: ProjectSettings) -> Res<ProjectSettings> {
+    engine.update_settings(&project_id, settings).map_err(e)
+}
+
+#[tauri::command]
+async fn thread_create(engine: State<'_, Engine>, project_id: String, title: Option<String>, mode: ThreadMode) -> Res<Thread> {
+    engine.create_thread(&project_id, title, mode).map_err(e)
+}
+
+#[tauri::command]
+async fn thread_send(engine: State<'_, Engine>, thread_id: String, text: String, mode: ThreadMode) -> Res<()> {
+    engine.send(&thread_id, &text, mode).await.map_err(e)
+}
+
+#[tauri::command]
+async fn thread_cancel(engine: State<'_, Engine>, thread_id: String) -> Res<()> {
+    engine.cancel(&thread_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn clarify_answer(engine: State<'_, Engine>, thread_id: String, answers: BTreeMap<String, String>) -> Res<()> {
+    engine.clarify_answer(&thread_id, answers).map_err(e)
+}
+
+#[tauri::command]
+async fn plan_update(engine: State<'_, Engine>, plan_id: String, steps: Vec<Step>, comment: Option<String>) -> Res<Plan> {
+    engine.plan_update(&plan_id, steps, comment).map_err(e)
+}
+
+#[tauri::command]
+async fn plan_approve(engine: State<'_, Engine>, plan_id: String) -> Res<Plan> {
+    engine.plan_approve(&plan_id).map_err(e)
+}
+
+#[tauri::command]
+async fn hunk_decide(engine: State<'_, Engine>, hunk_id: String, decision: HunkDecision, user_text: Option<String>, reason: Option<String>) -> Res<Hunk> {
+    engine.hunk_decide(&hunk_id, decision, user_text, reason).map_err(e)
+}
+
+#[tauri::command]
+async fn hunk_confirm_symbol(engine: State<'_, Engine>, step_id: String, symbol: String) -> Res<Vec<Hunk>> {
+    engine.hunk_confirm_symbol(&step_id, &symbol).map_err(e)
+}
+
+#[tauri::command]
+async fn hunk_ask(engine: State<'_, Engine>, hunk_id: String, question: String) -> Res<String> {
+    engine.hunk_ask(&hunk_id, &question).await.map_err(e)
+}
+
+#[tauri::command]
+async fn hunk_raise(engine: State<'_, Engine>, hunk_id: String) -> Res<Hunk> {
+    engine.hunk_raise(&hunk_id).map_err(e)
+}
+
+#[tauri::command]
+async fn hunk_viewed(engine: State<'_, Engine>, hunk_id: String) -> Res<Hunk> {
+    engine.hunk_viewed(&hunk_id).map_err(e)
+}
+
+#[tauri::command]
+async fn step_apply(engine: State<'_, Engine>, step_id: String) -> Res<()> {
+    engine.step_apply(&step_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn step_set_mode(engine: State<'_, Engine>, step_id: String, mode: ThreadMode) -> Res<Step> {
+    engine.step_set_mode(&step_id, mode).map_err(e)
+}
+
+#[tauri::command]
+async fn coach_submit(engine: State<'_, Engine>, step_id: String, text: String) -> Res<CoachFeedback> {
+    engine.coach_submit(&step_id, &text).await.map_err(e)
+}
+
+#[tauri::command]
+async fn coach_handoff(engine: State<'_, Engine>, step_id: String) -> Res<()> {
+    engine.coach_handoff(&step_id).map_err(e)
+}
+
+#[tauri::command]
+async fn questions_answer(engine: State<'_, Engine>, set_id: String, answers: BTreeMap<String, String>) -> Res<Vec<AnswerFeedback>> {
+    engine.questions_answer(&set_id, answers).await.map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoint_rewind(engine: State<'_, Engine>, step_id: String) -> Res<Vec<String>> {
+    engine.checkpoint_rewind(&step_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn graph_get(engine: State<'_, Engine>, scope: GraphScope, id: String) -> Res<GraphDelta> {
+    engine.graph_get(scope, &id).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_read(engine: State<'_, Engine>, path: String) -> Res<String> {
+    engine.fs_read(&path).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_list(engine: State<'_, Engine>, path: String) -> Res<Vec<FsEntry>> {
+    engine.fs_list(&path).map_err(e)
+}
+
+#[tauri::command]
+async fn models_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<ModelInfo>> {
+    engine.models_list(&project_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn models_set_key(engine: State<'_, Engine>, project_id: String, provider: String, key: String) -> Res<()> {
+    engine.models_set_key(&project_id, &provider, &key).await.map_err(e)
+}
+
+/// Initialises the plugin: starts the engine and forwards its events to the webview.
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("veeria")
+        .invoke_handler(tauri::generate_handler![
+            project_open,
+            project_settings_update,
+            thread_create,
+            thread_send,
+            thread_cancel,
+            clarify_answer,
+            plan_update,
+            plan_approve,
+            hunk_decide,
+            hunk_confirm_symbol,
+            hunk_ask,
+            hunk_raise,
+            hunk_viewed,
+            step_apply,
+            step_set_mode,
+            coach_submit,
+            coach_handoff,
+            questions_answer,
+            checkpoint_rewind,
+            graph_get,
+            fs_read,
+            fs_list,
+            models_list,
+            models_set_key,
+        ])
+        .setup(|app, _api| {
+            let data_dir = app.path().app_data_dir()?.join("engine");
+            let engine = tauri::async_runtime::block_on(Engine::start(EngineConfig { data_dir, opencode_bin: None }))
+                .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+            let mut rx = engine.subscribe();
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) => {
+                            let _ = handle.emit(EVENT_CHANNEL, ev);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
+            app.manage(engine);
+            Ok(())
+        })
+        .build()
+}

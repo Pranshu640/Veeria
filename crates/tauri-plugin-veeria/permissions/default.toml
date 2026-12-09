@@ -1,0 +1,30 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Everything the veeria desktop UI needs: all veeria commands."
+permissions = [
+  "allow-project-open",
+  "allow-project-settings-update",
+  "allow-thread-create",
+  "allow-thread-send",
+  "allow-thread-cancel",
+  "allow-clarify-answer",
+  "allow-plan-update",
+  "allow-plan-approve",
+  "allow-hunk-decide",
+  "allow-hunk-confirm-symbol",
+  "allow-hunk-ask",
+  "allow-hunk-raise",
+  "allow-hunk-viewed",
+  "allow-step-apply",
+  "allow-step-set-mode",
+  "allow-coach-submit",
+  "allow-coach-handoff",
+  "allow-questions-answer",
+  "allow-checkpoint-rewind",
+  "allow-graph-get",
+  "allow-fs-read",
+  "allow-fs-list",
+  "allow-models-list",
+  "allow-models-set-key",
+]

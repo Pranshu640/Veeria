@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hunk-ask"
+description = "Enables the hunk_ask command without any pre-configured scope."
+commands.allow = ["hunk_ask"]
+
+[[permission]]
+identifier = "deny-hunk-ask"
+description = "Denies the hunk_ask command without any pre-configured scope."
+commands.deny = ["hunk_ask"]

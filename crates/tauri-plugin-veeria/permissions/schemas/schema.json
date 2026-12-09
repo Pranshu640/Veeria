@@ -1,0 +1,594 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PermissionFile",
+  "description": "Permission file that can define a default permission, a set of permissions or a list of inlined permissions.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "description": "The default permission set for the plugin",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DefaultPermission"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set": {
+      "description": "A list of permissions sets defined",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PermissionSet"
+      }
+    },
+    "permission": {
+      "description": "A list of inlined permissions",
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Permission"
+      }
+    }
+  },
+  "definitions": {
+    "DefaultPermission": {
+      "description": "The default permission set of the plugin.\n\nWorks similarly to a permission with the \"default\" identifier.",
+      "type": "object",
+      "required": [
+        "permissions"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PermissionSet": {
+      "description": "A set of direct permissions grouped together under a new name.",
+      "type": "object",
+      "required": [
+        "description",
+        "identifier",
+        "permissions"
+      ],
+      "properties": {
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PermissionKind"
+          }
+        }
+      }
+    },
+    "Permission": {
+      "description": "Descriptions of explicit privileges of commands.\n\nIt can enable commands to be accessible in the frontend of the application.\n\nIf the scope is defined it can be used to fine grain control the access of individual or multiple commands.",
+      "type": "object",
+      "required": [
+        "identifier"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri internal convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commands": {
+          "description": "Allowed or denied commands when using this permission.",
+          "default": {
+            "allow": [],
+            "deny": []
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/Commands"
+            }
+          ]
+        },
+        "scope": {
+          "description": "Allowed or denied scoped when using this permission.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Scopes"
+            }
+          ]
+        },
+        "platforms": {
+          "description": "Target platforms this permission applies. By default all platforms are affected by this permission.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Target"
+          }
+        }
+      }
+    },
+    "Commands": {
+      "description": "Allowed and denied commands inside a permission.\n\nIf two commands clash inside of `allow` and `deny`, it should be denied by default.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Allowed command.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "description": "Denied command, which takes priority.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Scopes": {
+      "description": "An argument for fine grained behavior control of Tauri commands.\n\nIt can be of any serde serializable type and is used to allow or prevent certain actions inside a Tauri command. The configured scope is passed to the command and will be enforced by the command implementation.\n\n## Example\n\n```json { \"allow\": [{ \"path\": \"$HOME/**\" }], \"deny\": [{ \"path\": \"$HOME/secret.txt\" }] } ```",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Data that defines what is allowed by the scope.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        "deny": {
+          "description": "Data that defines what is denied by the scope. This should be prioritized by validation logic.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      }
+    },
+    "Value": {
+      "description": "All supported ACL values.",
+      "anyOf": [
+        {
+          "description": "Represents a null JSON value.",
+          "type": "null"
+        },
+        {
+          "description": "Represents a [`bool`].",
+          "type": "boolean"
+        },
+        {
+          "description": "Represents a valid ACL [`Number`].",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Number"
+            }
+          ]
+        },
+        {
+          "description": "Represents a [`String`].",
+          "type": "string"
+        },
+        {
+          "description": "Represents a list of other [`Value`]s.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        {
+          "description": "Represents a map of [`String`] keys to [`Value`]s.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      ]
+    },
+    "Number": {
+      "description": "A valid ACL number.",
+      "anyOf": [
+        {
+          "description": "Represents an [`i64`].",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "Represents a [`f64`].",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Target": {
+      "description": "Platform target.",
+      "oneOf": [
+        {
+          "description": "MacOS.",
+          "type": "string",
+          "enum": [
+            "macOS"
+          ]
+        },
+        {
+          "description": "Windows.",
+          "type": "string",
+          "enum": [
+            "windows"
+          ]
+        },
+        {
+          "description": "Linux.",
+          "type": "string",
+          "enum": [
+            "linux"
+          ]
+        },
+        {
+          "description": "Android.",
+          "type": "string",
+          "enum": [
+            "android"
+          ]
+        },
+        {
+          "description": "iOS.",
+          "type": "string",
+          "enum": [
+            "iOS"
+          ]
+        }
+      ]
+    },
+    "PermissionKind": {
+      "type": "string",
+      "oneOf": [
+        {
+          "description": "Enables the checkpoint_rewind command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-checkpoint-rewind",
+          "markdownDescription": "Enables the checkpoint_rewind command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the checkpoint_rewind command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-checkpoint-rewind",
+          "markdownDescription": "Denies the checkpoint_rewind command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clarify_answer command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clarify-answer",
+          "markdownDescription": "Enables the clarify_answer command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clarify_answer command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clarify-answer",
+          "markdownDescription": "Denies the clarify_answer command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the coach_handoff command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-coach-handoff",
+          "markdownDescription": "Enables the coach_handoff command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the coach_handoff command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-coach-handoff",
+          "markdownDescription": "Denies the coach_handoff command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the coach_submit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-coach-submit",
+          "markdownDescription": "Enables the coach_submit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the coach_submit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-coach-submit",
+          "markdownDescription": "Denies the coach_submit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the fs_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-list",
+          "markdownDescription": "Enables the fs_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-list",
+          "markdownDescription": "Denies the fs_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the fs_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-read",
+          "markdownDescription": "Enables the fs_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-read",
+          "markdownDescription": "Denies the fs_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the graph_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-graph-get",
+          "markdownDescription": "Enables the graph_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the graph_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-graph-get",
+          "markdownDescription": "Denies the graph_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hunk_ask command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hunk-ask",
+          "markdownDescription": "Enables the hunk_ask command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hunk_ask command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hunk-ask",
+          "markdownDescription": "Denies the hunk_ask command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hunk_confirm_symbol command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hunk-confirm-symbol",
+          "markdownDescription": "Enables the hunk_confirm_symbol command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hunk_confirm_symbol command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hunk-confirm-symbol",
+          "markdownDescription": "Denies the hunk_confirm_symbol command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hunk_decide command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hunk-decide",
+          "markdownDescription": "Enables the hunk_decide command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hunk_decide command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hunk-decide",
+          "markdownDescription": "Denies the hunk_decide command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hunk_raise command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hunk-raise",
+          "markdownDescription": "Enables the hunk_raise command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hunk_raise command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hunk-raise",
+          "markdownDescription": "Denies the hunk_raise command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hunk_viewed command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hunk-viewed",
+          "markdownDescription": "Enables the hunk_viewed command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hunk_viewed command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hunk-viewed",
+          "markdownDescription": "Denies the hunk_viewed command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the models_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-models-list",
+          "markdownDescription": "Enables the models_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the models_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-models-list",
+          "markdownDescription": "Denies the models_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the models_set_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-models-set-key",
+          "markdownDescription": "Enables the models_set_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the models_set_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-models-set-key",
+          "markdownDescription": "Denies the models_set_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plan_approve command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plan-approve",
+          "markdownDescription": "Enables the plan_approve command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plan_approve command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plan-approve",
+          "markdownDescription": "Denies the plan_approve command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plan_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plan-update",
+          "markdownDescription": "Enables the plan_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plan_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plan-update",
+          "markdownDescription": "Denies the plan_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the project_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-project-open",
+          "markdownDescription": "Enables the project_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the project_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-project-open",
+          "markdownDescription": "Denies the project_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the project_settings_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-project-settings-update",
+          "markdownDescription": "Enables the project_settings_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the project_settings_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-project-settings-update",
+          "markdownDescription": "Denies the project_settings_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the questions_answer command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-questions-answer",
+          "markdownDescription": "Enables the questions_answer command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the questions_answer command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-questions-answer",
+          "markdownDescription": "Denies the questions_answer command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the step_apply command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-step-apply",
+          "markdownDescription": "Enables the step_apply command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the step_apply command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-step-apply",
+          "markdownDescription": "Denies the step_apply command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the step_set_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-step-set-mode",
+          "markdownDescription": "Enables the step_set_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the step_set_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-step-set-mode",
+          "markdownDescription": "Denies the step_set_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the thread_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-cancel",
+          "markdownDescription": "Enables the thread_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-cancel",
+          "markdownDescription": "Denies the thread_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the thread_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-create",
+          "markdownDescription": "Enables the thread_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-create",
+          "markdownDescription": "Denies the thread_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the thread_send command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-send",
+          "markdownDescription": "Enables the thread_send command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_send command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-send",
+          "markdownDescription": "Denies the thread_send command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-models-list`\n- `allow-models-set-key`",
+          "type": "string",
+          "const": "default",
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-models-list`\n- `allow-models-set-key`"
+        }
+      ]
+    }
+  }
+}

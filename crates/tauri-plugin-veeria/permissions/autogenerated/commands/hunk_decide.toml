@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hunk-decide"
+description = "Enables the hunk_decide command without any pre-configured scope."
+commands.allow = ["hunk_decide"]
+
+[[permission]]
+identifier = "deny-hunk-decide"
+description = "Denies the hunk_decide command without any pre-configured scope."
+commands.deny = ["hunk_decide"]

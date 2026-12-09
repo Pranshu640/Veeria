@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hunk-viewed"
+description = "Enables the hunk_viewed command without any pre-configured scope."
+commands.allow = ["hunk_viewed"]
+
+[[permission]]
+identifier = "deny-hunk-viewed"
+description = "Denies the hunk_viewed command without any pre-configured scope."
+commands.deny = ["hunk_viewed"]

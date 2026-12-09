@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-step-apply"
+description = "Enables the step_apply command without any pre-configured scope."
+commands.allow = ["step_apply"]
+
+[[permission]]
+identifier = "deny-step-apply"
+description = "Denies the step_apply command without any pre-configured scope."
+commands.deny = ["step_apply"]
