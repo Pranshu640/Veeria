@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
 import { Icon } from './Icon';
+import { useGit } from '../git/git';
+
+const GIT_COLOR: Record<string, string> = { M: 'var(--accent-text)', A: 'var(--added)', '?': 'var(--added)', D: 'var(--removed)', R: 'var(--accent-text)' };
 
 interface TreeNode { name: string; path: string; children: TreeNode[]; file: boolean }
 
@@ -163,6 +166,14 @@ function TreeRow(p: RowProps) {
     return null;
   });
   const badge = badgeKey ? { t: badgeKey.split('|')[0], c: badgeKey.split('|')[1] } : null;
+  // Git state: a file's own letter, or for a folder whether anything inside changed.
+  const gitMark = useGit((s) => {
+    const fs = s.status?.files;
+    if (!fs) return null;
+    if (node.file) { const f = fs.find((x) => x.path === node.path); return f ? (f.index !== ' ' && f.index !== '?' ? f.index : f.worktree === ' ' ? f.index : f.index === '?' ? '?' : f.worktree) : null; }
+    return fs.some((x) => x.path.startsWith(node.path + '/')) ? 'dir' : null;
+  });
+  const nameColor = gitMark && gitMark !== 'dir' ? GIT_COLOR[gitMark] : undefined;
   const renaming = edit?.kind === 'rename' && edit.path === node.path;
   const pad = { paddingLeft: 8 + depth * 14 };
 
@@ -177,6 +188,7 @@ function TreeRow(p: RowProps) {
             <span className="vx-tree-chev" style={{ transform: open ? 'rotate(90deg)' : 'none' }}><Icon name="chev" size={11} /></span>
             <Icon name="folder" size={14} color="var(--text-3)" />
             <span className="vx-ellipsis">{node.name}</span>
+            {gitMark === 'dir' && <span className="vx-tree-gitdot" title="Has changes since the last commit" />}
           </div>
         )}
         {open && edit && edit.kind !== 'rename' && edit.parent === node.path && <NewRow depth={depth + 1} dir={edit.kind === 'new-dir'} commit={commit} cancel={cancel} />}
@@ -197,8 +209,8 @@ function TreeRow(p: RowProps) {
     >
       <span className="vx-tree-chev" />
       <Icon name="files" size={14} color="var(--text-3)" />
-      <span className="vx-ellipsis">{node.name}</span>
-      {badge ? <span className="vx-tree-badge" style={{ color: badge.c }}>{badge.t}</span> : dirty && <span className="vx-tab-dot unsaved" style={{ marginLeft: 'auto' }} title="Unsaved changes" />}
+      <span className="vx-ellipsis" style={nameColor ? { color: nameColor } : undefined}>{node.name}</span>
+      {badge ? <span className="vx-tree-badge" style={{ color: badge.c }}>{badge.t}</span> : dirty ? <span className="vx-tab-dot unsaved" style={{ marginLeft: 'auto' }} title="Unsaved changes" /> : gitMark && gitMark !== 'dir' && <span className="vx-tree-badge" style={{ color: nameColor }}>{gitMark === '?' ? 'U' : gitMark}</span>}
     </div>
   );
 }

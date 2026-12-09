@@ -5,6 +5,7 @@ import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
 import { CoachNote } from './CoachNote';
+import { useGitGutter } from '../git/gutter';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 
@@ -82,6 +83,8 @@ export function CodeEditor({ path }: { path: string }) {
     editor.revealLineInCenter(reveal.line);
     editor.setPosition({ lineNumber: reveal.line, column: 1 });
   }, [editor, reveal, path]);
+
+  useGitGutter(editor, path, !reviewing && !coaching && boundPath === path);
 
   return (
     <div className={`vx-editor-host ${reviewing ? 'vx-review-ro' : ''}`}>
