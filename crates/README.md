@@ -101,6 +101,14 @@ unavailable model the thread retries on the next free model and emits
 `provider.limited`. `models_set_key` adds OpenRouter or Groq keys through
 OpenCode's auth store.
 
+OpenCode's anonymous free tier is one shared budget. When it runs out, OpenCode
+answers "Free usage limit reached" and retries quietly, which looks like a hung
+turn. veeria catches this three ways (a `retry` status with a limit message, the
+error itself, and a 90 s stall watchdog), skips every other `opencode/*` model,
+and continues on `fallback_models` (OpenRouter free models by default; used only
+once an OpenRouter key is set). In testing from one IP the cap tripped after
+roughly 40 agent requests within an hour.
+
 ## Running it
 
 ```sh
