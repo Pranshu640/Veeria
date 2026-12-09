@@ -69,6 +69,12 @@
 .vx-tab-x { border: 0; background: transparent; color: var(--text-4); width: 20px; height: 20px; border-radius: var(--r-1); display: flex; align-items: center; justify-content: center; cursor: pointer; visibility: hidden; }
 .vx-tab:hover .vx-tab-x, .vx-tab.on .vx-tab-x { visibility: visible; }
 .vx-tab-x:hover { background: var(--raised); color: var(--text); }
+.vx-groups { flex: 1; min-height: 0; display: flex; }
+.vx-group { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vx-group + .vx-group { border-left: 1px solid var(--line); }
+.vx-group:not(.focused) .vx-tab.on { box-shadow: inset 0 -2px 0 var(--text-4); }
+.vx-tabs-rest { flex: 1; min-width: 24px; }
+.vx-tabs-split { align-self: center; margin: 0 6px; flex: none; color: var(--text-3); }
 .vx-tab.preview .vx-tab-name { font-style: italic; }
 .vx-tab-hint { color: var(--text-4); font-size: 11px; }
 .vx-tab.pinned .vx-tab-x.pin { visibility: visible; color: var(--text-3); }

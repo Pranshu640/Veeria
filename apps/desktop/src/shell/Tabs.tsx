@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab } from '../state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from '../state/store';
 import { Icon } from './Icon';
 import { fileIcon } from './Explorer';
 import { DIFF_PREFIX } from '../git/SourceControl';
@@ -23,13 +23,14 @@ function hintFor(t: string, tabs: string[]) {
   return parts.length > 1 ? parts[parts.length - 2] : '';
 }
 
-export function Tabs() {
-  const tabs = useStore((s) => s.tabs);
-  const active = useStore((s) => s.active);
-  const preview = useStore((s) => s.preview);
-  const pinned = useStore((s) => s.pinned);
+export function Tabs({ g = 0 }: { g?: number }) {
+  const tabs = useStore((s) => groupView(s, g).tabs);
+  const active = useStore((s) => groupView(s, g).active);
+  const preview = useStore((s) => groupView(s, g).preview);
+  const pinned = useStore((s) => groupView(s, g).pinned);
+  const split = useStore((s) => s.groups.length > 1);
   const reviewFile = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId)?.file : undefined));
-  const dirty = useStore((s) => s.tabs.filter((t) => s.files[t] != null && s.saved[t] != null && s.files[t] !== s.saved[t]).join('\n'));
+  const dirty = useStore((s) => groupView(s, g).tabs.filter((t) => s.files[t] != null && s.saved[t] != null && s.files[t] !== s.saved[t]).join('\n'));
   const [menu, setMenu] = useState<Menu | null>(null);
   const [drop, setDrop] = useState<{ path: string; after: boolean } | null>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -70,7 +71,7 @@ export function Tabs() {
             title={isViewTab(t) ? label(t) : t}
             className={`vx-tab ${t === active ? 'on' : ''} ${t === preview ? 'preview' : ''} ${isPinned ? 'pinned' : ''} ${drop?.path === t ? (drop.after ? 'drop-after' : 'drop-before') : ''}`}
             draggable
-            onDragStart={(e) => { e.dataTransfer.setData('application/x-veeria-tab', t); e.dataTransfer.effectAllowed = 'move'; }}
+            onDragStart={(e) => { e.dataTransfer.setData('application/x-veeria-tab', t); e.dataTransfer.setData('application/x-veeria-group', String(g)); e.dataTransfer.effectAllowed = 'move'; }}
             onDragOver={(e) => {
               if (!e.dataTransfer.types.includes('application/x-veeria-tab')) return;
               e.preventDefault();
@@ -83,6 +84,12 @@ export function Tabs() {
               setDrop(null);
               if (!from || from === t) return;
               e.preventDefault();
+              const fromGroup = Number(e.dataTransfer.getData('application/x-veeria-group') || g);
+              if (fromGroup !== g) {
+                const at = st().groups[g]?.tabs.indexOf(t) ?? 0;
+                st().moveToGroup(from, g, at + (drop?.after ? 1 : 0));
+                return;
+              }
               const cur = st().tabs;
               const fi = cur.indexOf(from);
               let to = cur.indexOf(t) + (drop?.after ? 1 : 0);
@@ -112,6 +119,23 @@ export function Tabs() {
           </div>
         );
       })}
+      <div
+        className="vx-tabs-rest"
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-veeria-tab')) e.preventDefault(); }}
+        onDrop={(e) => {
+          const from = e.dataTransfer.getData('application/x-veeria-tab');
+          const fromGroup = Number(e.dataTransfer.getData('application/x-veeria-group') || g);
+          if (!from) return;
+          e.preventDefault();
+          if (fromGroup !== g) st().moveToGroup(from, g, st().groups[g]?.tabs.length ?? 0);
+          else st().moveTab(from, st().tabs.length - 1);
+        }}
+      />
+      {active && (
+        <button className="btn ghost icon xs vx-tabs-split" title={split ? 'Open in the other group (⌘\\)' : 'Split editor right (⌘\\)'} aria-label="Split editor right" onClick={() => { st().focusGroup(g); st().splitRight(); }}>
+          <Icon name="split" size={14} />
+        </button>
+      )}
       {menu && <TabMenu menu={menu} close={() => setMenu(null)} />}
     </div>
   );
@@ -137,6 +161,9 @@ function TabMenu({ menu, close }: { menu: Menu; close: () => void }) {
       {item('Close to the right', () => s.closeTabs('right', t), undefined, i === s.tabs.length - 1)}
       {item('Close saved', () => s.closeTabs('saved'))}
       {item('Close all', () => s.closeTabs('all'))}
+      <div className="vx-menu-sep" />
+      {item(s.groups.length > 1 ? 'Open in other group' : 'Split right', () => s.splitRight(t), '⌘\\')}
+      {s.groups.length > 1 && item('Move to other group', () => s.moveToGroup(t, s.focus === 0 ? 1 : 0, 999))}
       <div className="vx-menu-sep" />
       {s.pinned.includes(t) ? item('Unpin', () => s.pinTab(t, false)) : item('Pin', () => s.pinTab(t, true))}
       {s.preview === t && item('Keep open', () => s.keepTab(t))}

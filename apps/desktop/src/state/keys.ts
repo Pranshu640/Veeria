@@ -29,6 +29,16 @@ export function useGlobalKeys() {
         st.setPalette(true, ':');
         return;
       }
+      if (mod && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        st.splitRight();
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && (e.key === '1' || e.key === '2') && st.groups.length > 1) {
+        e.preventDefault();
+        st.focusGroup(Number(e.key) - 1);
+        return;
+      }
       if (mod && e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         st.reopenClosed();

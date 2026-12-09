@@ -1,6 +1,6 @@
 import { ModelPicker } from './models/ModelPicker';
 import { useEffect } from 'react';
-import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab } from './state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from './state/store';
 import { SettingsView } from './settings/SettingsView';
 import { DiffView } from './git/DiffView';
 import { DIFF_PREFIX } from './git/SourceControl';
@@ -36,9 +36,7 @@ export function App() {
         <ActivityBar />
         <SidePanel />
         <main className="vx-main">
-          <Tabs />
-          <EditorHeader />
-          <div className="vx-center"><Center /></div>
+          <Groups />
           <TerminalPanel />
         </main>
         {agentOpen && <AgentPanel />}
@@ -51,8 +49,29 @@ export function App() {
   );
 }
 
-function Center() {
-  const active = useStore((s) => s.active);
+function Groups() {
+  const count = useStore((s) => s.groups.length);
+  const focus = useStore((s) => s.focus);
+  return (
+    <div className="vx-groups">
+      {Array.from({ length: count }, (_, g) => (
+        <section
+          key={g}
+          className={`vx-group ${count > 1 && g === focus ? 'focused' : ''}`}
+          onPointerDownCapture={() => useStore.getState().focusGroup(g)}
+          onFocusCapture={() => useStore.getState().focusGroup(g)}
+        >
+          <Tabs g={g} />
+          <EditorHeader g={g} />
+          <div className="vx-center"><Center g={g} /></div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function Center({ g }: { g: number }) {
+  const active = useStore((s) => groupView(s, g).active);
   if (!active) {
     return (
       <div className="vx-flow-empty">
@@ -66,11 +85,11 @@ function Center() {
   return <CodeEditor path={active} />;
 }
 
-function EditorHeader() {
-  const active = useStore((s) => s.active);
+function EditorHeader({ g }: { g: number }) {
+  const active = useStore((s) => groupView(s, g).active);
   const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
   const total = useStore((s) => s.plan?.steps.length ?? 0);
-  const conflict = useStore((s) => (s.active ? s.conflicts[s.active] : undefined));
+  const conflict = useStore((s) => (active ? s.conflicts[active] : undefined));
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
   if (!active || isViewTab(active)) return null;
   if (conflict != null) return <ConflictBar path={active} />;
