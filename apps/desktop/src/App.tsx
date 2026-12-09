@@ -2,6 +2,9 @@ import { ModelPicker } from './models/ModelPicker';
 import { useEffect } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab } from './state/store';
 import { SettingsView } from './settings/SettingsView';
+import { DiffView } from './git/DiffView';
+import { DIFF_PREFIX } from './git/SourceControl';
+import { wireGitRefresh } from './git/git';
 import { useGlobalKeys } from './state/keys';
 import { TitleBar, ActivityBar, SidePanel, StatusBar, Tabs } from './shell/Shell';
 import { CodeEditor } from './editor/CodeEditor';
@@ -17,6 +20,7 @@ export function App() {
   const agentOpen = useStore((s) => s.agentOpen);
   const hasProject = useStore((s) => !!s.project);
   useGlobalKeys();
+  useEffect(() => { if (hasProject) wireGitRefresh(); }, [hasProject]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -57,6 +61,7 @@ function Center() {
   }
   if (active === FLOW_TAB) return <FlowView />;
   if (active === SETTINGS_TAB) return <SettingsView />;
+  if (active.startsWith(DIFF_PREFIX)) return <DiffView key={active} path={active.slice(DIFF_PREFIX.length)} />;
   return <CodeEditor path={active} />;
 }
 
