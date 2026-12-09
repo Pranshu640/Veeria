@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB } from '../state/store';
+import { toggleTheme } from '../state/prefs';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { symbolsOf } from './symbols';
@@ -73,7 +74,7 @@ export function CommandPalette() {
         { id: 'c-flow', group: 'Commands', label: 'Open Flow view', icon: 'flow', run: () => { close(); st.open(FLOW_TAB); } },
         { id: 'c-save', group: 'Commands', label: 'Save file', hint: '⌘S', icon: 'files', run: () => { close(); if (st.active) void st.saveFile(st.active); } },
         { id: 'c-close', group: 'Commands', label: 'Close tab', hint: '⌘W', icon: 'close', run: () => { close(); if (st.active) st.closeTab(st.active); } },
-        { id: 'c-theme', group: 'Commands', label: `Switch to ${st.theme === 'light' ? 'dark' : 'light'} theme`, icon: st.theme === 'light' ? 'moon' : 'sun', run: () => { close(); st.setTheme(st.theme === 'light' ? 'dark' : 'light'); } },
+        { id: 'c-theme', group: 'Commands', label: `Switch to ${st.theme === 'light' ? 'dark' : 'light'} theme`, icon: st.theme === 'light' ? 'moon' : 'sun', run: () => { close(); toggleTheme(); } },
         { id: 'c-coach', group: 'Commands', label: st.thread.mode === 'coach' ? 'Switch to Review mode' : 'Switch to Coach mode', hint: st.thread.mode === 'coach' ? 'lumi writes' : 'you write, lumi checks', icon: 'coach', run: () => { close(); st.setMode(st.thread.mode === 'coach' ? 'review' : 'coach'); } },
         { id: 'c-agent', group: 'Commands', label: 'Toggle agent panel', hint: '⌘J', icon: 'grip', run: () => { close(); st.toggleAgent(); } },
         { id: 'c-reload', group: 'Commands', label: 'Reload file tree', icon: 'undo', run: () => { close(); void st.loadTree(); } },

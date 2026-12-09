@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { monaco, languageOf } from '../editor/monaco';
 import { useStore } from '../state/store';
+import { usePrefs } from '../state/prefs';
 import { call } from '../core/bridge';
 import { git } from './git';
 import { Icon } from '../shell/Icon';
@@ -37,7 +38,7 @@ export function DiffView({ path }: { path: string }) {
       renderSideBySide: !inline,
       useInlineViewWhenSpaceIsLimited: false,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim(),
-      fontSize: 13,
+      fontSize: usePrefs.getState().editorFontSize,
       lineHeight: 20,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,

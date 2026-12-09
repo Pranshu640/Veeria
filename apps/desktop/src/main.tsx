@@ -9,6 +9,7 @@ import './styles/review.css';
 import './editor/monaco';
 import { App } from './App';
 import { useStore } from './state/store';
+import './state/prefs';
 
 document.documentElement.dataset.theme = useStore.getState().theme;
 // macOS draws the window buttons over our title bar (titleBarStyle Overlay); leave room for them.

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, type Panel, stepHunks } from '../state/store';
+import { toggleTheme } from '../state/prefs';
 import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
@@ -22,7 +23,7 @@ export function TitleBar() {
   const mode = useStore((s) => s.thread.mode);
   const theme = useStore((s) => s.theme);
   const project = useStore((s) => s.project);
-  const { setTheme, setPalette } = useStore.getState();
+  const { setPalette } = useStore.getState();
   return (
     <header className="vx-titlebar" data-tauri-drag-region>
       <Wordmark />
@@ -42,7 +43,7 @@ export function TitleBar() {
       <span className="mono vx-title-meta">{mode === 'coach' ? 'coach' : 'review'}</span>
       <span className="vx-vr" />
       {project && <ModelChip />}
-      <button className="btn ghost icon sm" aria-label="Switch theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+      <button className="btn ghost icon sm" aria-label="Switch theme" onClick={toggleTheme}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
       <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label="Open command palette">

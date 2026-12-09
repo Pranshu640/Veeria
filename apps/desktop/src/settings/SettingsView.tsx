@@ -1,20 +1,26 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { usePrefs } from '../state/prefs';
 import type { ProjectSettings } from '@veeria/contracts';
 import { useStore } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { providerName, shortModel, splitFull } from '../models/ModelPicker';
 
-/** Project settings, saved to .veeria/settings.json by the core on every change. */
+const Query = createContext('');
+
+/** App preferences plus project settings (saved to .veeria/settings.json by the core on every change). */
 export function SettingsView() {
   const settings = useStore((s) => s.settings);
   const project = useStore((s) => s.project);
-  const theme = useStore((s) => s.theme);
+  const prefs = usePrefs();
   const [err, setErr] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  if (!settings || !project) return <div className="vx-flow-empty"><p className="muted">Open a project to see its settings.</p></div>;
+  const [q, setQ] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => search.current?.focus(), []);
 
   const save = async (patch: Partial<ProjectSettings>) => {
+    if (!project) return;
     const prev = useStore.getState().settings!;
     const next = { ...prev, ...patch };
     useStore.setState({ settings: next });
@@ -29,78 +35,169 @@ export function SettingsView() {
       setErr(String(e));
     }
   };
+  const setPref: typeof prefs.setPref = (k, v) => { prefs.setPref(k, v); setSavedAt(Date.now()); };
 
   return (
     <div className="vx-settings">
       <div className="vx-settings-inner">
         <header className="vx-settings-head">
           <h1 className="display">Settings</h1>
-          <span className="muted">{project.name} · saved in <span className="mono">.veeria/settings.json</span></span>
           <span style={{ flex: 1 }} />
           {err ? <span style={{ color: 'var(--removed)' }}>{err}</span> : savedAt && <SavedNote at={savedAt} />}
         </header>
+        <div className="vx-set-search">
+          <Icon name="search" size={14} />
+          <input
+            ref={search}
+            className="vx-input"
+            placeholder="Search settings"
+            value={q}
+            spellCheck={false}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQ('')}
+          />
+        </div>
 
-        <Section title="Models" note="lumi uses these for this project. Free OpenCode models need no key.">
-          <Row label="Writes code" hint="Plans the change and proposes each file.">
-            <ModelButton full={settings.model} role="strong" />
-          </Row>
-          <Row label="Explains and grades" hint="Answers questions on cards and checks Coach mode.">
-            <ModelButton full={settings.fastModel} role="fast" />
-          </Row>
-          <Row label="When a free model is busy" hint="Tried in order once OpenCode's free models hit their limit. Only providers with a key are used.">
-            <ListEditor
-              items={settings.fallbackModels}
-              placeholder="provider/model, e.g. openrouter/qwen/qwen3-coder:free"
-              mono
-              onChange={(fallbackModels) => void save({ fallbackModels })}
-            />
-          </Row>
-        </Section>
+        <Query.Provider value={q.trim().toLowerCase()}>
+          <div className="vx-set-body">
+            <Section title="General" note="For veeria on this computer, in every project.">
+              <Row label="Theme" hint="System follows your computer's light or dark setting." keys="appearance dark light mode color">
+                <div className="vx-seg">
+                  {(['light', 'dark', 'system'] as const).map((m) => (
+                    <button key={m} className={prefs.themeMode === m ? 'on' : ''} onClick={() => setPref('themeMode', m)}>{m[0].toUpperCase() + m.slice(1)}</button>
+                  ))}
+                </div>
+              </Row>
+              <Row label="Editor font size" keys="text zoom code">
+                <Stepper value={prefs.editorFontSize} min={10} max={24} onChange={(v) => setPref('editorFontSize', v)} />
+              </Row>
+              <Row label="Wrap long lines" hint="Wraps lines at the edge of the editor instead of scrolling sideways." keys="word wrap editor">
+                <Toggle on={prefs.wordWrap} onChange={(v) => setPref('wordWrap', v)} />
+              </Row>
+              <Row label="Minimap" hint="A small overview of the file beside the scrollbar." keys="editor overview">
+                <Toggle on={prefs.minimap} onChange={(v) => setPref('minimap', v)} />
+              </Row>
+            </Section>
 
-        <Section title="Review" note="How much of each change you look at. Risky code is always shown hunk by hunk.">
-          <Row label="Apply mechanical changes without asking" hint="Renames, imports and formatting that a tool can prove safe. They still show in the step log.">
-            <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
-          </Row>
-          <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to.">
-            <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
-          </Row>
-          <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk.">
-            <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
-          </Row>
-          <Row label="Explanations" hint="How much lumi says on each card.">
-            <div className="vx-seg">
-              {(['brief', 'detailed'] as const).map((d) => (
-                <button key={d} className={settings.explanationDepth === d ? 'on' : ''} onClick={() => void save({ explanationDepth: d })}>{d === 'brief' ? 'Brief' : 'Detailed'}</button>
-              ))}
-            </div>
-          </Row>
-          <Row label="Answers required" hint="lumi's comprehension questions must be answered before the next task starts.">
-            <Toggle on={settings.answersRequired} onChange={(v) => void save({ answersRequired: v })} />
-          </Row>
-        </Section>
+            {project && settings && (
+              <>
+                <Section title="Models" note={`lumi uses these for ${project.name}. Free OpenCode models need no key.`}>
+                  <Row label="Writes code" hint="Plans the change and proposes each file." keys="model provider strong">
+                    <ModelButton full={settings.model} role="strong" />
+                  </Row>
+                  <Row label="Explains and grades" hint="Answers questions on cards and checks Coach mode." keys="model provider fast">
+                    <ModelButton full={settings.fastModel} role="fast" />
+                  </Row>
+                  <Row label="When a free model is busy" hint="Tried in order once OpenCode's free models hit their limit. Only providers with a key are used." keys="fallback model openrouter">
+                    <ListEditor
+                      items={settings.fallbackModels}
+                      placeholder="provider/model, e.g. openrouter/qwen/qwen3-coder:free"
+                      mono
+                      onChange={(fallbackModels) => void save({ fallbackModels })}
+                    />
+                  </Row>
+                  <Row label="API keys" hint="Stored by veeria on this computer, never in the project." keys="key provider openrouter groq anthropic openai">
+                    <button className="btn sm" onClick={() => useStore.getState().setPicker(true, 'strong')}>Manage keys</button>
+                  </Row>
+                </Section>
 
-        <Section title="Checks" note="Run after every applied step. A failing check stops the plan until you decide.">
-          <Row label="Check command" hint="Runs in the project folder. Leave empty for a syntax check only.">
-            <TextField value={settings.checkCommand ?? ''} placeholder="npm test -- --run" mono onCommit={(v) => void save({ checkCommand: v.trim() || undefined })} />
-          </Row>
-        </Section>
+                <Section title="Review" note="How much of each change you look at. Risky code is always shown hunk by hunk.">
+                  <Row label="Apply mechanical changes without asking" hint="Renames, imports and formatting that a tool can prove safe. They still show in the step log." keys="auto apply">
+                    <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
+                  </Row>
+                  <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">
+                    <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
+                  </Row>
+                  <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk." keys="risky folders">
+                    <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
+                  </Row>
+                  <Row label="Explanations" hint="How much lumi says on each card." keys="brief detailed depth">
+                    <div className="vx-seg">
+                      {(['brief', 'detailed'] as const).map((d) => (
+                        <button key={d} className={settings.explanationDepth === d ? 'on' : ''} onClick={() => void save({ explanationDepth: d })}>{d === 'brief' ? 'Brief' : 'Detailed'}</button>
+                      ))}
+                    </div>
+                  </Row>
+                  <Row label="Answers required" hint="lumi's comprehension questions must be answered before the next task starts." keys="questions quiz">
+                    <Toggle on={settings.answersRequired} onChange={(v) => void save({ answersRequired: v })} />
+                  </Row>
+                </Section>
 
-        <Section title="Appearance">
-          <Row label="Theme">
-            <div className="vx-seg">
-              <button className={theme === 'light' ? 'on' : ''} onClick={() => useStore.getState().setTheme('light')}>Light</button>
-              <button className={theme === 'dark' ? 'on' : ''} onClick={() => useStore.getState().setTheme('dark')}>Dark</button>
-            </div>
-          </Row>
-        </Section>
+                <Section title="Checks" note="Run after every applied step. A failing check stops the plan until you decide.">
+                  <Row label="Check command" hint="Runs in the project folder. Leave empty for a syntax check only." keys="test lint">
+                    <TextField value={settings.checkCommand ?? ''} placeholder="npm test -- --run" mono onCommit={(v) => void save({ checkCommand: v.trim() || undefined })} />
+                  </Row>
+                </Section>
+              </>
+            )}
 
-        <Section title="About">
-          <p className="muted vx-settings-about">
-            veeria 0.1. Inference runs through <span className="mono">OpenCode</span> (MIT). Your projects, threads and settings stay on this computer.
-          </p>
-        </Section>
+            <Section title="Terminal">
+              <Row label="Font size" keys="terminal text">
+                <Stepper value={prefs.terminalFontSize} min={9} max={22} step={0.5} onChange={(v) => setPref('terminalFontSize', v)} />
+              </Row>
+              <Row label="Shell" hint="New terminals start your login shell, so your PATH and aliases work." keys="zsh bash">
+                <span className="mono muted">$SHELL -l</span>
+              </Row>
+            </Section>
+
+            <Section title="Data" note="veeria keeps everything on this computer. OpenCode only runs the models and stores nothing.">
+              {project && (
+                <>
+                  <Row label="Project folder" keys="path location">
+                    <span className="mono muted vx-set-path">{project.rootPath}</span>
+                  </Row>
+                  <Row label="Project settings file" hint="Commit it to share review rules with your team." keys="settings.json">
+                    <button className="btn sm" onClick={() => useStore.getState().open('.veeria/settings.json')}>Open settings.json</button>
+                  </Row>
+                </>
+              )}
+              <Row label="Threads and history" hint="Saved in veeria's own database on this computer." keys="storage database chats sqlite">
+                <span className="mono muted">veeria.db</span>
+              </Row>
+              <Row label="Reset app preferences" hint="Theme, font sizes and editor options go back to their defaults. Project settings stay." keys="defaults">
+                <ConfirmButton label="Reset" onConfirm={() => { prefs.reset(); setSavedAt(Date.now()); }} />
+              </Row>
+            </Section>
+
+            <Section title="About">
+              <Row label="Version" keys="build">
+                <span className="mono muted">veeria 0.1.0</span>
+              </Row>
+              <Row label="Engine" hint="Inference runs through OpenCode (MIT licence). Thank you to its authors." keys="opencode licence credits">
+                <span className="mono muted">OpenCode</span>
+              </Row>
+              <Row label="Editor" hint="Monaco (MIT) and xterm.js (MIT)." keys="licence credits">
+                <span className="mono muted">Monaco, xterm.js</span>
+              </Row>
+            </Section>
+            <p className="muted vx-set-none">No settings match “{q}”.</p>
+          </div>
+        </Query.Provider>
       </div>
     </div>
+  );
+}
+
+function Stepper({ value, min, max, step = 1, onChange }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void }) {
+  const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+  return (
+    <div className="vx-stepper">
+      <button className="btn ghost icon sm" aria-label="Smaller" disabled={value <= min} onClick={() => onChange(clamp(value - step))}>−</button>
+      <span className="mono">{value}</span>
+      <button className="btn ghost icon sm" aria-label="Larger" disabled={value >= max} onClick={() => onChange(clamp(value + step))}>+</button>
+    </div>
+  );
+}
+
+function ConfirmButton({ label, onConfirm }: { label: string; onConfirm: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button className="btn sm" onClick={() => setAsking(true)}>{label}</button>;
+  return (
+    <span className="vx-confirm">
+      <span className="muted">Sure?</span>
+      <button className="btn sm" onClick={() => { setAsking(false); onConfirm(); }}>{label}</button>
+      <button className="btn ghost sm" onClick={() => setAsking(false)}>Cancel</button>
+    </span>
   );
 }
 
@@ -122,7 +219,9 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Row({ label, hint, keys, children }: { label: string; hint?: string; keys?: string; children: React.ReactNode }) {
+  const q = useContext(Query);
+  if (q && !`${label} ${hint ?? ''} ${keys ?? ''}`.toLowerCase().includes(q)) return null;
   return (
     <div className="vx-set-row">
       <div className="vx-set-label">
