@@ -14,7 +14,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 // The demo project has no node_modules, so semantic errors would be noise. Syntax errors still show.
 const ts = monaco.typescript;
 for (const d of [ts.typescriptDefaults, ts.javascriptDefaults]) {
-  d.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false });
+  d.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false, noSuggestionDiagnostics: true });
   d.setCompilerOptions({ target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX, allowNonTsExtensions: true, module: ts.ModuleKind.ESNext });
 }
 
