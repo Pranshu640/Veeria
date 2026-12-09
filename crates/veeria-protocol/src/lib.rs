@@ -297,6 +297,10 @@ wire! {
         pub model: String,
         /// Fast model for explanations and grading, "provider/model".
         pub fast_model: String,
+        /// Tried after OpenCode's free models when they are limited; only used when
+        /// that provider has a key (e.g. a free OpenRouter key).
+        #[serde(default = "default_fallbacks")]
+        pub fallback_models: Vec<String>,
     }
 
     pub struct FsEntry {
@@ -320,6 +324,14 @@ wire! {
     }
 }
 
+fn default_fallbacks() -> Vec<String> {
+    // OpenRouter free models with tool calling (checked 2026-12-09; recheck before beta).
+    vec![
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(),
+        "openrouter/google/gemma-4-31b-it:free".into(),
+    ]
+}
+
 impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
@@ -331,6 +343,7 @@ impl Default for ProjectSettings {
             check_command: None,
             model: "opencode/big-pickle".into(),
             fast_model: "opencode/deepseek-v4.1-flash-free".into(),
+            fallback_models: default_fallbacks(),
         }
     }
 }

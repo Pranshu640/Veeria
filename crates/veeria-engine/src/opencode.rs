@@ -413,3 +413,10 @@ pub fn is_limit_error(msg: &str) -> bool {
     .iter()
     .any(|k| m.contains(k))
 }
+
+/// OpenCode's anonymous free tier is one budget for all its free models: when it says
+/// "Free usage limit reached", switching to another opencode/* model does not help.
+pub fn is_provider_wide_limit(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("free usage limit") || m.contains("opencode go")
+}

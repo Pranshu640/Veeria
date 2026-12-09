@@ -177,7 +177,12 @@ model: string,
 /**
  * Fast model for explanations and grading, "provider/model".
  */
-fastModel: string, };
+fastModel: string, 
+/**
+ * Tried after OpenCode's free models when they are limited; only used when
+ * that provider has a key (e.g. a free OpenRouter key).
+ */
+fallbackModels: Array<string>, };
 
 export type ProjectSettingsUpdate = { projectId: string, settings: ProjectSettings, };
 

@@ -81,6 +81,9 @@ struct State {
     counted_messages: HashSet<String>,
     reasoning_parts: HashSet<String>,
     coach_attempts: HashMap<Id, u32>,
+    /// Last OpenCode activity per thread (ms), for the stall watchdog.
+    last_activity: HashMap<Id, u64>,
+    watchdogs: HashSet<Id>,
 }
 
 fn now_ms() -> u64 {
@@ -349,9 +352,13 @@ impl Engine {
             .map(|g| g.lock().unwrap().settings.clone())
             .unwrap_or_default();
         let mut chain = vec![s.model.clone()];
-        for m in opencode::FREE_CHAIN {
-            if !chain.iter().any(|c| c == m) {
-                chain.push(m.to_string());
+        for m in opencode::FREE_CHAIN
+            .iter()
+            .map(|m| m.to_string())
+            .chain(s.fallback_models.iter().cloned())
+        {
+            if !chain.contains(&m) {
+                chain.push(m);
             }
         }
         chain
@@ -495,10 +502,80 @@ impl Engine {
             )
         };
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .last_activity
+            .insert(thread_id.into(), now_ms());
         client
             .prompt_async(&session, "veeria", &model, &prompt)
             .await?;
+        self.spawn_watchdog(thread_id);
         Ok(())
+    }
+
+    /// Free models sometimes stall without an error. If a working thread sees no
+    /// OpenCode activity for STALL_MS and is not waiting on the person, abort the
+    /// turn and continue on the next free model.
+    fn spawn_watchdog(&self, thread_id: &str) {
+        const STALL_MS: u64 = 90_000;
+        if !self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .watchdogs
+            .insert(thread_id.to_string())
+        {
+            return;
+        }
+        let e = self.clone();
+        let tid = thread_id.to_string();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let (status, waiting, idle_for) = {
+                    let mut st = e.0.st.lock().unwrap();
+                    let Some(status) = st.threads.get(&tid).map(|t| t.thread.status) else {
+                        return;
+                    };
+                    if status == ThreadStatus::Idle {
+                        st.watchdogs.remove(&tid);
+                        return;
+                    }
+                    let waiting = st
+                        .waits
+                        .keys()
+                        .any(|w| e.wait_thread(&st, w).as_deref() == Some(tid.as_str()));
+                    let last = st.last_activity.get(&tid).copied().unwrap_or(0);
+                    (status, waiting, now_ms().saturating_sub(last))
+                };
+                if status != ThreadStatus::Working || waiting || idle_for < STALL_MS {
+                    continue;
+                }
+                let Ok(pid) = e.thread_project(&tid) else {
+                    return;
+                };
+                let session =
+                    e.0.st
+                        .lock()
+                        .unwrap()
+                        .threads
+                        .get(&tid)
+                        .and_then(|t| t.session.clone());
+                if let (Some(s), Ok(c)) = (session, e.client(&pid)) {
+                    let _ = c.abort(&s).await;
+                }
+                e.0.st
+                    .lock()
+                    .unwrap()
+                    .last_activity
+                    .insert(tid.clone(), now_ms());
+                e.on_agent_error(&tid, "model unavailable: no response for 90 s")
+                    .await;
+            }
+        });
     }
 
     pub async fn cancel(&self, thread_id: &str) -> Result<()> {
@@ -1624,6 +1701,12 @@ impl Engine {
             .get(session)
             .cloned();
         let Some(thread_id) = thread_id else { return };
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .last_activity
+            .insert(thread_id.clone(), now_ms());
         match ty {
             "message.part.delta" => {
                 if props["field"] != "text" {
@@ -1728,6 +1811,24 @@ impl Engine {
                 self.on_agent_error(&thread_id, &msg).await;
             }
             "session.status" => {
+                // OpenCode retries provider errors on its own; a limit error will not clear soon.
+                if props["status"]["type"] == "retry" {
+                    let m = props["status"]["message"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    if opencode::is_limit_error(&m) {
+                        let session = session.to_string();
+                        if let Ok(c) = self
+                            .thread_project(&thread_id)
+                            .and_then(|p| self.client(&p))
+                        {
+                            let _ = c.abort(&session).await;
+                        }
+                        self.on_agent_error(&thread_id, &m).await;
+                        return;
+                    }
+                }
                 if props["status"]["type"] == "busy" {
                     self.status(
                         &thread_id,
@@ -1777,34 +1878,72 @@ impl Engine {
         let Ok(pid) = self.thread_project(thread_id) else {
             return;
         };
+        let Ok(client) = self.client(&pid) else {
+            return;
+        };
         let chain = self.model_chain(&pid);
-        let (retry, provider) = {
+        // Only providers OpenCode can actually use (keys set, or zero-setup).
+        let configured: HashSet<String> = client
+            .providers()
+            .await
+            .ok()
+            .and_then(|v| {
+                v["providers"].as_array().map(|ps| {
+                    ps.iter()
+                        .filter_map(|p| p["id"].as_str().map(String::from))
+                        .collect()
+                })
+            })
+            .unwrap_or_else(|| ["opencode".to_string()].into_iter().collect());
+        // "Free usage limit reached" covers every OpenCode free model at once.
+        let whole_provider = opencode::is_provider_wide_limit(msg);
+        let (retry, failed) = {
             let mut st = self.0.st.lock().unwrap();
             let Some(t) = st.threads.get_mut(thread_id) else {
                 return;
             };
             let failed = chain[t.model_idx.min(chain.len() - 1)].clone();
-            t.model_idx += 1;
-            let next = chain.get(t.model_idx).cloned();
-            (
-                next.zip(t.last_prompt.clone()).zip(t.session.clone()),
-                failed,
-            )
+            let failed_provider = ModelRef::parse(&failed).provider;
+            let mut next = None;
+            for (i, m) in chain.iter().enumerate().skip(t.model_idx + 1) {
+                let p = ModelRef::parse(m).provider;
+                if !configured.contains(&p) || (whole_provider && p == failed_provider) {
+                    continue;
+                }
+                t.model_idx = i;
+                next = Some(m.clone());
+                break;
+            }
+            if next.is_none() {
+                t.model_idx = chain.len();
+            }
+            (next.zip(t.session.clone()), failed)
+        };
+        let provider = if whole_provider {
+            ModelRef::parse(&failed).provider
+        } else {
+            failed.clone()
         };
         self.emit(ServerEvent::ProviderLimited {
             provider: provider.clone(),
             reset_at: now_ms() + 3_600_000,
         });
         match retry {
-            Some(((model, prompt), session)) => {
-                if let Ok(c) = self.client(&pid) {
-                    let _ = c.prompt_async(&session, "veeria", &ModelRef::parse(&model), &prompt).await;
-                }
+            Some((model, session)) => {
+                let text = format!("[veeria] The previous model ({failed}) stopped responding or hit its limit. Continue the task from where it left off.");
+                let _ = client
+                    .prompt_async(&session, "veeria", &ModelRef::parse(&model), &text)
+                    .await;
             }
-            None => self.emit(ServerEvent::AgentError {
-                thread_id: thread_id.into(),
-                message: format!("Every free model is limited right now ({msg}). Add an OpenRouter or Groq key, or try again later."),
-            }),
+            None => {
+                self.emit(ServerEvent::AgentError {
+                    thread_id: thread_id.into(),
+                    message: format!(
+                        "Every free model is limited right now ({msg}). Add a free OpenRouter or Groq key in Models, or try again later."
+                    ),
+                });
+                self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+            }
         }
     }
 }
