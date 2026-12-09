@@ -4,7 +4,7 @@ import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
 import { SearchPanel } from '../search/SearchPanel';
-import { Explorer } from './Explorer';
+import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
 import { useGit } from '../git/git';
 
@@ -149,7 +149,7 @@ export function Tabs() {
     <div className="vx-tabs" role="tablist">
       {tabs.map((t) => (
         <div key={t} role="tab" aria-selected={t === active} className={`vx-tab ${t === active ? 'on' : ''}`} onClick={() => useStore.setState({ active: t })}>
-          <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : t.startsWith(DIFF_PREFIX) ? 'changes' : 'files'} size={13} />
+          {t === FLOW_TAB || t === SETTINGS_TAB || t.startsWith(DIFF_PREFIX) ? <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : 'changes'} size={13} /> : <Icon name={fileIcon(t).icon} size={13} color={fileIcon(t).color} />}
           <span>{t === FLOW_TAB ? 'Flow view' : t === SETTINGS_TAB ? 'Settings' : t.startsWith(DIFF_PREFIX) ? `${t.split('/').pop()} (diff)` : t.split('/').pop()}</span>
           {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
           <button

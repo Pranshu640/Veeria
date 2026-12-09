@@ -11,6 +11,13 @@ type Tab = { key: number; title: string };
 
 // One listener for all terminals; each terminal registers its pty id here.
 const sinks = new Map<number, (ev: PtyEvent) => void>();
+// Text to type into the visible terminal ("Open in terminal" from the explorer), kept until a shell is ready.
+let pending: string | null = null;
+let typeIntoVisible: ((s: string) => boolean) | null = null;
+window.addEventListener('vx-terminal-run', (e) => {
+  const s = (e as CustomEvent<string>).detail;
+  if (!typeIntoVisible?.(s)) pending = s;
+});
 let listening = false;
 async function listenPty() {
   if (listening || !isTauri) return;
@@ -116,6 +123,8 @@ function Term({ visible, onTitle }: { visible: boolean; onTitle: (t: string) => 
   const pty = useRef<number | null>(null);
   const theme = useStore((s) => s.theme);
   const root = useStore((s) => s.project?.rootPath);
+  const shown = useRef(visible);
+  shown.current = visible;
 
   useEffect(() => {
     const t = new XTerm({
@@ -149,6 +158,7 @@ function Term({ visible, onTitle }: { visible: boolean; onTitle: (t: string) => 
           if (ev.exit) { t.writeln('\r\n\x1b[2m[process exited]\x1b[0m'); pty.current = null; }
         });
         t.onData((d) => { if (pty.current != null) void invoke('pty_write', { id: pty.current, data: d }); });
+        if (pending && shown.current) { void invoke('pty_write', { id, data: pending }); pending = null; }
         t.onResize(({ cols, rows }) => { if (pty.current != null) void invoke('pty_resize', { id: pty.current, cols, rows }); });
       })().catch((err) => t.writeln(`\x1b[31mCouldn't start a shell: ${String(err)}\x1b[0m`));
     }
@@ -167,6 +177,7 @@ function Term({ visible, onTitle }: { visible: boolean; onTitle: (t: string) => 
   }, [theme]);
   useEffect(() => {
     if (!visible) return;
+    typeIntoVisible = (s) => { if (pty.current == null) return false; void invoke('pty_write', { id: pty.current, data: s }); return true; };
     requestAnimationFrame(() => { try { fit.current?.fit(); } catch { /* */ } term.current?.focus(); });
   }, [visible]);
 
