@@ -52,6 +52,7 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "veeria");
+    cmd.env_remove("VEERIA_OPENCODE_BIN");
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -59,24 +60,54 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
     let id = ptys.next.fetch_add(1, Ordering::Relaxed) + 1;
     ptys.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child });
 
+    // Reader thread: raw bytes into a channel. Emitter thread: coalesces whatever arrived in the
+    // last few milliseconds into one event, so a flood (`yes`, a big build log) costs the window a
+    // few dozen events a second instead of thousands.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
-        // Bytes of a UTF-8 character split across two reads wait here for the rest.
-        let mut carry: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    carry.extend_from_slice(&buf[..n]);
-                    let valid = match std::str::from_utf8(&carry) {
-                        Ok(_) => carry.len(),
-                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                        Err(_) => carry.len(), // invalid bytes: pass them through lossily
-                    };
-                    let data = String::from_utf8_lossy(&carry[..valid]).into_owned();
-                    carry.drain(..valid);
-                    let _ = app.emit("veeria://pty", PtyEvent { id, data: Some(data), exit: None });
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
                 }
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        const MAX_BATCH: usize = 256 * 1024;
+        const WINDOW: Duration = Duration::from_millis(8);
+        // Bytes of a UTF-8 character split across two reads wait here for the rest.
+        let mut carry: Vec<u8> = Vec::new();
+        let mut open = true;
+        while open {
+            match rx.recv() {
+                Ok(chunk) => carry.extend_from_slice(&chunk),
+                Err(_) => break,
+            }
+            let deadline = Instant::now() + WINDOW;
+            while carry.len() < MAX_BATCH {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(chunk) => carry.extend_from_slice(&chunk),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => { open = false; break; }
+                }
+            }
+            let valid = match std::str::from_utf8(&carry) {
+                Ok(_) => carry.len(),
+                Err(e) if e.error_len().is_none() && open => e.valid_up_to(),
+                Err(_) => carry.len(), // invalid bytes, or the end: pass them through lossily
+            };
+            if valid > 0 {
+                let data = String::from_utf8_lossy(&carry[..valid]).into_owned();
+                carry.drain(..valid);
+                let _ = app.emit("veeria://pty", PtyEvent { id, data: Some(data), exit: None });
             }
         }
         let _ = app.emit("veeria://pty", PtyEvent { id, data: None, exit: Some(true) });
@@ -107,4 +138,38 @@ pub fn pty_close(ptys: State<'_, Ptys>, id: u32) -> Result<(), String> {
         let _ = sess.child.kill();
     }
     Ok(())
+}
+
+/// macOS apps started from the Dock get launchd's bare PATH, so node, cargo and python are missing
+/// for everything veeria spawns (OpenCode, git, checks). Ask the user's login shell once at start.
+pub fn adopt_login_path() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let shell = default_shell();
+    let child = std::process::Command::new(&shell)
+        .args(["-ilc", "printf '__VEERIA_PATH__%s' \"$PATH\""])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return };
+    // A slow or interactive shell profile must not hold up the window: give it three seconds.
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < std::time::Duration::from_secs(3) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => { let _ = child.kill(); return; }
+        }
+    }
+    let out = child.wait_with_output();
+    if let Ok(out) = out {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(path) = text.rsplit("__VEERIA_PATH__").next().map(str::trim) {
+            if !path.is_empty() && path.contains('/') {
+                std::env::set_var("PATH", path);
+            }
+        }
+    }
 }

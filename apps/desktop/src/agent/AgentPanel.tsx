@@ -87,7 +87,12 @@ function EmptyThread() {
 function FeedRow({ item }: { item: FeedItem }) {
   switch (item.kind) {
     case 'user':
-      return <div className="vx-msg-user">{item.text}</div>;
+      return (
+        <div className="vx-msg-user">
+          {item.text}
+          {item.context && <div className="vx-msg-ctx">{item.context.map((c) => <span key={c} className="mono"><Icon name="code" size={11} /> {c}</span>)}</div>}
+        </div>
+      );
     case 'agent':
       if (!/[\p{L}\p{N}]/u.test(item.text)) return null; // nothing worth showing yet (a lone "." or whitespace)
       return (
@@ -356,14 +361,25 @@ function Composer() {
     el.style.height = 'auto';
     el.style.height = Math.min(160, el.scrollHeight) + 'px';
   }, [text]);
+  const atts = useStore((s) => s.attachments);
   const submit = () => {
-    if (!text.trim()) return;
+    if (!text.trim() && !atts.length) return;
     send(text);
     setText('');
   };
   return (
     <div className="vx-composer">
       <div className="vx-composer-box">
+        {atts.length > 0 && (
+          <div className="vx-attach">
+            {atts.map((a) => (
+              <span key={a.id} className="vx-attach-chip" title={a.text.slice(-600)}>
+                <Icon name="code" size={11} /> {a.label} <span className="muted">{a.text.split('\n').length} lines</span>
+                <button aria-label={`Remove ${a.label}`} onClick={() => useStore.getState().detach(a.id)}><Icon name="close" size={10} /></button>
+              </span>
+            ))}
+          </div>
+        )}
         <label htmlFor="vx-cmp" className="sr-only">Message lumi</label>
         <textarea
           id="vx-cmp"
@@ -386,7 +402,7 @@ function Composer() {
           </div>
           <span className="mono muted" style={{ fontSize: 11.5 }}>@ file&nbsp;&nbsp;/ command</span>
           <span style={{ flex: 1 }} />
-          <button className="btn primary icon sm" aria-label="Send" disabled={!text.trim()} onClick={submit}>
+          <button className="btn primary icon sm" aria-label="Send" disabled={!text.trim() && !atts.length} onClick={submit}>
             <Icon name="send" size={14} />
           </button>
         </div>
