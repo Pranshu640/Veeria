@@ -107,16 +107,148 @@ pub struct Spawned {
 }
 
 /// Starts `opencode serve` for a project and waits until it is healthy.
+/// Where an OpenCode run may write. veeria runs OpenCode as inference only: its
+/// data, state and config homes point into a throwaway directory that veeria
+/// deletes when the run ends (and on the next start, after a crash), so no
+/// sessions, messages or keys outlive the run and the person's own OpenCode
+/// install is never touched. Only the package cache (OpenCode's own tool
+/// downloads, no user content) is kept, inside veeria's data dir.
+pub struct Isolation {
+    pub runtime: PathBuf,
+    pub cache: PathBuf,
+}
+
+impl Isolation {
+    /// Creates a fresh runtime dir under `data_dir/runtime`, wiping any left by
+    /// earlier runs of this process id or by runs that crashed.
+    pub fn new(data_dir: &Path) -> Result<Isolation> {
+        let base = data_dir.join("runtime");
+        let runtime = base.join(format!("{}-{}", std::process::id(), &random_token()[..8]));
+        for d in ["data", "state", "config", "tmp"] {
+            std::fs::create_dir_all(runtime.join(d))?;
+        }
+        let cache = data_dir.join("cache").join("opencode");
+        std::fs::create_dir_all(&cache)?;
+        Ok(Isolation { runtime, cache })
+    }
+
+    /// Removes runtime dirs of processes that are gone (call at engine start).
+    pub fn sweep(data_dir: &Path) {
+        let base = data_dir.join("runtime");
+        let Ok(rd) = std::fs::read_dir(&base) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let pid: Option<u32> = name.split('-').next().and_then(|p| p.parse().ok());
+            let alive = pid.is_some_and(|p| p == std::process::id() || process_alive(p));
+            if !alive {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+
+    fn apply(&self, cmd: &mut Command) {
+        cmd.env("XDG_DATA_HOME", self.runtime.join("data"))
+            .env("XDG_STATE_HOME", self.runtime.join("state"))
+            .env("XDG_CONFIG_HOME", self.runtime.join("config"))
+            .env("XDG_CACHE_HOME", &self.cache)
+            .env("npm_config_cache", self.cache.join("npm"))
+            .env("TMPDIR", self.runtime.join("tmp"))
+            // veeria decides the agent's rules: ignore the person's global and project
+            // OpenCode config, Claude Code files and external skills.
+            .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
+            .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
+            .env("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1")
+            .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+            .env_remove("OPENCODE_CONFIG")
+            .env_remove("OPENCODE_CONFIG_CONTENT");
+    }
+}
+
+impl Isolation {
+    /// OpenCode's own log for this run (it writes one even when stderr is quiet).
+    fn log_file(&self) -> Option<PathBuf> {
+        let dir = self.runtime.join("data").join("opencode").join("log");
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
+            .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+            .map(|e| e.path())
+    }
+
+    /// Current end of OpenCode's log, to read new lines from later.
+    pub fn log_offset(&self) -> u64 {
+        self.log_file()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    /// Provider errors OpenCode logged for `session` after `offset`. Some
+    /// providers (OpenCode's free tier among them) fail a stream without telling
+    /// the API client, so this is the only place the reason shows up.
+    pub fn stream_errors(&self, session: &str, offset: &mut u64) -> Vec<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Some(path) = self.log_file() else { return vec![] };
+        let Ok(mut f) = std::fs::File::open(&path) else { return vec![] };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < *offset {
+            *offset = 0; // rotated
+        }
+        let mut buf = String::new();
+        if f.seek(SeekFrom::Start(*offset)).is_err() || f.read_to_string(&mut buf).is_err() {
+            return vec![];
+        }
+        *offset = len;
+        let needle = format!("session.id={session}");
+        buf.lines()
+            .filter(|l| l.contains("level=ERROR") && l.contains(&needle))
+            .filter_map(|l| {
+                let i = l.find("error.error=\"")? + "error.error=\"".len();
+                let rest = &l[i..];
+                Some(rest[..rest.find('"').unwrap_or(rest.len())].to_string())
+            })
+            .collect()
+    }
+}
+
+impl Drop for Isolation {
+    fn drop(&mut self) {
+        if std::env::var_os("VEERIA_KEEP_OPENCODE_RUNTIME").is_some() {
+            return; // debugging only
+        }
+        let _ = std::fs::remove_dir_all(&self.runtime);
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+        || std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
 pub async fn spawn(
     bin: &Path,
     project_root: &Path,
     config_dir: &Path,
     bridge_url: &str,
     bridge_token: &str,
+    iso: &Isolation,
+    auth_json: &str,
 ) -> Result<Spawned> {
     let port = free_port()?;
     let password = random_token();
-    let mut child = Command::new(bin)
+    let log = std::fs::File::create(iso.runtime.join("opencode.log"))?;
+    let mut cmd = Command::new(bin);
+    iso.apply(&mut cmd);
+    // Provider keys come from veeria's own store, per run, never from a file OpenCode keeps.
+    cmd.env("OPENCODE_AUTH_CONTENT", auth_json);
+    let mut child = cmd
         .args([
             "serve",
             "--port",
@@ -131,21 +263,36 @@ pub async fn spawn(
         .env("VEERIA_BRIDGE_TOKEN", bridge_token)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::from(log))
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("starting {}", bin.display()))?;
     let client = Client::new(format!("http://127.0.0.1:{port}"), password);
     for _ in 0..150 {
         if let Ok(Some(status)) = child.try_wait() {
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                use tokio::io::AsyncReadExt;
-                let _ = e.read_to_string(&mut err).await;
-            }
-            bail!("opencode exited early ({status}): {}", err.trim());
+            let err = std::fs::read_to_string(iso.runtime.join("opencode.log")).unwrap_or_default();
+            let tail: String = err.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            bail!("opencode exited early ({status}): {}", tail.trim());
         }
         if client.health().await.is_ok() {
+            // OpenCode installs @opencode-ai/plugin (needed by veeria's tools) into
+            // the config dir on its first start. A prompt sent before that finishes
+            // hangs while loading the tools, and cancelling it breaks the run.
+            let plugin = config_dir.join("node_modules/@opencode-ai/plugin/package.json");
+            // Any project-scoped request boots the instance, which starts the install.
+            let _ = client.providers().await;
+            for _ in 0..600 {
+                if plugin.exists() {
+                    break;
+                }
+                if let Ok(Some(status)) = child.try_wait() {
+                    bail!("opencode exited while installing its plugin package ({status})");
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if !plugin.exists() {
+                bail!("OpenCode did not install @opencode-ai/plugin within 2 minutes (is the npm registry reachable?)");
+            }
             return Ok(Spawned { child, client });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -327,6 +474,15 @@ impl Client {
     pub async fn messages(&self, session: &str) -> Result<Value> {
         self.json(self.req(reqwest::Method::GET, &format!("/session/{session}/message")))
             .await
+    }
+
+    /// Removes a session from OpenCode's (throwaway) store.
+    pub async fn delete_session(&self, session: &str) -> Result<()> {
+        self.req(reqwest::Method::DELETE, &format!("/session/{session}"))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
     }
 
     pub async fn abort(&self, session: &str) -> Result<()> {
