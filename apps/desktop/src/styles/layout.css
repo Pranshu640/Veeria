@@ -453,3 +453,4 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-term-pane:hover .vx-term-pane-x { opacity: 1; }
 .vx-term-rename { width: 90px; height: 18px; padding: 0 4px; border: 1px solid var(--text-3); border-radius: 3px; background: var(--card); font: inherit; font-size: 12px; color: var(--text); outline: 0; }
 .vx-term-ask { font-size: 12px; gap: 4px; }
+.vx-palette-kbd { flex: none; font-size: 11px; margin-left: 8px; }

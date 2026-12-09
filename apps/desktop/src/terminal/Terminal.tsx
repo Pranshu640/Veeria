@@ -105,13 +105,11 @@ export function TerminalPanel() {
     (document.getElementById('vx-cmp') as HTMLTextAreaElement | null)?.focus();
   };
 
-  // ⌃⇧` opens another terminal, as in VS Code.
+  // ⌃⇧` (the terminal.new command) opens another terminal, as in VS Code.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && (e.code === 'Backquote' || e.key === '~')) { e.preventDefault(); useStore.getState().setTerm(true); add(); }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    const on = () => add();
+    window.addEventListener('vx-terminal-new', on);
+    return () => window.removeEventListener('vx-terminal-new', on);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cur = tabs.find((t) => t.key === active) ?? tabs[0];

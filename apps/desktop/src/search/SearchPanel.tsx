@@ -56,6 +56,13 @@ export function SearchPanel() {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [showRepl, setShowRepl] = useState(false);
   const [repl, setRepl] = useState('');
+  useEffect(() => {
+    // Replace in files (⌘⇧H) may open this panel and ask for the replace row in one go.
+    const on = () => { sessionStorage.removeItem('vx-search-replace'); setShowRepl(true); };
+    if (sessionStorage.getItem('vx-search-replace')) on();
+    window.addEventListener('vx-search-replace', on);
+    return () => window.removeEventListener('vx-search-replace', on);
+  }, []);
   const [confirmAll, setConfirmAll] = useState(false);
   const [gen, setGen] = useState(0);
   const [note, setNote] = useState<string | null>(null);
