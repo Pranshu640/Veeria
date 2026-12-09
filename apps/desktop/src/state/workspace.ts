@@ -49,16 +49,18 @@ export function forgetProject(path: string) {
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let restoring = false;
+/** The project whose workspace has been put back; nothing is saved for a project before that. */
+let ready: string | null = null;
 
 export function saveWorkspaceSoon() {
-  if (restoring) return;
+  if (restoring || !ready || ready !== useStore.getState().project?.rootPath) return;
   clearTimeout(timer);
   timer = setTimeout(saveWorkspace, 400);
 }
 
 export function saveWorkspace() {
   const s = useStore.getState();
-  if (!s.project) return;
+  if (!s.project || ready !== s.project.rootPath || s.opening) return;
   const groups = s.groups.map((g, i) => (i === s.focus ? { tabs: s.tabs, active: s.active, preview: s.preview, pinned: s.pinned } : g));
   const open = new Set(groups.flatMap((g) => g.tabs));
   const views: Workspace['views'] = {};
@@ -73,6 +75,8 @@ export function saveWorkspace() {
 export function restoreWorkspace() {
   const s = useStore.getState();
   if (!s.project) return;
+  clearTimeout(timer);
+  ready = s.project.rootPath;
   let ws: Workspace;
   try {
     ws = JSON.parse(localStorage.getItem(wsKey(s.project.rootPath)) ?? 'null') as Workspace;
@@ -111,6 +115,7 @@ export function restoreWorkspace() {
 export function wireWorkspace() {
   let prev = useStore.getState();
   useStore.subscribe((s) => {
+    if (s.opening && !prev.opening) { clearTimeout(timer); ready = null; }
     if (s.project && (s.groups !== prev.groups || s.focus !== prev.focus || s.panel !== prev.panel || s.agentOpen !== prev.agentOpen || s.termOpen !== prev.termOpen || s.closed !== prev.closed)) saveWorkspaceSoon();
     prev = s;
   });

@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useStore, FLOW_TAB, SETTINGS_TAB } from '../state/store';
-import { toggleTheme } from '../state/prefs';
+import { useStore } from '../state/store';
+import { COMMANDS, keysOf, showChord, recentCommands, runCommand } from '../commands/registry';
 import { openFolder, recentProjects } from '../state/workspace';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { symbolsOf } from './symbols';
 
-interface Item { id: string; group: string; label: string; hint?: string; icon: IconName; iconColor?: string; run: () => void; score?: number }
+interface Item { id: string; group: string; label: string; hint?: string; keys?: string; icon: IconName; iconColor?: string; run: () => void; score?: number }
 
 // Prefixes, as in most editors: none = files, ">" commands, "@" symbols here, "#" symbols everywhere, ":" line.
 const MODES: { p: string; label: string }[] = [
@@ -64,27 +64,21 @@ export function CommandPalette() {
     };
 
     if (mode === '>') {
-      const cmds: Item[] = [
-        { id: 'c-explain', group: 'Commands', label: 'Explain this function', hint: 'lumi', icon: 'ask', run: () => { close(); st.send('Explain the function under my cursor'); } },
-        { id: 'c-tour', group: 'Commands', label: 'Start codebase walkthrough', hint: 'lumi', icon: 'play', run: () => { close(); st.send('How does this project start?'); } },
-        { id: 'c-model', group: 'Commands', label: 'Change model', hint: 'provider : model', icon: 'models', run: () => { close(); st.setPicker(true); } },
-        { id: 'c-term', group: 'Commands', label: 'Toggle terminal', hint: '⌃`', icon: 'code', run: () => { close(); st.setTerm(!st.termOpen); } },
-        { id: 'c-settings', group: 'Commands', label: 'Open settings', hint: '⌘,', icon: 'settings', run: () => { close(); st.open(SETTINGS_TAB); } },
-        { id: 'c-search', group: 'Commands', label: 'Search in files', hint: '⌘⇧F', icon: 'search', run: () => { close(); st.setPanel('search'); } },
-        { id: 'c-scm', group: 'Commands', label: 'Source control', hint: 'commit, branches', icon: 'branch', run: () => { close(); st.setPanel('changes'); } },
-        { id: 'c-flow', group: 'Commands', label: 'Open Flow view', icon: 'flow', run: () => { close(); st.open(FLOW_TAB); } },
-        { id: 'c-save', group: 'Commands', label: 'Save file', hint: '⌘S', icon: 'files', run: () => { close(); if (st.active) void st.saveFile(st.active); } },
-        { id: 'c-close', group: 'Commands', label: 'Close tab', hint: '⌘W', icon: 'close', run: () => { close(); if (st.active) st.closeTab(st.active); } },
-        { id: 'c-theme', group: 'Commands', label: `Switch to ${st.theme === 'light' ? 'dark' : 'light'} theme`, icon: st.theme === 'light' ? 'moon' : 'sun', run: () => { close(); toggleTheme(); } },
-        { id: 'c-coach', group: 'Commands', label: st.thread.mode === 'coach' ? 'Switch to Review mode' : 'Switch to Coach mode', hint: st.thread.mode === 'coach' ? 'lumi writes' : 'you write, lumi checks', icon: 'coach', run: () => { close(); st.setMode(st.thread.mode === 'coach' ? 'review' : 'coach'); } },
-        { id: 'c-agent', group: 'Commands', label: 'Toggle agent panel', hint: '⌘J', icon: 'grip', run: () => { close(); st.toggleAgent(); } },
-        { id: 'c-reload', group: 'Commands', label: 'Reload file tree', icon: 'undo', run: () => { close(); void st.loadTree(); } },
-        { id: 'c-split', group: 'Commands', label: 'Split editor right', hint: '⌘\\', icon: 'split', run: () => { close(); st.splitRight(); } },
-        { id: 'c-reopen', group: 'Commands', label: 'Reopen closed tab', hint: '⌘⇧T', icon: 'undo', run: () => { close(); st.reopenClosed(); } },
-        { id: 'c-closeall', group: 'Commands', label: 'Close all tabs', icon: 'close', run: () => { close(); st.closeTabs('all'); } },
-        ...(st.core ? [{ id: 'c-open', group: 'Commands', label: 'Open folder…', hint: '⌘O', icon: 'folder' as const, run: () => { close(); void openFolder(); } }] : []),
-        ...recentProjects().filter((r) => r.path !== st.project?.rootPath).map((r) => ({ id: `c-recent-${r.path}`, group: 'Commands', label: `Open recent: ${r.name}`, hint: r.path, icon: 'folder' as const, run: () => { close(); void openFolder(r.path); } })),
-      ];
+      const recentIds = recentCommands();
+      const cmds: Item[] = COMMANDS.filter((c) => c.palette !== false && (!c.when || c.when())).map((c) => ({
+        id: c.id,
+        group: !text && recentIds.includes(c.id) ? 'Recently used' : c.category === 'lumi' ? 'lumi' : 'Commands',
+        label: c.title,
+        hint: c.hint,
+        keys: keysOf(c)[0] ? showChord(keysOf(c)[0]) : undefined,
+        icon: c.icon ?? 'chev',
+        run: () => { close(); runCommand(c.id, 'palette'); },
+      }));
+      cmds.push(...recentProjects().filter((r) => r.path !== st.project?.rootPath && st.core).map((r) => ({ id: `c-recent-${r.path}`, group: 'Commands', label: `Open recent: ${r.name}`, hint: r.path, icon: 'folder' as const, run: () => { close(); void openFolder(r.path); } })));
+      if (!text) cmds.sort((x, y) => {
+        const rx = recentIds.indexOf(x.id), ry = recentIds.indexOf(y.id);
+        return (rx < 0 ? 99 : rx) - (ry < 0 ? 99 : ry);
+      });
       return rank(cmds);
     }
 
@@ -165,6 +159,7 @@ export function CommandPalette() {
                     <Icon name={i.icon} size={14} color={i.iconColor ?? 'var(--text-3)'} />
                     <span>{i.label}</span>
                     {i.hint && <span className="mono muted vx-ellipsis" style={{ marginLeft: 'auto', fontSize: 11.5 }}>{i.hint}</span>}
+                    {i.keys && <kbd className="vx-palette-kbd" style={i.hint ? undefined : { marginLeft: 'auto' }}>{i.keys}</kbd>}
                   </div>
                 );
               })}
