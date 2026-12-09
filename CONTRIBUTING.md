@@ -43,6 +43,7 @@ other contributes commits to the same branch.
 ### Priorities and milestones
 
 - `P0` blocks daily use, `P1` is needed for v1, `P2` is after v1.
+- `M0 Foundation`: what was built on 2026-12-09 before the tracker existed (backfilled).
 - `M1 Real IDE`: veeria works as a day-to-day editor (terminal, files, search, settings, its own storage).
 - `M2 Full loop`: every screen in the spec works (history, Learn, walkthrough, questions, onboarding).
 - `M3 Ship`: a signed app anyone can install (bundled OpenCode, keychain, packaging, GitHub, CI, name).
