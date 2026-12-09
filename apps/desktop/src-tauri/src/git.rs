@@ -1,0 +1,161 @@
+//! Source control for the open project: status, the HEAD version of a file, stage, unstage,
+//! commit and recent history, by running the user's git in the project folder.
+
+use serde::Serialize;
+use std::process::Command;
+
+fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("git is not available: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { err })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFile {
+    path: String,
+    /// Staged state letter (M, A, D, R, ? ...) or ' '.
+    index: String,
+    /// Working tree state letter or ' '.
+    worktree: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatus {
+    branch: String,
+    upstream: Option<String>,
+    ahead: u32,
+    behind: u32,
+    files: Vec<GitFile>,
+}
+
+#[tauri::command]
+pub async fn git_status(cwd: String) -> Result<GitStatus, String> {
+    let raw = git(&cwd, &["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"])?;
+    let mut parts = raw.split('\0').filter(|s| !s.is_empty()).peekable();
+    let mut st = GitStatus { branch: String::new(), upstream: None, ahead: 0, behind: 0, files: vec![] };
+    if let Some(head) = parts.peek().filter(|h| h.starts_with("## ")).map(|h| h[3..].to_string()) {
+        parts.next();
+        // "main...origin/main [ahead 1, behind 2]" or "No commits yet on main"
+        let (names, counts) = head.split_once(" [").map(|(a, b)| (a.to_string(), b.trim_end_matches(']').to_string())).unwrap_or((head.clone(), String::new()));
+        let names = names.trim_start_matches("No commits yet on ").to_string();
+        match names.split_once("...") {
+            Some((b, u)) => { st.branch = b.into(); st.upstream = Some(u.into()); }
+            None => st.branch = names,
+        }
+        for c in counts.split(", ") {
+            if let Some(n) = c.strip_prefix("ahead ") { st.ahead = n.parse().unwrap_or(0); }
+            if let Some(n) = c.strip_prefix("behind ") { st.behind = n.parse().unwrap_or(0); }
+        }
+    }
+    while let Some(entry) = parts.next() {
+        if entry.len() < 4 { continue; }
+        let (x, y, path) = (&entry[0..1], &entry[1..2], entry[3..].to_string());
+        let from = if x == "R" || x == "C" { parts.next().map(String::from) } else { None };
+        st.files.push(GitFile { path, index: x.into(), worktree: y.into(), from });
+    }
+    Ok(st)
+}
+
+/// The file as committed in HEAD; empty when it is new.
+#[tauri::command]
+pub async fn git_head_text(cwd: String, path: String) -> Result<String, String> {
+    Ok(git(&cwd, &["show", &format!("HEAD:{path}")]).unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    let mut args = vec!["add", "-A", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git(&cwd, &args).map(|_| ())
+}
+
+#[tauri::command]
+pub async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    let mut args = vec!["reset", "-q", "HEAD", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    // A repository with no commits has no HEAD to reset to.
+    git(&cwd, &args).or_else(|_| {
+        let mut a = vec!["rm", "--cached", "-q", "-r", "--"];
+        a.extend(paths.iter().map(String::as_str));
+        git(&cwd, &a)
+    }).map(|_| ())
+}
+
+#[tauri::command]
+pub async fn git_commit(cwd: String, message: String, all: bool) -> Result<String, String> {
+    if message.trim().is_empty() {
+        return Err("Write a commit message first.".into());
+    }
+    if all {
+        git(&cwd, &["add", "-A"])?;
+    }
+    git(&cwd, &["commit", "-q", "-m", &message])?;
+    git(&cwd, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    hash: String,
+    subject: String,
+    author: String,
+    /// Unix seconds.
+    at: i64,
+}
+
+#[tauri::command]
+pub async fn git_log(cwd: String, limit: u32) -> Result<Vec<GitCommit>, String> {
+    let raw = match git(&cwd, &["log", &format!("-n{}", limit.clamp(1, 500)), "--format=%h%x1f%s%x1f%an%x1f%at%x1e"]) {
+        Ok(r) => r,
+        Err(e) if e.contains("does not have any commits") => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    Ok(raw
+        .split('\x1e')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim().split('\x1f').collect();
+            (f.len() == 4).then(|| GitCommit { hash: f[0].into(), subject: f[1].into(), author: f[2].into(), at: f[3].parse().unwrap_or(0) })
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranch {
+    name: String,
+    current: bool,
+}
+
+#[tauri::command]
+pub async fn git_branches(cwd: String) -> Result<Vec<GitBranch>, String> {
+    let raw = git(&cwd, &["branch", "--format=%(HEAD)%(refname:short)"])?;
+    Ok(raw
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| GitBranch { current: l.starts_with('*'), name: l[1..].trim().to_string() })
+        .collect())
+}
+
+/// Switches branch; with create, makes it from the current commit first. Git refuses when
+/// uncommitted changes would be overwritten, and that message is returned as is.
+#[tauri::command]
+pub async fn git_checkout(cwd: String, name: String, create: bool) -> Result<(), String> {
+    if create {
+        git(&cwd, &["switch", "-c", &name]).map(|_| ())
+    } else {
+        git(&cwd, &["switch", &name]).map(|_| ())
+    }
+}
