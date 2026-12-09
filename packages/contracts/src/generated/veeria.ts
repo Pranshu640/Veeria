@@ -17,6 +17,11 @@ export type ClarifyQuestion = { id: string, question: string, suggestions: Array
 export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, };
 
 /**
+ * Coach mode: let the agent write this step after all (becomes a normal review).
+ */
+export type CoachHandoff = { stepId: string, };
+
+/**
  * Coach mode: one hint for the line or block the person writes next.
  */
 export type CoachHint = { id: string, stepId: string, 
@@ -34,8 +39,6 @@ text: string, reason: string,
 ghost: string, symbol: string, };
 
 export type CoachNote = { line: number, text: string, severity: Severity, };
-
-export type CoachReveal = { hintId: string, };
 
 export type CoachSubmit = { stepId: string, text: string, };
 
@@ -92,6 +95,11 @@ tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, r
 
 export type HunkAsk = { hunkId: string, question: string, };
 
+/**
+ * One confirm for a routine function: accepts its pending routine hunks.
+ */
+export type HunkConfirmSymbol = { stepId: string, symbol: string, };
+
 export type HunkDecide = { hunkId: string, decision: HunkDecision, userText: string | null, reason: string | null, };
 
 export type HunkDecision = "pending" | "accepted" | "rejected" | "edited";
@@ -113,6 +121,10 @@ export type ModelInfo = { provider: string, model: string, name: string, free: b
  */
 role: string, };
 
+export type ModelsList = { projectId: string, };
+
+export type ModelsSetKey = { projectId: string, provider: string, key: string, };
+
 export type NodeKind = "function" | "method" | "component" | "route" | "class";
 
 export type NodeStatus = "added" | "review" | "planned" | "removed" | "modified" | "unchanged";
@@ -130,6 +142,12 @@ export type Privacy = "private" | "retained" | "may-train";
 export type Project = { id: string, name: string, rootPath: string, languages: Array<string>, branch: string, };
 
 export type ProjectOpen = { rootPath: string, };
+
+export type ProjectOpened = { project: Project, settings: ProjectSettings, 
+/**
+ * True when veeria ran `git init` because the folder was not a repository.
+ */
+gitInitialised: boolean, };
 
 export type ProjectSettings = { 
 /**
@@ -161,7 +179,7 @@ model: string,
  */
 fastModel: string, };
 
-export type ProjectSettingsUpdate = { rootPath: string, settings: ProjectSettings, };
+export type ProjectSettingsUpdate = { projectId: string, settings: ProjectSettings, };
 
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
 /**
@@ -183,6 +201,11 @@ export type Step = { id: string, planId: string, order: number, file: string, in
 export type StepApply = { stepId: string, };
 
 export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, };
+
+/**
+ * Switch one step between review and coach mode.
+ */
+export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
 

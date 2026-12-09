@@ -305,6 +305,13 @@ wire! {
         pub dir: bool,
     }
 
+    pub struct ProjectOpened {
+        pub project: Project,
+        pub settings: ProjectSettings,
+        /// True when veeria ran `git init` because the folder was not a repository.
+        pub git_initialised: bool,
+    }
+
     pub struct StepProposal {
         pub step: Step,
         pub hunks: Vec<Hunk>,
@@ -417,7 +424,7 @@ pub mod calls {
 
     wire! {
         pub struct ProjectOpen { pub root_path: String }
-        pub struct ProjectSettingsUpdate { pub root_path: String, pub settings: ProjectSettings }
+        pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
         pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode }
         pub struct ThreadCancel { pub thread_id: Id }
@@ -435,7 +442,14 @@ pub mod calls {
         pub struct HunkViewed { pub hunk_id: Id }
         pub struct StepApply { pub step_id: Id }
         pub struct CoachSubmit { pub step_id: Id, pub text: String }
-        pub struct CoachReveal { pub hint_id: Id }
+        /// Coach mode: let the agent write this step after all (becomes a normal review).
+        pub struct CoachHandoff { pub step_id: Id }
+        /// Switch one step between review and coach mode.
+        pub struct StepSetMode { pub step_id: Id, pub mode: ThreadMode }
+        /// One confirm for a routine function: accepts its pending routine hunks.
+        pub struct HunkConfirmSymbol { pub step_id: Id, pub symbol: String }
+        pub struct ModelsList { pub project_id: Id }
+        pub struct ModelsSetKey { pub project_id: Id, pub provider: String, pub key: String }
         pub struct QuestionsAnswer { pub set_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct CheckpointRewind { pub step_id: Id }
         pub struct GraphGet { pub scope: GraphScope, pub id: Id }

@@ -689,6 +689,64 @@ impl Gate {
         Ok(plan.clone())
     }
 
+    /// After a failed check: a new step for the same file, right after `step_id`.
+    pub fn add_fix_step(&mut self, step_id: &str, problem: &str) -> R<Step> {
+        let pid = self.step_plan.get(step_id).cloned().ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let plan = self.plans.get_mut(&pid).ok_or_else(|| GateError::NotFound(pid.clone()))?;
+        let pos = plan.steps.iter().position(|s| s.id == step_id).ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let base = plan.steps[pos].clone();
+        let fix = Step {
+            id: id("step"),
+            plan_id: pid.clone(),
+            order: 0,
+            file: base.file.clone(),
+            intent: format!("Fix the failed check: {}", problem.lines().next().unwrap_or(problem)),
+            why: "a check failed after the previous step".into(),
+            planned_symbols: vec![],
+            tier: Tier::Routine,
+            status: StepStatus::Planned,
+            mode: base.mode,
+        };
+        plan.steps.insert(pos + 1, fix.clone());
+        for (i, s) in plan.steps.iter_mut().enumerate() {
+            s.order = i as u32 + 1;
+        }
+        plan.status = PlanStatus::InProgress;
+        self.step_plan.insert(fix.id.clone(), pid);
+        self.step(&fix.id)
+    }
+
+    /// Files written by this step and every later applied step of its plan (for rewind).
+    pub fn rewind_targets(&mut self, step_id: &str) -> R<(Vec<String>, Vec<Id>)> {
+        let plan = self.plan_of_step(step_id)?.clone();
+        let pos = plan.steps.iter().position(|s| s.id == step_id).unwrap();
+        let later: Vec<&Step> = plan.steps[pos..].iter().filter(|s| s.status == StepStatus::Applied).collect();
+        let mut files: Vec<String> = later.iter().map(|s| s.file.clone()).collect();
+        files.sort();
+        files.dedup();
+        let ids: Vec<Id> = later.iter().map(|s| s.id.clone()).collect();
+        for sid in &ids {
+            self.step_mut(sid)?.status = StepStatus::Skipped;
+        }
+        if let Some(p) = self.plans.get_mut(&plan.id) {
+            p.status = PlanStatus::Abandoned;
+        }
+        for f in &files {
+            let text = self.read_file(f);
+            self.index.set_file(f, &text);
+        }
+        Ok((files, ids))
+    }
+
+    /// Switches a step between review and coach mode (from the composer).
+    pub fn set_step_mode(&mut self, step_id: &str, mode: ThreadMode) -> R<Step> {
+        self.step_mut(step_id)?.mode = mode;
+        if let Some(p) = self.proposals.get_mut(step_id) {
+            p.step.mode = mode;
+        }
+        self.step(step_id)
+    }
+
     /// What the agent hears back after a step: per function, what was accepted,
     /// rejected (with reason) or rewritten by the person (with their text).
     pub fn report(&self, step_id: &str, applied_text: &str) -> R<String> {
