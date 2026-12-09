@@ -237,3 +237,46 @@
 .vx-seg { flex-shrink: 0; }
 .vx-step-syms { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vx-tab-dot.unsaved { background: var(--text-3); }
+
+/* ---------- Model picker ---------- */
+.vx-model-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-2); background: none; font-size: 11.5px; color: var(--text-2); cursor: pointer; max-width: 360px; }
+.vx-model-chip:hover { border-color: var(--line-strong); background: var(--card); color: var(--text); }
+.vx-model-chip.compact { height: auto; padding: 0; border: 0; font-size: inherit; font-family: inherit; color: inherit; }
+.vx-model-chip.compact:hover { background: none; color: var(--text); }
+.vx-model-chip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-model-sep { color: var(--text-4); }
+.vx-free { color: var(--added); }
+.vx-fell { width: 6px; height: 6px; border-radius: 3px; background: var(--lamp); flex-shrink: 0; }
+.vx-picker-scrim { position: fixed; inset: 0; z-index: 60; }
+.vx-picker { position: absolute; top: 40px; right: 56px; width: 520px; max-height: min(640px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); }
+.vx-mlist { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: 12.5px; }
+.vx-mlist-head { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; }
+.vx-mlist-hint { font-size: 12px; }
+.vx-mlist-search { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 0 8px; height: 32px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--bg); }
+.vx-mlist-search input { flex: 1; border: 0; outline: 0; background: none; font: inherit; color: var(--text); }
+.vx-mlist-body { flex: 1; min-height: 80px; overflow: auto; border-top: 1px solid var(--line); padding: 4px 0; }
+.vx-mlist-empty { padding: 12px; }
+.vx-mgroup { padding: 4px 0; }
+.vx-mgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 12px; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.vx-mgroup-head .muted { font-weight: 400; }
+.vx-mrow { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 12px; height: 32px; border: 0; background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.vx-mrow.cur { background: var(--panel); }
+.vx-mrow.on .vx-mrow-name { font-weight: 500; }
+.vx-mrow-check { width: 14px; display: inline-flex; color: var(--accent-text); flex-shrink: 0; }
+.vx-mrow-name { white-space: nowrap; }
+.vx-mrow-id { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-mrow-tag, .vx-mrow .vx-free { font-size: 11px; flex-shrink: 0; }
+.vx-mrow-warn { font-size: 11px; color: var(--accent-text); flex-shrink: 0; }
+.vx-keys { border-top: 1px solid var(--line); padding: 8px 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.vx-keys-grid { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px; }
+.vx-key-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.vx-key-chip:hover, .vx-key-chip.open { color: var(--text); border-color: var(--text-3); }
+.vx-key-chip:disabled { opacity: 0.5; cursor: default; }
+.vx-key-form { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; font-size: 12px; }
+.vx-key-row { display: flex; gap: 8px; }
+.vx-key-row input { flex: 1; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--bg); font: inherit; font-family: var(--font-mono); color: var(--text); outline: 0; }
+.vx-key-row input:focus { border-color: var(--text-3); }
+.vx-key-done { padding: 0 12px; font-size: 12px; }
+.vx-models-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.vx-models-panel .vx-mrow-id { display: none; }
+.vx-mlist-head .vx-seg { align-self: flex-start; }

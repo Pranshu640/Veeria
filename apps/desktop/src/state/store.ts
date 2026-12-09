@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
+  ModelInfo, ProjectOpened, ProjectSettings,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
+import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
 
 export type FeedItem =
@@ -66,6 +68,11 @@ interface State {
   asks: Record<string, { question: string; answer: string; done: boolean }>;
   coach: CoachState | null;
   usage: UsageInfo;
+  settings: ProjectSettings | null;
+  models: ModelInfo[];
+  modelsState: 'idle' | 'loading' | 'ready' | 'error';
+  modelsError: string | null;
+  pickerOpen: boolean;
 
   openProject(rootPath: string): Promise<void>;
   loadTree(): Promise<void>;
@@ -74,6 +81,11 @@ interface State {
   open(path: string, line?: number): void;
   closeTab(path: string): void;
   setFile(path: string, text: string): void;
+  setPicker(open: boolean): void;
+  loadModels(): Promise<void>;
+  /** role "strong" plans and writes code; "fast" explains and grades. Value is "provider/model". */
+  setModel(role: 'strong' | 'fast', full: string): Promise<void>;
+  setKey(provider: string, key: string): Promise<void>;
   /** Set the text as it is on disk (read, applied or saved). */
   setDisk(path: string, text: string): void;
   saveFile(path: string): Promise<void>;
@@ -143,14 +155,19 @@ export const useStore = create<State>((set, get) => ({
   cardCmd: null,
   asks: {},
   coach: null,
-  usage: { provider: 'OpenCode', model: 'deepseek-v4.1-flash', free: true, privacy: 'private', requestsToday: 12 },
+  usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
+  settings: isDemo ? { ...DEMO_SETTINGS } : null,
+  models: [],
+  modelsState: 'idle',
+  modelsError: null,
+  pickerOpen: false,
 
   async openProject(rootPath) {
     set({ opening: true, openError: null });
     try {
-      const opened = (await call('project_open', { rootPath })) as { project: { id: string; name: string; rootPath: string } };
+      const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, files: {}, saved: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
       const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
       set({ threadId: thread.id });
       localStorage.setItem('veeria.lastProject', rootPath);
@@ -207,6 +224,41 @@ export const useStore = create<State>((set, get) => ({
   },
   setFile(path, text) {
     set((s) => ({ files: { ...s.files, [path]: text } }));
+  },
+  setPicker(open) {
+    set({ pickerOpen: open });
+    if (open && get().modelsState !== 'ready') void get().loadModels();
+  },
+  async loadModels() {
+    const { project, core } = get();
+    if (!core) { set({ models: DEMO_MODELS, modelsState: 'ready' }); return; }
+    if (!project) return;
+    set({ modelsState: 'loading', modelsError: null });
+    try {
+      const models = (await call('models_list', { projectId: project.id })) as ModelInfo[];
+      set({ models, modelsState: 'ready' });
+    } catch (err) {
+      set({ modelsState: 'error', modelsError: String(err) });
+    }
+  },
+  async setModel(role, full) {
+    const { project, settings, core } = get();
+    if (!settings) return;
+    const next = role === 'strong' ? { ...settings, model: full } : { ...settings, fastModel: full };
+    set({ settings: next });
+    if (core && project) {
+      try {
+        const saved = (await call('project_settings_update', { projectId: project.id, settings: next })) as ProjectSettings;
+        set({ settings: saved });
+      } catch (err) {
+        set({ settings, modelsError: `Couldn't switch model. ${String(err)}` });
+      }
+    }
+  },
+  async setKey(provider, key) {
+    const { project, core } = get();
+    if (core && project) await call('models_set_key', { projectId: project.id, provider, key });
+    await get().loadModels();
   },
   setDisk(path, text) {
     set((s) => ({ files: { ...s.files, [path]: text }, saved: { ...s.saved, [path]: text } }));

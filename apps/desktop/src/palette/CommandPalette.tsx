@@ -25,6 +25,7 @@ export function CommandPalette() {
     const cmds: Item[] = [
       { id: 'c-explain', group: 'Commands', label: 'Explain this function', hint: 'lumi', icon: 'ask', run: () => { close(); st.send('Explain the function under my cursor'); } },
       { id: 'c-tour', group: 'Commands', label: 'Start codebase walkthrough', hint: 'lumi', icon: 'play', run: () => { close(); st.send('How does this project start?'); } },
+      { id: 'c-model', group: 'Commands', label: 'Change model', hint: 'provider : model', icon: 'models', run: () => { close(); st.setPicker(true); } },
       { id: 'c-flow', group: 'Commands', label: 'Open Flow view', icon: 'flow', run: () => { close(); st.open(FLOW_TAB); } },
       { id: 'c-theme', group: 'Commands', label: `Switch to ${st.theme === 'light' ? 'dark' : 'light'} theme`, icon: st.theme === 'light' ? 'moon' : 'sun', run: () => { close(); st.setTheme(st.theme === 'light' ? 'dark' : 'light'); } },
       { id: 'c-coach', group: 'Commands', label: 'Switch to Coach mode', hint: 'you write, lumi checks', icon: 'coach', run: () => { close(); st.setMode('coach'); } },

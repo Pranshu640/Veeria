@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useStore, FLOW_TAB, type Panel, stepHunks } from '../state/store';
 import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
+import { ModelChip, ModelList } from '../models/ModelPicker';
 
 export function Wordmark() {
   return (
@@ -15,7 +16,6 @@ export function Wordmark() {
 export function TitleBar() {
   const title = useStore((s) => s.thread.title);
   const mode = useStore((s) => s.thread.mode);
-  const usage = useStore((s) => s.usage);
   const theme = useStore((s) => s.theme);
   const project = useStore((s) => s.project);
   const { setTheme, setPalette } = useStore.getState();
@@ -37,9 +37,7 @@ export function TitleBar() {
       <div style={{ flex: 1 }} data-tauri-drag-region />
       <span className="mono vx-title-meta">{mode === 'coach' ? 'coach' : 'review'}</span>
       <span className="vx-vr" />
-      <span className="mono vx-title-meta">
-        {usage.model} {usage.free && <span style={{ color: 'var(--added)' }}>free</span>}
-      </span>
+      {project && <ModelChip />}
       <button className="btn ghost icon sm" aria-label="Switch theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
@@ -112,7 +110,7 @@ export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
-      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : <Placeholder panel={panel} />}
+      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
     </aside>
   );
 }
@@ -217,13 +215,16 @@ export function StatusBar() {
   const mode = useStore((s) => s.thread.mode);
   const line = useStore((s) => s.thread.line);
   const mood = useStore((s) => s.thread.mood);
+  const project = useStore((s) => s.project);
+  const providers = useStore((s) => new Set(s.models.map((m) => m.provider)).size);
+  const privacy = useStore((s) => s.models.find((m) => `${m.provider}/${m.model}` === s.settings?.model)?.privacy ?? s.usage.privacy);
   return (
     <footer className="vx-status">
       <span><Icon name="branch" size={12} /> main</span>
       <span>{mode === 'coach' ? 'Coach mode' : 'Review mode'}</span>
-      <span><Icon name="models" size={12} /> {usage.model} <span style={{ color: 'var(--added)' }}>free</span></span>
-      <span><Icon name="zap" size={12} /> 4 free providers ready</span>
-      <span><Icon name="lock" size={12} /> Private models only</span>
+      {project && <ModelChip compact />}
+      {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
+      {project && (privacy === 'private' ? <span><Icon name="lock" size={12} /> Private model</span> : <span style={{ color: 'var(--accent-text)' }}><Icon name="lock" size={12} /> {privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span>)}
       <span style={{ flex: 1 }} />
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>lumi · {line}</span>
     </footer>

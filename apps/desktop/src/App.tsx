@@ -1,3 +1,4 @@
+import { ModelPicker } from './models/ModelPicker';
 import { useEffect } from 'react';
 import { useStore, FLOW_TAB } from './state/store';
 import { useGlobalKeys } from './state/keys';
@@ -37,6 +38,7 @@ export function App() {
       )}
       <StatusBar />
       <CommandPalette />
+      <ModelPicker />
     </div>
   );
 }
