@@ -12,6 +12,7 @@ import { useStore } from './state/store';
 import './state/prefs';
 import { wireWorkspace } from './state/workspace';
 import { wireMenu } from './commands/menu';
+import { wireLangs } from './editor/langs';
 
 document.documentElement.dataset.theme = useStore.getState().theme;
 // macOS draws the window buttons over our title bar (titleBarStyle Overlay); leave room for them.
@@ -19,6 +20,7 @@ if ('__TAURI_INTERNALS__' in window && navigator.userAgent.includes('Mac')) docu
 
 wireWorkspace();
 wireMenu();
+wireLangs();
 
 // Dev only: open a project on start (VITE_VEERIA_OPEN=/path pnpm tauri dev).
 if (import.meta.env.DEV && import.meta.env.VITE_VEERIA_OPEN && useStore.getState().core) {

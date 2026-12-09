@@ -8,6 +8,8 @@ import { SearchPanel } from '../search/SearchPanel';
 import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
 import { useGit } from '../git/git';
+import { useProblemCounts } from '../terminal/BottomViews';
+import { runCommand, shortcutOf } from '../commands/registry';
 
 export function Wordmark() {
   return (
@@ -115,6 +117,16 @@ function Placeholder({ panel }: { panel: Panel }) {
 
 /* ---------- Status bar ---------- */
 
+function ProblemsButton() {
+  const { errors, warnings } = useProblemCounts();
+  return (
+    <button className="vx-status-btn" onClick={() => runCommand('view.problems', 'menu')} title={`Problems (${shortcutOf('view.problems') ?? ''})`}>
+      <span style={{ color: errors ? 'var(--removed)' : undefined }}>● {errors}</span>
+      <span style={{ color: warnings ? '#B7791F' : undefined }}>▲ {warnings}</span>
+    </button>
+  );
+}
+
 export function StatusBar() {
   const usage = useStore((s) => s.usage);
   const mode = useStore((s) => s.thread.mode);
@@ -133,7 +145,8 @@ export function StatusBar() {
       {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
       {project && (privacy === 'private' ? <span><Icon name="lock" size={12} /> Private model</span> : <span style={{ color: 'var(--accent-text)' }}><Icon name="lock" size={12} /> {privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span>)}
       <span style={{ flex: 1 }} />
-      {project && <button className="vx-status-btn" onClick={() => useStore.getState().setTerm(!useStore.getState().termOpen)} title="Toggle terminal (⌃`)"><Icon name="code" size={12} /> Terminal</button>}
+      {project && <ProblemsButton />}
+      {project && <button className="vx-status-btn" onClick={() => runCommand('view.terminal', 'menu')} title={`Toggle terminal (${shortcutOf('view.terminal') ?? ''})`}><Icon name="code" size={12} /> Terminal</button>}
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>lumi · {line}</span>
     </footer>
   );

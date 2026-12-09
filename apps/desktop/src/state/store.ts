@@ -65,6 +65,7 @@ export interface State {
   pinned: string[];
   /** Recently closed tabs, newest last, for ⌘⇧T. */
   closed: string[];
+  bottom: 'terminal' | 'problems' | 'output';
   /** Editor groups side by side. tabs/active/preview/pinned above mirror groups[focus]. */
   groups: EditorGroup[];
   focus: number;
@@ -124,6 +125,8 @@ export interface State {
   checkDisk(paths?: string[]): Promise<void>;
   resolveConflict(path: string, keep: 'disk' | 'mine'): void;
   setTerm(open: boolean): void;
+  /** Opens the bottom panel on one of its views. */
+  setBottom(view: 'terminal' | 'problems' | 'output'): void;
   setTermHeight(h: number): void;
   loadModels(): Promise<void>;
   /** role "strong" plans and writes code; "fast" explains and grades. Value is "provider/model". */
@@ -238,6 +241,7 @@ export const useStore = create<State>((set, get) => ({
   pickerOpen: false,
   pickerRole: 'strong',
   termOpen: false,
+  bottom: 'terminal',
   termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
 
   async openProject(rootPath) {
@@ -475,6 +479,9 @@ export const useStore = create<State>((set, get) => ({
   setFile(path, text) {
     // Editing a preview tab keeps it.
     set((s) => ({ files: { ...s.files, [path]: text }, preview: s.preview === path && s.saved[path] != null && s.saved[path] !== text ? null : s.preview }));
+  },
+  setBottom(view) {
+    set({ bottom: view, termOpen: true });
   },
   setTerm(open) {
     set({ termOpen: open });
