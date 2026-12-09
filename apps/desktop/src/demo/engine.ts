@@ -76,12 +76,50 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       'wrap',
     );
     status('done', 'happy', 'got it');
+    await sleep(500);
+    await askQuestions();
+  }
+
+  // Comprehension questions after the plan, graded on keywords here (the core asks a model).
+  const QS = {
+    id: 'qs1',
+    questions: [
+      { id: 'q1', question: 'Why does login compare against a dummy hash when no user has that email?', choices: [], file: 'src/services/authService.ts', range: { start: 7, end: 9 } },
+      { id: 'q2', question: 'What does httpOnly on the session cookie protect against?', choices: ['Cross-site request forgery', 'Scripts on the page reading the session id', 'The cookie being sent over plain http'], file: 'src/controllers/authController.ts' },
+    ],
+  };
+  const attempts: Record<string, number> = {};
+  let cleared = false;
+  const required = () => !!(globalThis as unknown as { __store?: { getState(): { settings?: { answersRequired?: boolean } } } }).__store?.getState().settings?.answersRequired;
+
+  async function askQuestions() {
+    cleared = false;
+    emit({ type: 'questions.asked', set: { id: QS.id, threadId: T, planId: plan.id, required: required(), questions: QS.questions } });
+  }
+
+  function grade(id: string, a: string) {
+    if (id === 'q1') {
+      const ok = /tim(e|ing)|how long|fast|slow|exist|enumerat/i.test(a);
+      return { questionId: id, correct: ok, feedback: ok ? 'Right. Both paths spend the same bcrypt time, so response timing does not reveal which emails have accounts.' : 'Not quite. Think about how long the request takes with and without a real user: bcrypt is slow, so skipping it would let an attacker tell which emails exist.' };
+    }
+    const ok = a === 'Scripts on the page reading the session id';
+    return { questionId: id, correct: ok, feedback: ok ? 'Right. document.cookie cannot see an httpOnly cookie, so injected scripts cannot steal the session.' : 'Not this one. httpOnly hides the cookie from JavaScript; sameSite is what limits cross-site requests and secure limits plain http.' };
   }
 
   async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {
     switch (name) {
+      case 'questions_answer': {
+        const { answers } = args as ClientCalls['questions_answer'];
+        await sleep(900);
+        const feedback = Object.entries(answers).map(([id, a]) => { attempts[id] = (attempts[id] ?? 0) + 1; return grade(id, a); });
+        cleared = cleared || QS.questions.every((q) => (attempts[q.id] ?? 0) >= 2 || (attempts[q.id] && (feedback.find((f) => f.questionId === q.id)?.correct ?? true)));
+        // A question answered right earlier stays right.
+        emit({ type: 'questions.graded', setId: QS.id, feedback, cleared });
+        return feedback;
+      }
       case 'thread_send': {
         const { text } = args as ClientCalls['thread_send'];
+        if (stage === 'done' && required() && !cleared) throw new Error("Answers required is on: answer lumi's questions first");
         if (stage === 'idle') {
           stage = 'clarifying';
           status('working', 'awake', 'reading');
@@ -213,6 +251,9 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         return;
     }
   }
+
+  // Dev hook for UI tests: ask the questions without walking the whole plan.
+  if (import.meta.env.DEV) (globalThis as unknown as { __demoAsk: () => Promise<void> }).__demoAsk = () => { stage = 'done'; return askQuestions(); };
 
   return { call };
 }
