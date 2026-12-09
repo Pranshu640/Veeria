@@ -50,6 +50,8 @@ interface State {
   files: Record<string, string>;
   /** Text as last read from or written to disk. A file whose text differs has unsaved edits. */
   saved: Record<string, string>;
+  /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
+  conflicts: Record<string, string>;
   tree: string[];
   /** Every folder, so empty ones show in the explorer. */
   dirs: string[];
@@ -93,6 +95,9 @@ interface State {
   createPath(path: string, dir: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
   deletePath(path: string): Promise<void>;
+  /** Re-read open files from disk: reload clean ones, flag edited ones. */
+  checkDisk(paths?: string[]): Promise<void>;
+  resolveConflict(path: string, keep: 'disk' | 'mine'): void;
   setTerm(open: boolean): void;
   setTermHeight(h: number): void;
   loadModels(): Promise<void>;
@@ -155,6 +160,7 @@ export const useStore = create<State>((set, get) => ({
   panel: 'files',
   files: isDemo ? { ...TASKLY_FILES } : {},
   saved: isDemo ? { ...TASKLY_FILES } : {},
+  conflicts: {},
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
@@ -241,6 +247,29 @@ export const useStore = create<State>((set, get) => ({
       files: remap(s.files),
       saved: remap(s.saved),
     }));
+  },
+  async checkDisk(paths) {
+    const { core, tabs, currentStepId, plan } = get();
+    if (!core) return;
+    const busy = currentStepId ? plan?.steps.find((x) => x.id === currentStepId)?.file : undefined;
+    const want = (paths ?? tabs).filter((p) => !isViewTab(p) && p !== busy && get().saved[p] != null);
+    for (const p of want) {
+      let disk: string;
+      try { disk = (await call('fs_read', { path: p })) as string; } catch { continue; }
+      const s = get();
+      if (disk === s.saved[p]) continue;
+      if (s.files[p] === s.saved[p]) s.setDisk(p, disk);
+      else set({ conflicts: { ...s.conflicts, [p]: disk } });
+    }
+  },
+  resolveConflict(path, keep) {
+    const disk = get().conflicts[path];
+    const { [path]: _, ...rest } = get().conflicts;
+    set({ conflicts: rest });
+    if (disk == null) return;
+    if (keep === 'disk') get().setDisk(path, disk);
+    // Keeping mine: treat the disk text as the new base so ⌘S overwrites it knowingly.
+    else set((s) => ({ saved: { ...s.saved, [path]: disk } }));
   },
   async deletePath(path) {
     const { core } = get();

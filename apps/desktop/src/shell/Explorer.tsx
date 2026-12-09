@@ -139,7 +139,7 @@ export function Explorer() {
 
   // Files created or changed outside veeria (terminal, git) show up when the window regains focus.
   useEffect(() => {
-    const onFocus = () => void useStore.getState().loadTree();
+    const onFocus = () => { void useStore.getState().loadTree(); void useStore.getState().checkDisk(); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, []);
@@ -227,7 +227,7 @@ export function Explorer() {
         <button className="btn ghost icon xs" title="New file" aria-label="New file" onClick={() => startNew('new-file', here())}><Icon name="plus" size={14} /></button>
         <button className="btn ghost icon xs" title="New folder" aria-label="New folder" onClick={() => startNew('new-dir', here())}><Icon name="folder" size={14} /></button>
         <button className="btn ghost icon xs" title="Reveal active file" aria-label="Reveal active file" onClick={() => reveal(active)}><Icon name="target" size={13} /></button>
-        <button className="btn ghost icon xs" title="Refresh" aria-label="Refresh" onClick={() => void run(() => useStore.getState().loadTree())}><Icon name="undo" size={13} /></button>
+        <button className="btn ghost icon xs" title="Refresh" aria-label="Refresh" onClick={() => void run(async () => { await useStore.getState().loadTree(); await useStore.getState().checkDisk(); })}><Icon name="undo" size={13} /></button>
         <button className="btn ghost icon xs" title="Collapse folders" aria-label="Collapse folders" onClick={() => setCollapsed(new Set(visible.filter((n) => !n.file).map((n) => n.path).concat(dirs)))}><Icon name="chevd" size={14} /></button>
       </div>
       {err && <div className="vx-explorer-err" onClick={() => setErr(null)}>{err}</div>}
