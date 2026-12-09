@@ -4,15 +4,15 @@ import { createDemoEngine } from '../demo/engine';
 
 // The one path between the UI and the veeria core.
 // With the core (Tauri + tauri-plugin-veeria) it invokes "plugin:veeria|<command>" and listens to "veeria://event".
-// Otherwise (a plain browser tab, or Tauri before the plugin is wired in) it runs the scripted demo engine.
-// Set VITE_VEERIA_CORE=1 to talk to the real core.
+// In a plain browser tab (UI work, screenshots) it runs the scripted demo engine.
+// Set VITE_VEERIA_DEMO=1 to run the demo inside Tauri too.
 
 type Listener = (ev: ServerEvent) => void;
 const listeners = new Set<Listener>();
 const emit = (ev: ServerEvent) => listeners.forEach((l) => l(ev));
 
 const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-const useCore = inTauri && import.meta.env.VITE_VEERIA_CORE === '1';
+const useCore = inTauri && import.meta.env.VITE_VEERIA_DEMO !== '1';
 const demo = useCore ? null : createDemoEngine(emit);
 
 if (useCore) {

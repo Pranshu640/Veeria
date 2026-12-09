@@ -19,5 +19,5 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Wired in once crates/tauri-plugin-veeria lands on main:
-# tauri-plugin-veeria = { path = "../../../crates/tauri-plugin-veeria" }
+tauri-plugin-veeria = { path = "../../../crates/tauri-plugin-veeria" }
+tauri-plugin-dialog = "2"

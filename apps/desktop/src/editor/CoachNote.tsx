@@ -16,6 +16,10 @@ export function CoachNote({ hint, wrong, revealed, index, total }: { hint: Coach
         <div className="soft">{wrong ? 'Close. The code is shown as a hint now; compare it with yours.' : hint.reason}</div>
         <div className="vx-coach-keys muted">
           <span><kbd>↵</kbd> check</span>
+          <span style={{ flex: 1 }} />
+          <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => useStore.getState().coachHandoff()}>Let lumi write this step</button>
+        </div>
+        <div className="vx-coach-keys muted" style={{ marginTop: 2 }}>
           {shown ? <span><kbd>Tab</kbd> fill in the hint</span> : (
             <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => useStore.getState().coachReveal()}>
               <kbd>Tab</kbd> show me the code

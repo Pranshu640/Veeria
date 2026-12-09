@@ -59,6 +59,10 @@ function Resizer() {
 
 function EmptyThread() {
   const send = useStore.getState().send;
+  const core = useStore((s) => s.core);
+  const ideas = core
+    ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
+    : ['Add login with email and password', 'How does this project start?', 'Why does the task list show 19 tasks?'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
@@ -68,7 +72,7 @@ function EmptyThread() {
       <h2 className="display">What are we building?</h2>
       <p className="soft">lumi plans the change, writes one file at a time and stops you only where it needs your judgement.</p>
       <div className="vx-suggest">
-        {['Add login with email and password', 'How does this project start?', 'Why does the task list show 19 tasks?'].map((s) => (
+        {ideas.map((s) => (
           <button key={s} className="vx-suggest-row" onClick={() => send(s)}>
             <span>{s}</span>
             <Icon name="chev" size={14} />
@@ -110,13 +114,27 @@ function FeedRow({ item }: { item: FeedItem }) {
   }
 }
 
+const PAST: [RegExp, string][] = [[/^Running /, 'Ran '], [/^Reading /, 'Read '], [/^Finding /, 'Found '], [/^Searching /, 'Searched '], [/^Listing /, 'Listed '], [/^Editing /, 'Edited '], [/^Writing /, 'Wrote ']];
+const pastTense = (label: string) => PAST.reduce((l, [re, to]) => l.replace(re, to), label);
+
 function Tools({ items }: { items: ToolActivity[] }) {
+  const [open, setOpen] = useState(false);
+  const running = items.filter((t) => t.state === 'run');
+  const done = items.filter((t) => t.state !== 'run');
+  const fold = !open && done.length > 4;
+  const shown = fold ? [...done.slice(-2), ...running] : items;
   return (
     <div className="vx-tools">
-      {items.map((t) => (
-        <div key={t.id} className="vx-tool">
+      {fold && (
+        <button className="vx-tool vx-tool-more" onClick={() => setOpen(true)}>
+          <Icon name="chev" size={13} color="var(--text-4)" stroke={2.2} />
+          <span className="muted">{done.length - 2} earlier steps</span>
+        </button>
+      )}
+      {shown.map((t) => (
+        <div key={t.id} className="vx-tool" title={t.label}>
           {t.state === 'run' ? <Icon name="spin" size={13} spin color="var(--accent-text)" stroke={2.2} /> : <Icon name="check" size={13} color="var(--text-4)" stroke={2.2} />}
-          <span className={t.state === 'run' ? '' : 'muted'}>{t.label}</span>
+          <span className={t.state === 'run' ? 'vx-tool-label' : 'vx-tool-label muted'}>{t.state === 'run' ? t.label : pastTense(t.label)}</span>
         </div>
       ))}
     </div>

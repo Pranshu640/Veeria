@@ -3,7 +3,7 @@ import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
-import { call, onEvent } from '../core/bridge';
+import { call, onEvent, isDemo } from '../core/bridge';
 
 export type FeedItem =
   | { kind: 'user'; id: string; text: string }
@@ -27,7 +27,19 @@ export interface CoachState {
   feedback?: CoachFeedback;
 }
 
+export interface OpenProject {
+  id: string;
+  name: string;
+  rootPath: string;
+}
+
 interface State {
+  /** True when talking to the real veeria core (Tauri plugin), false for the scripted demo. */
+  core: boolean;
+  project: OpenProject | null;
+  threadId: string | null;
+  opening: boolean;
+  openError: string | null;
   theme: 'light' | 'dark';
   panel: Panel;
   files: Record<string, string>;
@@ -53,6 +65,8 @@ interface State {
   coach: CoachState | null;
   usage: UsageInfo;
 
+  openProject(rootPath: string): Promise<void>;
+  loadTree(): Promise<void>;
   setTheme(t: 'light' | 'dark'): void;
   setPanel(p: Panel): void;
   open(path: string, line?: number): void;
@@ -75,6 +89,8 @@ interface State {
   coachAdvance(ok: boolean): void;
   coachReveal(): void;
   coachSubmit(text: string): void;
+  coachHandoff(): void;
+  confirmSymbol(stepId: string, symbol: string): void;
 }
 
 let seq = 0;
@@ -82,13 +98,29 @@ const nid = (p: string) => `${p}${++seq}`;
 
 const savedTheme = (typeof localStorage !== 'undefined' && localStorage.getItem('veeria.theme')) as 'light' | 'dark' | null;
 
+const DEMO_PROJECT: OpenProject = { id: 'demo', name: 'taskly', rootPath: '/demo/taskly' };
+
+/** Calls the core and reports failures in the thread instead of dropping them. */
+function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
+  return call(name, args).catch((err: unknown) => {
+    const s = useStore.getState();
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (${name}): ${String(err)}`, done: true }] });
+    return undefined;
+  });
+}
+
 export const useStore = create<State>((set, get) => ({
+  core: !isDemo,
+  project: isDemo ? DEMO_PROJECT : null,
+  threadId: isDemo ? 't1' : null,
+  opening: false,
+  openError: null,
   theme: savedTheme ?? 'light',
   panel: 'files',
-  files: { ...TASKLY_FILES },
-  tree: [...TASKLY_TREE],
-  tabs: ['src/routes/tasks.ts'],
-  active: 'src/routes/tasks.ts',
+  files: isDemo ? { ...TASKLY_FILES } : {},
+  tree: isDemo ? [...TASKLY_TREE] : [],
+  tabs: isDemo ? ['src/routes/tasks.ts'] : [],
+  active: isDemo ? 'src/routes/tasks.ts' : null,
   agentWidth: 420,
   agentOpen: true,
   paletteOpen: false,
@@ -107,6 +139,40 @@ export const useStore = create<State>((set, get) => ({
   coach: null,
   usage: { provider: 'OpenCode', model: 'deepseek-v4.1-flash', free: true, privacy: 'private', requestsToday: 12 },
 
+  async openProject(rootPath) {
+    set({ opening: true, openError: null });
+    try {
+      const opened = (await call('project_open', { rootPath })) as { project: { id: string; name: string; rootPath: string } };
+      const p = opened.project;
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, files: {}, tabs: [], active: null, feed: [], plan: null, graph: null, hunks: {} });
+      const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
+      set({ threadId: thread.id });
+      localStorage.setItem('veeria.lastProject', rootPath);
+      await get().loadTree();
+    } catch (err) {
+      set({ openError: String(err) });
+      throw err;
+    } finally {
+      set({ opening: false });
+    }
+  },
+  async loadTree() {
+    const project = get().project;
+    if (!project || !get().core) return;
+    const root = project.rootPath.replace(/\/+$/, '');
+    const out: string[] = [];
+    const walk = async (dir: string, depth: number) => {
+      if (depth > 6 || out.length > 3000) return;
+      const entries = ((await call('fs_list', { path: dir })) as { name: string; path: string; dir: boolean }[]) ?? [];
+      for (const e of entries) {
+        const rel = e.path.startsWith(root + '/') ? e.path.slice(root.length + 1) : e.path;
+        if (e.dir) await walk(e.path, depth + 1);
+        else out.push(rel);
+      }
+    };
+    await walk(root, 0);
+    set({ tree: out });
+  },
   setTheme(theme) {
     localStorage.setItem('veeria.theme', theme);
     set({ theme });
@@ -118,7 +184,12 @@ export const useStore = create<State>((set, get) => ({
     set({ panel });
   },
   open(path, line) {
-    const { tabs } = get();
+    const { tabs, core, files } = get();
+    if (core && path !== FLOW_TAB && files[path] == null) {
+      void safeCall('fs_read', { path }).then((text) => {
+        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setFile(path, text);
+      });
+    }
     set({ tabs: tabs.includes(path) ? tabs : [...tabs, path], active: path });
     if (line) set({ revealLine: { path, line, n: Date.now() } });
   },
@@ -145,6 +216,8 @@ export const useStore = create<State>((set, get) => ({
   },
   focusHunk(id) {
     set({ focusedHunk: id });
+    const h = id ? get().hunks[id] : undefined;
+    if (h && !h.viewedAt && get().core) void safeCall('hunk_viewed', { hunkId: h.id });
   },
 
   send(text) {
@@ -154,40 +227,43 @@ export const useStore = create<State>((set, get) => ({
       feed: [...s.feed, { kind: 'user', id: nid('u'), text: t }],
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t) } : s.thread,
     }));
-    void call('thread_send', { threadId: 't1', text: t, mode: get().thread.mode });
+    const threadId = get().threadId;
+    if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
   },
   answerClarify(feedId, answers) {
     set((s) => ({ feed: s.feed.map((f) => (f.id === feedId && f.kind === 'clarify' ? { ...f, answers } : f)) }));
-    void call('clarify_answer', { threadId: 't1', answers });
+    const threadId = get().threadId;
+    if (threadId) void safeCall('clarify_answer', { threadId, answers });
   },
   updateStep(stepId, patch) {
     const plan = get().plan;
     if (!plan) return;
     const steps = plan.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
     set({ plan: { ...plan, steps } });
-    void call('plan_update', { planId: plan.id, steps, comment: null });
+    if (patch.mode) void safeCall('step_set_mode', { stepId, mode: patch.mode });
+    else void safeCall('plan_update', { planId: plan.id, steps, comment: null });
   },
   approvePlan() {
     const plan = get().plan;
     if (!plan) return;
     set({ plan: { ...plan, status: 'approved' } });
-    void call('plan_approve', { planId: plan.id });
+    void safeCall('plan_approve', { planId: plan.id });
   },
   decide(hunkId, decision, extra) {
     const h = get().hunks[hunkId];
     if (!h) return;
     set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
-    void call('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
+    void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
   },
   raise(hunkId) {
-    void call('hunk_raise', { hunkId });
+    void safeCall('hunk_raise', { hunkId });
   },
   ask(hunkId, question) {
     set((s) => ({ asks: { ...s.asks, [hunkId]: { question, answer: '', done: false } } }));
-    void call('hunk_ask', { hunkId, question });
+    void safeCall('hunk_ask', { hunkId, question });
   },
   applyStep(stepId) {
-    void call('step_apply', { stepId });
+    void safeCall('step_apply', { stepId });
   },
   coachAdvance(ok) {
     const c = get().coach;
@@ -199,14 +275,26 @@ export const useStore = create<State>((set, get) => ({
     const c = get().coach;
     if (!c || c.revealed) return;
     set({ coach: { ...c, revealed: true } });
-    const h = c.hints[c.index];
-    if (h) void call('coach_reveal', { hintId: h.id });
   },
   coachSubmit(text) {
     const c = get().coach;
     if (!c) return;
     set({ coach: { ...c, index: c.hints.length } });
-    void call('coach_submit', { stepId: c.stepId, text });
+    void safeCall('coach_submit', { stepId: c.stepId, text });
+  },
+  coachHandoff() {
+    const c = get().coach;
+    if (!c) return;
+    set({ coach: null });
+    void safeCall('coach_handoff', { stepId: c.stepId });
+  },
+  confirmSymbol(stepId, symbol) {
+    set((s) => {
+      const hunks = { ...s.hunks };
+      for (const h of Object.values(hunks)) if (h.stepId === stepId && h.symbol === symbol && h.tier === 'routine' && h.decision === 'pending') hunks[h.id] = { ...h, decision: 'accepted' };
+      return { hunks };
+    });
+    void safeCall('hunk_confirm_symbol', { stepId, symbol });
   },
 }));
 
@@ -263,7 +351,7 @@ function reduce(ev: ServerEvent) {
         graph: ev.graph,
         currentStepId: ev.step.id,
         stepBefore: { ...s.stepBefore, [ev.step.id]: ev.before },
-        feed: [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.step.id }],
+        feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.step.id) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.step.id }],
         focusedHunk: firstOpen?.id ?? null,
         coach: null,
         tree: s.tree.includes(ev.step.file) ? s.tree : [...s.tree, ev.step.file].sort(),
@@ -271,9 +359,20 @@ function reduce(ev: ServerEvent) {
       useStore.getState().open(ev.step.file);
       break;
     }
-    case 'coach.hints':
-      set({ coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false } });
+    case 'coach.hints': {
+      const plan = s.plan && { ...s.plan, status: 'in-progress' as const, steps: s.plan.steps.map((x) => (x.id === ev.stepId ? { ...x, status: 'reviewing' as const, mode: 'coach' as const } : x)) };
+      set({
+        plan,
+        currentStepId: ev.stepId,
+        stepBefore: { ...s.stepBefore, [ev.stepId]: ev.before },
+        files: { ...s.files, [ev.file]: ev.before },
+        coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false },
+        feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
+        tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),
+      });
+      useStore.getState().open(ev.file);
       break;
+    }
     case 'coach.feedback':
       if (s.coach?.stepId === ev.feedback.stepId) set({ coach: { ...s.coach, feedback: ev.feedback } });
       break;

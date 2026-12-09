@@ -52,8 +52,9 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     const hs = (STEP_HUNKS[s.id] ?? []).map((h) => structuredClone(h));
     hs.forEach((h) => hunks.set(h.id, h));
     setStep(s, { status: 'reviewing' });
-    emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
+    // Like the core: a coach-mode step arrives as hints only; a review step as a proposal.
     if (s.mode === 'coach') emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [] });
+    else emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
     status('awaiting-you', 'look', 'your turn');
   }
 
@@ -138,6 +139,40 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (a.decision === 'pending') h.rejectReason = undefined;
         if (a.reason) h.rejectReason = a.reason;
         emit({ type: 'hunk.updated', hunk: structuredClone(h) });
+        return;
+      }
+      case 'hunk_confirm_symbol': {
+        const { stepId, symbol } = args as ClientCalls['hunk_confirm_symbol'];
+        for (const h of hunks.values()) {
+          if (h.stepId === stepId && h.symbol === symbol && h.decision === 'pending' && h.tier === 'routine') {
+            h.decision = 'accepted';
+            emit({ type: 'hunk.updated', hunk: structuredClone(h) });
+          }
+        }
+        return;
+      }
+      case 'step_set_mode': {
+        const { stepId, mode } = args as ClientCalls['step_set_mode'];
+        const s = plan.steps.find((x) => x.id === stepId);
+        if (s) s.mode = mode;
+        return;
+      }
+      case 'coach_handoff': {
+        const s = plan.steps.find((x) => x.id === (args as ClientCalls['coach_handoff']).stepId);
+        if (!s) return;
+        s.mode = 'review';
+        const hs: Hunk[] = [{
+          id: 'h4a', stepId: s.id, symbol: 'POST /auth/login', range: { start: 2, end: 2 },
+          oldText: "import { postRegister } from '../controllers/authController';",
+          newText: "import { postLogin, postRegister } from '../controllers/authController';",
+          title: 'Import postLogin', reason: 'The new route needs the handler.', tags: [], concepts: [], tier: 'routine', tierReason: 'one import, no logic', decision: 'pending',
+        }, {
+          id: 'h4b', stepId: s.id, symbol: 'POST /auth/login', range: { start: 7, end: 6 },
+          oldText: '', newText: "authRouter.post('/login', postLogin);",
+          title: 'Register POST /login', reason: 'Same shape as /register.', tags: ['routes'], concepts: [], tier: 'routine', tierReason: 'wires an existing handler', decision: 'pending',
+        }];
+        hs.forEach((h) => hunks.set(h.id, h));
+        emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before: befores.get(s.id) ?? '', graph: PLAN_GRAPH });
         return;
       }
       case 'hunk_raise': {

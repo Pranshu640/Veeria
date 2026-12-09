@@ -7,10 +7,12 @@ import { FlowView } from './flow/FlowView';
 import { AgentPanel } from './agent/AgentPanel';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
+import { Welcome } from './shell/Welcome';
 
 export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
+  const hasProject = useStore((s) => !!s.project);
   useGlobalKeys();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -19,6 +21,9 @@ export function App() {
   return (
     <div className="vx-app">
       <TitleBar />
+      {!hasProject ? (
+        <div className="vx-body"><Welcome /></div>
+      ) : (
       <div className="vx-body">
         <ActivityBar />
         <SidePanel />
@@ -29,6 +34,7 @@ export function App() {
         </main>
         {agentOpen && <AgentPanel />}
       </div>
+      )}
       <StatusBar />
       <CommandPalette />
     </div>

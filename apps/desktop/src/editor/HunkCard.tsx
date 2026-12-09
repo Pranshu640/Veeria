@@ -23,7 +23,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
   const hunks = useStore(useShallow((s) => unit.hunkIds.map((id) => s.hunks[id])));
   const focused = useStore((s) => s.focusedHunk === unit.id);
   const ask = useStore((s) => s.asks[unit.hunkIds[0]]);
-  const { decide, focusHunk, raise } = useStore.getState();
+  const { decide, focusHunk, raise, confirmSymbol } = useStore.getState();
   const h = hunks[0];
   const decision = unitDecision(hunks);
   const [mode, setMode] = useState<'none' | 'ask' | 'edit' | 'reason'>('none');
@@ -131,8 +131,8 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
               <Icon name="check" size={13} /> Accept <kbd>A</kbd>
             </button>
           ) : (
-            <button className="btn primary sm" onClick={() => decideAll('accepted')}>
-              <Icon name="check" size={13} /> Confirm <kbd>↵</kbd>
+            <button className="btn primary sm" onClick={() => confirmSymbol(h.stepId, h.symbol)}>
+              <Icon name="check" size={13} /> Confirm {h.symbol === 'imports' ? '' : <code>{h.symbol}</code>} <kbd>↵</kbd>
             </button>
           )}
           <button className="btn sm danger" onClick={() => decideAll('rejected')}>

@@ -65,7 +65,13 @@ export function useGlobalKeys() {
         if (n) setTimeout(() => useStore.getState().focusHunk(n), 120);
       };
       if (k === 'a' && cur.tier === 'risky') { handled(); decideAll('accepted'); return; }
-      if (k === 'Enter' && cur.tier === 'routine') { handled(); decideAll('accepted'); return; }
+      if (k === 'Enter' && cur.tier === 'routine') {
+        handled();
+        st.confirmSymbol(step.id, cur.symbol);
+        const n = nextOpen(idx);
+        if (n) setTimeout(() => useStore.getState().focusHunk(n), 120);
+        return;
+      }
       if (k === 'r') { handled(); decideAll('rejected'); return; }
       if (k === '?' || k === 'e') {
         handled();

@@ -60,11 +60,17 @@ export function CodeEditor({ path }: { path: string }) {
     if (!editor || reviewing) return;
     const m = modelFor(path, useStore.getState().files[path] ?? '');
     editor.setModel(m);
-    editor.updateOptions({ readOnly: false });
+    // With the real core, files change only through a reviewed step or Coach mode.
+    const core = useStore.getState().core;
+    const coachHere = useStore.getState().coach?.file === path;
+    editor.updateOptions({
+      readOnly: core && !coachHere,
+      readOnlyMessage: { value: 'veeria changes files through lumi. Ask for the change, or switch its step to "you write".' },
+    });
     setBoundPath(path);
     const sub = m.onDidChangeContent(() => useStore.getState().setFile(path, m.getValue()));
     return () => { sub.dispose(); setBoundPath(null); };
-  }, [editor, path, reviewing]);
+  }, [editor, path, reviewing, coaching]);
 
   // Keep the model in sync when the core writes the file (a step was applied).
   const fileText = useStore((s) => s.files[path]);

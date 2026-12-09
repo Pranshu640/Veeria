@@ -17,13 +17,18 @@ export function TitleBar() {
   const mode = useStore((s) => s.thread.mode);
   const usage = useStore((s) => s.usage);
   const theme = useStore((s) => s.theme);
+  const project = useStore((s) => s.project);
   const { setTheme, setPalette } = useStore.getState();
   return (
     <header className="vx-titlebar" data-tauri-drag-region>
       <Wordmark />
-      <span className="vx-sep">/</span>
-      <span className="soft">taskly</span>
-      {title !== 'New thread' && (
+      {project && (
+        <>
+          <span className="vx-sep">/</span>
+          <span className="soft">{project.name}</span>
+        </>
+      )}
+      {project && title !== 'New thread' && (
         <>
           <span className="vx-sep">/</span>
           <span className="muted vx-ellipsis" style={{ maxWidth: 320 }}>{title}</span>
@@ -115,9 +120,10 @@ export function SidePanel() {
 function Explorer() {
   const tree = useStore((s) => s.tree);
   const nodes = useMemo(() => buildTree(tree), [tree]);
+  const name = useStore((s) => s.project?.name ?? 'no project');
   return (
     <>
-      <div className="vx-side-head">taskly</div>
+      <div className="vx-side-head">{name}</div>
       <div className="vx-tree" role="tree">
         {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} />)}
       </div>
