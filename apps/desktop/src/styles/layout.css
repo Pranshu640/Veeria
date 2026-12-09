@@ -394,3 +394,4 @@ button.vx-scm-branch { background: none; border: 0; padding: 2px 4px; border-rad
 button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-branch-menu { position: absolute; top: 24px; right: 0; width: 240px; gap: 2px; }
 .vx-branch-menu .vx-input { margin-bottom: 2px; }
+.vx-tree-gitdot { width: 5px; height: 5px; border-radius: 3px; background: var(--accent-text); margin-left: auto; margin-right: 4px; opacity: 0.7; }

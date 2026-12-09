@@ -68,3 +68,10 @@
 /* View zones sit under Monaco's text layer by default; lift them so cards take clicks and input. */
 .monaco-editor .view-zones { z-index: 2; pointer-events: none; }
 .monaco-editor .view-zones .vx-zone { pointer-events: auto; }
+
+/* Git gutter: lines changed since the last commit */
+.monaco-editor .vx-gut { margin-left: 3px; width: 3px !important; }
+.monaco-editor .vx-gut-added { background: var(--added); }
+.monaco-editor .vx-gut-modified { background: var(--lamp); }
+.monaco-editor .vx-gut-deleted { background: none; border-left: 0; height: 0 !important; margin-top: -1px; box-shadow: 0 0 0 3px transparent; }
+.monaco-editor .vx-gut-deleted::after { content: ''; position: absolute; left: 0; bottom: -3px; border: 4px solid transparent; border-left-color: var(--removed); }
