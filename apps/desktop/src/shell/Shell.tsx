@@ -4,6 +4,7 @@ import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
 import { SearchPanel } from '../search/SearchPanel';
+import { Explorer } from './Explorer';
 
 export function Wordmark() {
   return (
@@ -83,89 +84,12 @@ export function ActivityBar() {
 
 /* ---------- Side panel ---------- */
 
-interface TreeNode { name: string; path: string; children: TreeNode[]; file: boolean }
-
-function buildTree(paths: string[]): TreeNode[] {
-  const root: TreeNode = { name: '', path: '', children: [], file: false };
-  for (const p of paths) {
-    const parts = p.split('/');
-    let cur = root;
-    parts.forEach((part, i) => {
-      const path = parts.slice(0, i + 1).join('/');
-      let n = cur.children.find((c) => c.name === part);
-      if (!n) {
-        n = { name: part, path, children: [], file: i === parts.length - 1 };
-        cur.children.push(n);
-      }
-      cur = n;
-    });
-  }
-  const sort = (ns: TreeNode[]) => {
-    ns.sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name));
-    ns.forEach((n) => sort(n.children));
-  };
-  sort(root.children);
-  return root.children;
-}
-
 export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
       {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
     </aside>
-  );
-}
-
-function Explorer() {
-  const tree = useStore((s) => s.tree);
-  const nodes = useMemo(() => buildTree(tree), [tree]);
-  const name = useStore((s) => s.project?.name ?? 'no project');
-  return (
-    <>
-      <div className="vx-side-head">{name}</div>
-      <div className="vx-tree" role="tree">
-        {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} />)}
-      </div>
-    </>
-  );
-}
-
-function TreeRow({ node, depth }: { node: TreeNode; depth: number }) {
-  const active = useStore((s) => s.active === node.path);
-  const badgeKey = useStore((s) => {
-    const plan = s.plan;
-    if (!plan || !node.file) return null;
-    const st = plan.steps.find((x) => x.file === node.path);
-    if (!st) return null;
-    if (st.status === 'reviewing') return st.mode === 'coach' ? 'yours|var(--accent-text)' : 'review|var(--accent-text)';
-    if (st.status === 'applied') return (s.stepBefore[st.id] === '' ? 'new' : 'edited') + '|var(--added)';
-    if (plan.status !== 'draft') return 'planned|var(--text-4)';
-    return null;
-  });
-  const badge = badgeKey ? { t: badgeKey.split('|')[0], c: badgeKey.split('|')[1] } : null;
-  if (!node.file) {
-    return (
-      <>
-        <div className="vx-tree-row dir" style={{ paddingLeft: 12 + depth * 14 }}>
-          <Icon name="folder" size={14} color="var(--text-3)" />
-          <span>{node.name}</span>
-        </div>
-        {node.children.map((c) => <TreeRow key={c.path} node={c} depth={depth + 1} />)}
-      </>
-    );
-  }
-  return (
-    <div
-      role="treeitem"
-      className={`vx-tree-row ${active ? 'on' : ''}`}
-      style={{ paddingLeft: 12 + depth * 14 }}
-      onClick={() => useStore.getState().open(node.path)}
-    >
-      <Icon name="files" size={14} color="var(--text-3)" />
-      <span className="vx-ellipsis">{node.name}</span>
-      {badge && <span className="vx-tree-badge" style={{ color: badge.c }}>{badge.t}</span>}
-    </div>
   );
 }
 

@@ -343,3 +343,24 @@
 .vx-sr-ln { font-size: 10.5px; min-width: 18px; text-align: right; flex-shrink: 0; }
 .vx-sr-text { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .vx-sr-text mark { background: var(--lamp-wash); color: var(--text); box-shadow: inset 0 -1px 0 var(--lamp); border-radius: 2px; }
+
+/* ---------- Explorer ---------- */
+.vx-explorer-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.vx-explorer-head .btn { opacity: 0; transition: opacity 0.1s; }
+.vx-side:hover .vx-explorer-head .btn, .vx-explorer-head .btn:focus-visible { opacity: 1; }
+.btn.icon.xs { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.vx-explorer-err { margin: 0 6px 6px; padding: 6px 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--removed) 10%, transparent); color: var(--removed); font-size: 12px; cursor: pointer; }
+.vx-tree { min-height: 60%; }
+.vx-tree-chev { width: 11px; display: inline-flex; color: var(--text-4); flex-shrink: 0; transition: transform 0.1s; }
+.vx-tree-row.dir { cursor: pointer; }
+.vx-tree-row.dir:hover { background: var(--raised); }
+.vx-tree-row:focus-visible { outline: 1px solid var(--text-3); outline-offset: -1px; }
+.vx-tree-row.editing { background: var(--raised); }
+.vx-tree-input { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--text-3); border-radius: 3px; background: var(--card); font: inherit; font-size: 12.5px; color: var(--text); outline: 0; }
+.vx-menu { position: fixed; z-index: 70; min-width: 200px; max-width: 280px; padding: 4px; display: flex; flex-direction: column; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); font-size: 12.5px; }
+.vx-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r-1, 3px); background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.vx-menu-item:hover { background: var(--panel); }
+.vx-menu-item.danger { color: var(--removed); }
+.vx-menu-item .muted { font-size: 11px; }
+.vx-menu-sep { height: 1px; margin: 4px 0; background: var(--line); }
+.vx-menu-note { padding: 6px 8px; color: var(--text-2); line-height: 1.4; }
