@@ -4,6 +4,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../state/store';
 import { usePrefs } from '../state/prefs';
+import { BottomSwitch, ProblemsView, OutputView } from './BottomViews';
+import { clearLog } from '../state/log';
 import { isTauri, isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 
@@ -68,6 +70,7 @@ let lastFocused: number | null = null;
 export function TerminalPanel() {
   const open = useStore((s) => s.termOpen);
   const height = useStore((s) => s.termHeight);
+  const view = useStore((s) => s.bottom);
   const seq = useRef(1);
   const [tabs, setTabs] = useState<Tab[]>([{ key: 1, title: 'shell', panes: [1] }]);
   const [active, setActive] = useState(1);
@@ -113,11 +116,13 @@ export function TerminalPanel() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cur = tabs.find((t) => t.key === active) ?? tabs[0];
+  const isTerm = view === 'terminal';
   return (
-    <section className="vx-term" style={{ height, display: open ? 'flex' : 'none' }} aria-label="Terminal">
+    <section className="vx-term" style={{ height, display: open ? 'flex' : 'none' }} aria-label="Bottom panel">
       <Resizer />
       <div className="vx-term-bar">
-        <span className="vx-term-label">Terminal</span>
+        <BottomSwitch />
+        {isTerm ? (<>
         <div className="vx-term-tabs" role="tablist">
           {tabs.map((t, i) => (
             <div key={t.key} role="tab" aria-selected={t.key === active} className={`vx-term-tab ${t.key === active ? 'on' : ''}`} onClick={() => setActive(t.key)} onDoubleClick={() => setRenaming(t.key)} title="Double-click to rename">
@@ -148,9 +153,13 @@ export function TerminalPanel() {
         <span style={{ flex: 1 }} />
         <button className="btn ghost sm vx-term-ask" title="Attach the selection, or the last lines, to your next message" onClick={ask}><Icon name="ask" size={13} /> Ask lumi</button>
         <button className="btn ghost icon sm" aria-label="Clear terminal" title="Clear" onClick={() => lastFocused != null && handles.get(lastFocused)?.clear()}><Icon name="x" size={13} /></button>
-        <button className="btn ghost icon sm" aria-label="Hide terminal" title="Hide (⌃`)" onClick={() => useStore.getState().setTerm(false)}><Icon name="chevd" size={14} /></button>
+        </>) : <span style={{ flex: 1 }} />}
+        {view === 'output' && <button className="btn ghost icon sm" aria-label="Clear output" title="Clear output" onClick={clearLog}><Icon name="x" size={13} /></button>}
+        <button className="btn ghost icon sm" aria-label="Hide panel" title="Hide (⌃`)" onClick={() => useStore.getState().setTerm(false)}><Icon name="chevd" size={14} /></button>
       </div>
-      <div className="vx-term-body">
+      {view === 'problems' && <ProblemsView />}
+      {view === 'output' && <OutputView />}
+      <div className="vx-term-body" style={{ display: isTerm ? undefined : 'none' }}>
         {tabs.map((t) => (
           <div key={t.key} className="vx-term-split" style={{ display: t.key === cur.key ? 'flex' : 'none' }}>
             {t.panes.map((p, i) => (
@@ -158,7 +167,7 @@ export function TerminalPanel() {
                 {t.panes.length > 1 && <button className="vx-term-pane-x" aria-label="Close pane" title="Close pane" onClick={() => closePane(t.key, p)}><Icon name="close" size={10} /></button>}
                 <Term
                   id={p}
-                  visible={open && t.key === cur.key}
+                  visible={open && isTerm && t.key === cur.key}
                   focusOnShow={i === t.panes.length - 1}
                   onTitle={(title) => setTabs((ts) => ts.map((x) => (x.key === t.key && !x.custom && i === 0 ? { ...x, title } : x)))}
                 />

@@ -70,7 +70,9 @@ export function CodeEditor({ path }: { path: string }) {
   // Plain editing: the file model, edits flow back to the store.
   useEffect(() => {
     if (!editor || reviewing) return;
-    const m = modelFor(path, useStore.getState().files[path] ?? '');
+    // The language worker may already hold this file; never blank it before the text has loaded.
+    const known = useStore.getState().files[path];
+    const m = known != null ? modelFor(path, known) : monaco.editor.getModel(monaco.Uri.from({ scheme: 'file', path: '/' + path })) ?? modelFor(path, '');
     editor.setModel(m);
     const vs = viewStates.get(path);
     if (vs) editor.restoreViewState(vs);
