@@ -3,6 +3,7 @@ import { useStore, FLOW_TAB, SETTINGS_TAB, type Panel, stepHunks } from '../stat
 import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
+import { SearchPanel } from '../search/SearchPanel';
 
 export function Wordmark() {
   return (
@@ -111,7 +112,7 @@ export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
-      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
+      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <ChangesPanel /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : <Placeholder panel={panel} />}
     </aside>
   );
 }
