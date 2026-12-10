@@ -111,7 +111,10 @@ fn uj<T: DeserializeOwned>(s: &str) -> Option<T> {
 }
 
 fn enum_str<T: Serialize>(v: &T) -> String {
-    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
 }
 
 fn enum_parse<T: DeserializeOwned>(s: &str) -> Option<T> {
@@ -151,7 +154,11 @@ impl Store {
     }
 
     pub fn schema_version(&self) -> Result<i64> {
-        self.with(|db| db.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0)))
+        self.with(|db| {
+            db.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+        })
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
@@ -176,14 +183,23 @@ impl Store {
 
     pub fn project_root(&self, project_id: &str) -> Result<Option<String>> {
         self.with(|db| {
-            db.query_row("SELECT root_path FROM projects WHERE id = ?1", params![project_id], |r| r.get(0))
-                .optional()
+            db.query_row(
+                "SELECT root_path FROM projects WHERE id = ?1",
+                params![project_id],
+                |r| r.get(0),
+            )
+            .optional()
         })
     }
 
     pub fn app_settings(&self) -> Result<AppSettings> {
         let s: Option<String> = self.with(|db| {
-            db.query_row("SELECT value FROM meta WHERE key = 'app_settings'", [], |r| r.get(0)).optional()
+            db.query_row(
+                "SELECT value FROM meta WHERE key = 'app_settings'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
         })?;
         Ok(s.and_then(|s| uj(&s)).unwrap_or_default())
     }
@@ -201,13 +217,23 @@ impl Store {
 
     pub fn project_settings(&self, project_id: &str) -> Result<Option<ProjectSettings>> {
         let s: Option<String> = self.with(|db| {
-            db.query_row("SELECT settings FROM projects WHERE id = ?1", params![project_id], |r| r.get(0)).optional()
+            db.query_row(
+                "SELECT settings FROM projects WHERE id = ?1",
+                params![project_id],
+                |r| r.get(0),
+            )
+            .optional()
         })?;
         Ok(s.and_then(|s| uj(&s)))
     }
 
     pub fn set_project_settings(&self, project_id: &str, settings: &ProjectSettings) -> Result<()> {
-        self.with(|db| db.execute("UPDATE projects SET settings = ?2 WHERE id = ?1", params![project_id, j(settings)]))?;
+        self.with(|db| {
+            db.execute(
+                "UPDATE projects SET settings = ?2 WHERE id = ?1",
+                params![project_id, j(settings)],
+            )
+        })?;
         Ok(())
     }
 
@@ -262,11 +288,24 @@ impl Store {
     }
 
     pub fn touch_thread(&self, id: &str, at: u64) -> Result<()> {
-        self.with(|db| db.execute("UPDATE threads SET updated_at = ?2 WHERE id = ?1", params![id, at as i64]))?;
+        self.with(|db| {
+            db.execute(
+                "UPDATE threads SET updated_at = ?2 WHERE id = ?1",
+                params![id, at as i64],
+            )
+        })?;
         Ok(())
     }
 
-    pub fn add_message(&self, id: &str, thread_id: &str, role: &str, text: &str, model: Option<&str>, at: u64) -> Result<()> {
+    pub fn add_message(
+        &self,
+        id: &str,
+        thread_id: &str,
+        role: &str,
+        text: &str,
+        model: Option<&str>,
+        at: u64,
+    ) -> Result<()> {
         self.with(|db| {
             db.execute(
                 "INSERT INTO messages(id, thread_id, role, text, model, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -279,8 +318,12 @@ impl Store {
 
     pub fn messages(&self, thread_id: &str) -> Result<Vec<(String, String, u64)>> {
         self.with(|db| {
-            let mut st = db.prepare("SELECT role, text, at FROM messages WHERE thread_id = ?1 ORDER BY at, rowid")?;
-            let rows = st.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64)))?;
+            let mut st = db.prepare(
+                "SELECT role, text, at FROM messages WHERE thread_id = ?1 ORDER BY at, rowid",
+            )?;
+            let rows = st.query_map(params![thread_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64))
+            })?;
             rows.collect()
         })
     }
@@ -300,7 +343,8 @@ impl Store {
 
     pub fn plans(&self, project_id: &str) -> Result<Vec<Plan>> {
         let rows: Vec<String> = self.with(|db| {
-            let mut st = db.prepare("SELECT body FROM plans WHERE project_id = ?1 ORDER BY updated_at")?;
+            let mut st =
+                db.prepare("SELECT body FROM plans WHERE project_id = ?1 ORDER BY updated_at")?;
             let rows = st.query_map(params![project_id], |r| r.get(0))?;
             rows.collect()
         })?;
@@ -331,7 +375,14 @@ impl Store {
         Ok(out)
     }
 
-    pub fn save_checkpoint(&self, project_id: &str, step_id: &str, before: &str, after: &str, at: u64) -> Result<()> {
+    pub fn save_checkpoint(
+        &self,
+        project_id: &str,
+        step_id: &str,
+        before: &str,
+        after: &str,
+        at: u64,
+    ) -> Result<()> {
         self.with(|db| {
             db.execute(
                 "INSERT OR REPLACE INTO checkpoints(step_id, project_id, before_ref, after_ref, at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -343,12 +394,22 @@ impl Store {
 
     pub fn checkpoint(&self, step_id: &str) -> Result<Option<(String, String)>> {
         self.with(|db| {
-            db.query_row("SELECT before_ref, after_ref FROM checkpoints WHERE step_id = ?1", params![step_id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()
+            db.query_row(
+                "SELECT before_ref, after_ref FROM checkpoints WHERE step_id = ?1",
+                params![step_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
         })
     }
 
-    pub fn save_question_set(&self, project_id: &str, set: &QuestionSet, attempts: &std::collections::HashMap<Id, u32>, cleared: bool) -> Result<()> {
+    pub fn save_question_set(
+        &self,
+        project_id: &str,
+        set: &QuestionSet,
+        attempts: &std::collections::HashMap<Id, u32>,
+        cleared: bool,
+    ) -> Result<()> {
         self.with(|db| {
             db.execute(
                 "INSERT INTO question_sets(id, thread_id, project_id, body, attempts, cleared) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -361,13 +422,26 @@ impl Store {
 
     /// (set, project id, attempts, cleared)
     #[allow(clippy::type_complexity)]
-    pub fn question_sets(&self) -> Result<Vec<(QuestionSet, String, std::collections::HashMap<Id, u32>, bool)>> {
+    pub fn question_sets(
+        &self,
+    ) -> Result<
+        Vec<(
+            QuestionSet,
+            String,
+            std::collections::HashMap<Id, u32>,
+            bool,
+        )>,
+    > {
         let rows: Vec<(String, String, String, i64)> = self.with(|db| {
-            let mut st = db.prepare("SELECT body, project_id, attempts, cleared FROM question_sets")?;
+            let mut st =
+                db.prepare("SELECT body, project_id, attempts, cleared FROM question_sets")?;
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect()
         })?;
-        Ok(rows.into_iter().filter_map(|(b, p, a, c)| Some((uj(&b)?, p, uj(&a).unwrap_or_default(), c != 0))).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(b, p, a, c)| Some((uj(&b)?, p, uj(&a).unwrap_or_default(), c != 0)))
+            .collect())
     }
 
     // ---- events, usage, tuning log
@@ -375,17 +449,26 @@ impl Store {
     pub fn add_event(&self, thread_id: Option<&str>, at: u64, ev: &ServerEvent) -> Result<()> {
         let body = serde_json::to_value(ev)?;
         let ty = body["type"].as_str().unwrap_or("").to_string();
-        self.with(|db| db.execute("INSERT INTO events(thread_id, at, type, body) VALUES (?1, ?2, ?3, ?4)", params![thread_id, at as i64, ty, body.to_string()]))?;
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO events(thread_id, at, type, body) VALUES (?1, ?2, ?3, ?4)",
+                params![thread_id, at as i64, ty, body.to_string()],
+            )
+        })?;
         Ok(())
     }
 
     pub fn events(&self, thread_id: &str) -> Result<Vec<(u64, ServerEvent)>> {
         let rows: Vec<(i64, String)> = self.with(|db| {
-            let mut st = db.prepare("SELECT at, body FROM events WHERE thread_id = ?1 ORDER BY seq")?;
+            let mut st =
+                db.prepare("SELECT at, body FROM events WHERE thread_id = ?1 ORDER BY seq")?;
             let rows = st.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect()
         })?;
-        Ok(rows.into_iter().filter_map(|(at, b)| Some((at as u64, uj(&b)?))).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(at, b)| Some((at as u64, uj(&b)?)))
+            .collect())
     }
 
     pub fn bump_usage(&self, model: &str, day: u64) -> Result<u32> {
@@ -404,7 +487,12 @@ impl Store {
         let mut out = vec![];
         for id in step_ids {
             let at: Option<i64> = self.with(|db| {
-                db.query_row("SELECT at FROM checkpoints WHERE step_id = ?1", params![id], |r| r.get(0)).optional()
+                db.query_row(
+                    "SELECT at FROM checkpoints WHERE step_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
             })?;
             if let Some(at) = at {
                 out.push((id.clone(), at as u64));
@@ -434,17 +522,19 @@ impl Store {
             )
             .optional()
         })?;
-        Ok(row.and_then(|(id, project_id, snapshot_ref, files, plan, at)| {
-            Some(Rewind {
-                id,
-                project_id,
-                step_id: step_id.into(),
-                snapshot_ref,
-                files: uj(&files)?,
-                plan: uj(&plan)?,
-                at: at as u64,
-            })
-        }))
+        Ok(
+            row.and_then(|(id, project_id, snapshot_ref, files, plan, at)| {
+                Some(Rewind {
+                    id,
+                    project_id,
+                    step_id: step_id.into(),
+                    snapshot_ref,
+                    files: uj(&files)?,
+                    plan: uj(&plan)?,
+                    at: at as u64,
+                })
+            }),
+        )
     }
 
     pub fn mark_rewind_undone(&self, id: &str) -> Result<()> {
@@ -465,7 +555,12 @@ impl Store {
 
     pub fn walkthrough(&self, id: &str) -> Result<Option<Walkthrough>> {
         let s: Option<String> = self.with(|db| {
-            db.query_row("SELECT body FROM walkthroughs WHERE id = ?1", params![id], |r| r.get(0)).optional()
+            db.query_row(
+                "SELECT body FROM walkthroughs WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
         })?;
         Ok(s.and_then(|s| uj(&s)))
     }
@@ -473,7 +568,9 @@ impl Store {
     /// Newest first.
     pub fn walkthroughs(&self, project_id: &str) -> Result<Vec<Walkthrough>> {
         let rows: Vec<String> = self.with(|db| {
-            let mut st = db.prepare("SELECT body FROM walkthroughs WHERE project_id = ?1 ORDER BY created_at DESC")?;
+            let mut st = db.prepare(
+                "SELECT body FROM walkthroughs WHERE project_id = ?1 ORDER BY created_at DESC",
+            )?;
             let rows = st.query_map(params![project_id], |r| r.get(0))?;
             rows.collect()
         })?;
@@ -504,7 +601,9 @@ impl Store {
         let events = data_dir.join("events.jsonl");
         if let Ok(text) = std::fs::read_to_string(&events) {
             for line in text.lines() {
-                let Some(ev) = uj::<ServerEvent>(line) else { continue };
+                let Some(ev) = uj::<ServerEvent>(line) else {
+                    continue;
+                };
                 let v = serde_json::to_value(&ev).unwrap_or_default();
                 let thread = v["threadId"]
                     .as_str()
@@ -520,7 +619,9 @@ impl Store {
         let tuning = data_dir.join("tier-corrections.jsonl");
         if let Ok(text) = std::fs::read_to_string(&tuning) {
             for line in text.lines() {
-                let Some(v) = uj::<serde_json::Value>(line) else { continue };
+                let Some(v) = uj::<serde_json::Value>(line) else {
+                    continue;
+                };
                 let at = v["at"].as_u64().unwrap_or(0);
                 let kind = v["kind"].as_str().unwrap_or("unknown").to_string();
                 self.log_tuning(at, &kind, &v)?;
@@ -532,7 +633,12 @@ impl Store {
     }
 
     pub fn log_tuning(&self, at: u64, kind: &str, body: &serde_json::Value) -> Result<()> {
-        self.with(|db| db.execute("INSERT INTO tier_corrections(at, kind, body) VALUES (?1, ?2, ?3)", params![at as i64, kind, body.to_string()]))?;
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO tier_corrections(at, kind, body) VALUES (?1, ?2, ?3)",
+                params![at as i64, kind, body.to_string()],
+            )
+        })?;
         Ok(())
     }
 }
@@ -585,7 +691,13 @@ mod tests {
     #[test]
     fn roundtrip() {
         let s = Store::memory().unwrap();
-        let p = Project { id: "proj_1".into(), name: "shop".into(), root_path: "/x/shop".into(), languages: vec![], branch: "main".into() };
+        let p = Project {
+            id: "proj_1".into(),
+            name: "shop".into(),
+            root_path: "/x/shop".into(),
+            languages: vec![],
+            branch: "main".into(),
+        };
         s.upsert_project(&p, 1).unwrap();
         assert_eq!(s.project_settings("proj_1").unwrap(), None);
         let mut ps = ProjectSettings::default();
@@ -599,22 +711,57 @@ mod tests {
         s.set_app_settings(&a).unwrap();
         assert!(s.app_settings().unwrap().minimap);
         assert_eq!(s.recent_projects(10).unwrap()[0].name, "shop");
-        let t = Thread { id: "thr_1".into(), project_id: "proj_1".into(), title: "login".into(), mode: ThreadMode::Review, status: ThreadStatus::Idle };
+        let t = Thread {
+            id: "thr_1".into(),
+            project_id: "proj_1".into(),
+            title: "login".into(),
+            mode: ThreadMode::Review,
+            status: ThreadStatus::Idle,
+        };
         s.upsert_thread(&t, 2).unwrap();
-        s.add_message("m1", "thr_1", "user", "add login", None, 3).unwrap();
-        s.add_message("m2", "thr_1", "assistant", "done", Some("opencode/big-pickle"), 4).unwrap();
+        s.add_message("m1", "thr_1", "user", "add login", None, 3)
+            .unwrap();
+        s.add_message(
+            "m2",
+            "thr_1",
+            "assistant",
+            "done",
+            Some("opencode/big-pickle"),
+            4,
+        )
+        .unwrap();
         assert_eq!(s.messages("thr_1").unwrap().len(), 2);
         let th = s.threads("proj_1").unwrap();
         assert_eq!(th[0].updated_at, 4);
         assert_eq!(th[0].message_count, 2);
-        s.add_event(Some("thr_1"), 5, &ServerEvent::AgentError { thread_id: "thr_1".into(), message: "x".into() }).unwrap();
+        s.add_event(
+            Some("thr_1"),
+            5,
+            &ServerEvent::AgentError {
+                thread_id: "thr_1".into(),
+                message: "x".into(),
+            },
+        )
+        .unwrap();
         assert_eq!(s.events("thr_1").unwrap().len(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 2);
         assert_eq!(s.usage_since(0).unwrap()[0].requests, 2);
-        let w = Walkthrough { id: "wt_1".into(), project_id: "proj_1".into(), title: "t".into(), entry: "f".into(), stops: vec![], notes_ready: false, created_at: 9 };
+        let w = Walkthrough {
+            id: "wt_1".into(),
+            project_id: "proj_1".into(),
+            title: "t".into(),
+            entry: "f".into(),
+            stops: vec![],
+            notes_ready: false,
+            created_at: 9,
+        };
         s.save_walkthrough(&w).unwrap();
-        s.save_walkthrough(&Walkthrough { notes_ready: true, ..w.clone() }).unwrap();
+        s.save_walkthrough(&Walkthrough {
+            notes_ready: true,
+            ..w.clone()
+        })
+        .unwrap();
         assert!(s.walkthrough("wt_1").unwrap().unwrap().notes_ready);
         assert_eq!(s.walkthroughs("proj_1").unwrap().len(), 1);
     }
@@ -628,9 +775,12 @@ mod tests {
         drop(s);
         // Reopening applies nothing new.
         let s = Store::open(&path).unwrap();
-        let n: i64 = s.with(|db| db.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))).unwrap();
+        let n: i64 = s
+            .with(|db| db.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0)))
+            .unwrap();
         assert_eq!(n, SCHEMA_VERSION);
-        s.with(|db| db.execute("INSERT INTO schema_migrations VALUES (999, 0)", [])).unwrap();
+        s.with(|db| db.execute("INSERT INTO schema_migrations VALUES (999, 0)", []))
+            .unwrap();
         drop(s);
         let err = Store::open(&path).err().unwrap().to_string();
         assert!(err.contains("newer veeria"), "{err}");
@@ -639,9 +789,20 @@ mod tests {
     #[test]
     fn imports_legacy_jsonl_once() {
         let d = tempfile::tempdir().unwrap();
-        let ev = ServerEvent::AgentError { thread_id: "thr_9".into(), message: "x".into() };
-        std::fs::write(d.path().join("events.jsonl"), format!("{}\nnot json\n", serde_json::to_string(&ev).unwrap())).unwrap();
-        std::fs::write(d.path().join("tier-corrections.jsonl"), "{\"kind\":\"rejected-routine\",\"at\":5}\n").unwrap();
+        let ev = ServerEvent::AgentError {
+            thread_id: "thr_9".into(),
+            message: "x".into(),
+        };
+        std::fs::write(
+            d.path().join("events.jsonl"),
+            format!("{}\nnot json\n", serde_json::to_string(&ev).unwrap()),
+        )
+        .unwrap();
+        std::fs::write(
+            d.path().join("tier-corrections.jsonl"),
+            "{\"kind\":\"rejected-routine\",\"at\":5}\n",
+        )
+        .unwrap();
         let s = Store::memory().unwrap();
         assert_eq!(s.import_legacy(d.path()).unwrap(), 2);
         assert_eq!(s.events("thr_9").unwrap().len(), 1);
@@ -653,7 +814,13 @@ mod tests {
     fn a_long_thread_loads_fast() {
         let d = tempfile::tempdir().unwrap();
         let s = Store::open(&d.path().join("veeria.db")).unwrap();
-        let t = Thread { id: "thr_1".into(), project_id: "p".into(), title: "big".into(), mode: ThreadMode::Review, status: ThreadStatus::Idle };
+        let t = Thread {
+            id: "thr_1".into(),
+            project_id: "p".into(),
+            title: "big".into(),
+            mode: ThreadMode::Review,
+            status: ThreadStatus::Idle,
+        };
         s.upsert_thread(&t, 1).unwrap();
         let text = "a fairly ordinary agent reply about a function and why it changed. ".repeat(8);
         s.with(|db| {

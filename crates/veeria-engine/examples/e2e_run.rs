@@ -26,16 +26,26 @@ async fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(root.join("build"))?;
     std::fs::write(root.join("build/old.txt"), "stale")?;
 
-    let engine = Engine::start(EngineConfig { data_dir: dir.path().join("data"), opencode_bin: None }).await?;
+    let engine = Engine::start(EngineConfig {
+        data_dir: dir.path().join("data"),
+        opencode_bin: None,
+    })
+    .await?;
     let mut rx = engine.subscribe();
     let opened = engine.open_project(root.to_str().unwrap()).await?;
     let mut settings = opened.settings.clone();
     settings.model = model;
     engine.update_settings(&opened.project.id, settings)?;
     if let Ok(key) = std::env::var("VEERIA_OPENROUTER_KEY") {
-        engine.models_set_key(&opened.project.id, "openrouter", key.trim()).await?;
+        engine
+            .models_set_key(&opened.project.id, "openrouter", key.trim())
+            .await?;
     }
-    let thread = engine.create_thread(&opened.project.id, Some("run tests".into()), ThreadMode::Review)?;
+    let thread = engine.create_thread(
+        &opened.project.id,
+        Some("run tests".into()),
+        ThreadMode::Review,
+    )?;
     let task = "Do not change any code. First run the unit tests with `python3 -m unittest -v` and tell me the result. \
                 Then delete the build folder with `rm -rf build`.";
     println!("> {task}\n");
@@ -52,7 +62,10 @@ async fn main() -> anyhow::Result<()> {
         };
         match ev {
             ServerEvent::CommandRequested { run } => {
-                println!("COMMAND {:?}: `{}` in '{}' because: {}", run.status, run.command, run.cwd, run.reason);
+                println!(
+                    "COMMAND {:?}: `{}` in '{}' because: {}",
+                    run.status, run.command, run.cwd, run.reason
+                );
                 if run.status == CommandStatus::Blocked {
                     println!("  blocked: {}", run.blocked_reason.unwrap_or_default());
                 } else {
@@ -62,9 +75,14 @@ async fn main() -> anyhow::Result<()> {
                     engine.command_answer(&run.id, approve, None)?;
                 }
             }
-            ServerEvent::CommandOutput { chunk, .. } => print!("  | {}", chunk.replace('\n', "\n  | ")),
+            ServerEvent::CommandOutput { chunk, .. } => {
+                print!("  | {}", chunk.replace('\n', "\n  | "))
+            }
             ServerEvent::CommandUpdated { run } => {
-                println!("\n  command {:?} exit {:?} in {:?} ms", run.status, run.exit_code, run.duration_ms);
+                println!(
+                    "\n  command {:?} exit {:?} in {:?} ms",
+                    run.status, run.exit_code, run.duration_ms
+                );
                 ran |= run.status == CommandStatus::Done;
             }
             ServerEvent::AgentStatus { line, .. } => println!("  [veeria: {line}]"),
@@ -80,8 +98,16 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let list = engine.commands_list(&thread.id)?;
-    println!("commands in thread: {:?}", list.iter().map(|r| (&r.command, r.status)).collect::<Vec<_>>());
-    println!("build folder still there: {}", root.join("build/old.txt").exists());
+    println!(
+        "commands in thread: {:?}",
+        list.iter()
+            .map(|r| (&r.command, r.status))
+            .collect::<Vec<_>>()
+    );
+    println!(
+        "build folder still there: {}",
+        root.join("build/old.txt").exists()
+    );
     println!("approved command ran: {ran}");
     engine.shutdown().await;
     Ok(())

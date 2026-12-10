@@ -15,7 +15,10 @@ use veeria_engine::{Engine, EngineConfig};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::var("RUST_LOG").is_ok() {
-        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(std::io::stderr)
+            .init();
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let model = args
@@ -49,7 +52,12 @@ async fn main() -> anyhow::Result<()> {
         opened.project.name, opened.project.languages, opened.git_initialised
     );
     for l in engine.log_recent(None) {
-        println!("  [output {:?}/{:?}] {}", l.source, l.level, &l.text[..l.text.len().min(140)]);
+        println!(
+            "  [output {:?}/{:?}] {}",
+            l.source,
+            l.level,
+            &l.text[..l.text.len().min(140)]
+        );
     }
     let mut settings = opened.settings.clone();
     settings.model = model.clone();
@@ -100,7 +108,11 @@ async fn main() -> anyhow::Result<()> {
         };
         if std::env::var("VEERIA_E2E_VERBOSE").is_ok() {
             let j = serde_json::to_string(&ev).unwrap_or_default();
-            eprintln!("[{:>4.0}s] {}", started.elapsed().as_secs_f32(), &j[..j.len().min(160)]);
+            eprintln!(
+                "[{:>4.0}s] {}",
+                started.elapsed().as_secs_f32(),
+                &j[..j.len().min(160)]
+            );
         }
         match ev {
             ServerEvent::AgentDelta { text: t, done, .. } => {
@@ -293,13 +305,30 @@ async fn main() -> anyhow::Result<()> {
         .map(|r| r.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default();
     println!("opencode run dirs left after stop: {leftovers:?}");
-    let engine2 = Engine::start(EngineConfig { data_dir: data, opencode_bin: None }).await?;
+    let engine2 = Engine::start(EngineConfig {
+        data_dir: data,
+        opencode_bin: None,
+    })
+    .await?;
     let recent = engine2.projects_recent()?;
-    println!("recent projects: {:?}", recent.iter().map(|p| &p.name).collect::<Vec<_>>());
+    println!(
+        "recent projects: {:?}",
+        recent.iter().map(|p| &p.name).collect::<Vec<_>>()
+    );
     let threads = engine2.threads_list(&opened.project.id)?;
-    println!("threads: {:?}", threads.iter().map(|t| (&t.thread.title, t.thread.status)).collect::<Vec<_>>());
+    println!(
+        "threads: {:?}",
+        threads
+            .iter()
+            .map(|t| (&t.thread.title, t.thread.status))
+            .collect::<Vec<_>>()
+    );
     let feed = engine2.thread_load(&thread.id)?;
-    let msgs = feed.items.iter().filter(|i| matches!(i, FeedItem::Message { .. })).count();
+    let msgs = feed
+        .items
+        .iter()
+        .filter(|i| matches!(i, FeedItem::Message { .. }))
+        .count();
     println!(
         "reloaded feed: {} items ({msgs} messages), plan: {:?}",
         feed.items.len(),
@@ -314,7 +343,14 @@ async fn main() -> anyhow::Result<()> {
     // Walkthrough of the finished feature, with veeria's notes.
     let mut rx2 = engine2.subscribe();
     let wt = engine2.walkthrough_create(&opened.project.id, "cart_total", None)?;
-    println!("walkthrough \"{}\": {:?}", wt.title, wt.stops.iter().map(|s| (&s.name, s.depth)).collect::<Vec<_>>());
+    println!(
+        "walkthrough \"{}\": {:?}",
+        wt.title,
+        wt.stops
+            .iter()
+            .map(|s| (&s.name, s.depth))
+            .collect::<Vec<_>>()
+    );
     let deadline = std::time::Instant::now() + Duration::from_secs(180);
     while std::time::Instant::now() < deadline {
         if let Ok(Ok(ServerEvent::WalkthroughUpdated { walkthrough })) =
@@ -328,11 +364,19 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
-    println!("saved walkthroughs: {}", engine2.walkthrough_list(&opened.project.id)?.len());
+    println!(
+        "saved walkthroughs: {}",
+        engine2.walkthrough_list(&opened.project.id)?.len()
+    );
 
     // History: list checkpoints, preview a rewind to the first step, rewind, undo.
     let cps = engine2.checkpoints_list(&thread.id)?;
-    println!("checkpoints: {:?}", cps.iter().map(|c| (c.order, &c.file, c.status)).collect::<Vec<_>>());
+    println!(
+        "checkpoints: {:?}",
+        cps.iter()
+            .map(|c| (c.order, &c.file, c.status))
+            .collect::<Vec<_>>()
+    );
     if let Some(first) = cps.iter().min_by_key(|c| c.order) {
         let before_files: Vec<(String, Option<String>)> = ["app/discounts.py", "app/cart.py"]
             .iter()
@@ -341,11 +385,20 @@ async fn main() -> anyhow::Result<()> {
         let pv = engine2.checkpoint_preview(&first.step_id).await?;
         println!(
             "rewind preview: {:?}",
-            pv.files.iter().map(|f| (&f.path, f.current.is_some(), f.restored.is_some())).collect::<Vec<_>>()
+            pv.files
+                .iter()
+                .map(|f| (&f.path, f.current.is_some(), f.restored.is_some()))
+                .collect::<Vec<_>>()
         );
         let restored = engine2.checkpoint_rewind(&first.step_id).await?;
-        println!("rewound: {restored:?}; discounts.py exists: {}", root.join("app/discounts.py").exists());
-        assert!(engine2.checkpoints_list(&thread.id)?.iter().any(|c| c.can_undo_rewind));
+        println!(
+            "rewound: {restored:?}; discounts.py exists: {}",
+            root.join("app/discounts.py").exists()
+        );
+        assert!(engine2
+            .checkpoints_list(&thread.id)?
+            .iter()
+            .any(|c| c.can_undo_rewind));
         let back = engine2.checkpoint_undo_rewind(&first.step_id).await?;
         let same = before_files
             .iter()
