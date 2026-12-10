@@ -49,7 +49,7 @@ export function CommandCard({ run, out }: { run: CommandRun; out: string }) {
       </div>
       <pre className="vx-cmd-line mono"><span className="muted">$ </span>{run.command}</pre>
       <div className="vx-cmd-meta muted">
-        in <span className="mono">{run.cwd ? run.cwd : 'the project folder'}</span>
+        {run.cwd ? <>in <span className="mono">{run.cwd}</span></> : 'in the project folder'}
         {run.reason && <> · {run.reason}</>}
       </div>
       {run.status === 'blocked' && run.blockedReason && <p className="vx-cmd-why">{run.blockedReason}</p>}
