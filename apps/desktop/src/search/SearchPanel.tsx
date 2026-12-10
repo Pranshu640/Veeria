@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
 import { isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
+import type { SearchResult } from '@veeria/contracts';
 
 export type Hit = { path: string; line: number; col: number; text: string };
 const MAX_HITS = 2000;
 
 /** Project-wide text search. Uses the core's search_text when it has one, else scans files itself. */
-async function searchCore(projectId: string, query: string, regex: boolean, caseSensitive: boolean, glob: string): Promise<Hit[]> {
+async function searchCore(projectId: string, query: string, regex: boolean, caseSensitive: boolean, glob: string): Promise<{ hits: Hit[]; truncated: boolean }> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<Hit[]>('plugin:veeria|search_text', { projectId, query, regex, caseSensitive, glob: glob || null });
+  const r = await invoke<SearchResult | Hit[]>('plugin:veeria|search_text', { projectId, query, regex, caseSensitive, glob: glob || null });
+  // Older cores returned a bare array.
+  return Array.isArray(r) ? { hits: r, truncated: r.length >= MAX_HITS } : r;
 }
 
 const TEXT_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|json|md|py|rs|go|java|kt|rb|php|css|scss|html|vue|svelte|toml|yaml|yml|sql|sh|txt|c|h|cpp|hpp|cs|swift)$/i;
@@ -51,6 +54,7 @@ export function SearchPanel() {
   const [glob, setGlob] = useState('');
   const [showGlob, setShowGlob] = useState(false);
   const [hits, setHits] = useState<Hit[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -76,14 +80,16 @@ export function SearchPanel() {
       setBusy(true); setErr(null);
       try {
         let res: Hit[];
+        let cut = false;
+        const local = async () => { res = await searchLocal(q, regex, cs, glob, signal); cut = res.length >= MAX_HITS; };
         if (!isDemo) {
-          try { res = await searchCore(project.id, q, regex, cs, glob); }
+          try { const r = await searchCore(project.id, q, regex, cs, glob); res = r.hits; cut = r.truncated; }
           catch (e) {
             if (!/not found|unknown|command/i.test(String(e))) throw e;
-            res = await searchLocal(q, regex, cs, glob, signal);
+            await local();
           }
-        } else res = await searchLocal(q, regex, cs, glob, signal);
-        if (!signal.stop) setHits(res);
+        } else await local();
+        if (!signal.stop) { setHits(res!); setTruncated(cut); }
       } catch (e) {
         if (!signal.stop) { setErr(e instanceof Error ? e.message : String(e)); setHits([]); }
       } finally {
@@ -183,7 +189,7 @@ export function SearchPanel() {
           {err ? <span style={{ color: 'var(--removed)' }}>{err}</span>
             : busy ? 'Searching…'
             : note ? note
-            : q ? `${hits.length}${hits.length >= MAX_HITS ? '+' : ''} results in ${groups.length} files` : ''}
+            : q ? `${hits.length}${truncated ? '+' : ''} results in ${groups.length} files` : ''}
         </div>
       </div>
       <div className="vx-search-results">

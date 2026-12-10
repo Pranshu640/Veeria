@@ -5,9 +5,9 @@
 export * from './generated/veeria';
 
 import type {
-  CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsList, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
+  CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsCreate, FsDelete, FsList, FsRename, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
-  ThreadCreate, ThreadSend,
+  ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
 } from './generated/veeria';
 
 export type Id = string;
@@ -39,6 +39,14 @@ export interface ClientCalls {
   fs_write: FsWrite;
   models_list: ModelsList;
   models_set_key: ModelsSetKey;
+  fs_create: FsCreate;
+  fs_rename: FsRename;
+  fs_delete: FsDelete;
+  search_text: SearchText;
+  threads_list: ThreadsList;
+  thread_load: ThreadLoad;
+  projects_recent: ProjectsRecent;
+  usage_summary: UsageSummary;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';
