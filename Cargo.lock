@@ -2614,6 +2614,7 @@ dependencies = [
  "globset",
  "ignore",
  "keyring",
+ "libc",
  "notify",
  "rand 0.8.8",
  "regex",
