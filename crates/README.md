@@ -80,7 +80,10 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | coach_submit | stepId, text | CoachFeedback |
 | coach_handoff | stepId | – (the agent's version is shown for review) |
 | questions_answer | setId, answers | AnswerFeedback[] |
-| checkpoint_rewind | stepId | restored file paths |
+| checkpoint_rewind | stepId | restored file paths (the tree before the rewind is kept so it can be undone) |
+| checkpoints_list | threadId | CheckpointInfo[] (applied steps, newest first; `canUndoRewind`) |
+| checkpoint_preview | stepId | RewindPreview: each file's text now and after the rewind (None = missing/deleted) |
+| checkpoint_undo_rewind | stepId | restored file paths (files and step states back as before the latest rewind) |
 | graph_get | scope (step, plan, symbol), id | GraphDelta (symbol id: `file::Qualified.name`) |
 | fs_read / fs_list | path | string / FsEntry[] |
 | fs_write | path, text | – (refused while that file is in review) |
@@ -90,7 +93,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | fs_copy | from, to | – (Duplicate; refuses to replace anything) |
 | search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
 | projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
-| threads_list | projectId | ThreadSummary[] (most recently active first) |
+| threads_list | projectId | ThreadSummary[] (most recently active first; `messageCount` 0 = never used). A thread named "New thread" takes its title from the first message (thread.updated). |
 | thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
 | usage_summary | days? (30) | UsageDay[] |
 | walkthrough_create | projectId, entry (function/route name, node id or file), title? | Walkthrough (stops in call order; notes follow in `walkthrough.updated`) |

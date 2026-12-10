@@ -166,6 +166,18 @@ impl Gate {
         Some((plan, props))
     }
 
+    /// Plans of a thread, oldest first.
+    pub fn thread_plans(&self, thread_id: &str) -> Vec<Plan> {
+        let mut v: Vec<Plan> = self
+            .plans
+            .values()
+            .filter(|p| p.thread_id == thread_id)
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
     pub fn plan_id_of_step(&self, step_id: &str) -> Option<Id> {
         self.step_plan.get(step_id).cloned()
     }
@@ -814,8 +826,9 @@ impl Gate {
     }
 
     /// Files written by this step and every later applied step of its plan (for rewind).
-    pub fn rewind_targets(&mut self, step_id: &str) -> R<(Vec<String>, Vec<Id>)> {
-        let plan = self.plan_of_step(step_id)?.clone();
+    /// Files and steps a rewind to `step_id` touches, without changing anything.
+    pub fn rewind_scope(&self, step_id: &str) -> R<(Vec<String>, Vec<Id>)> {
+        let plan = self.plan_of_step(step_id)?;
         let pos = plan.steps.iter().position(|s| s.id == step_id).unwrap();
         let later: Vec<&Step> = plan.steps[pos..]
             .iter()
@@ -825,6 +838,12 @@ impl Gate {
         files.sort();
         files.dedup();
         let ids: Vec<Id> = later.iter().map(|s| s.id.clone()).collect();
+        Ok((files, ids))
+    }
+
+    pub fn rewind_targets(&mut self, step_id: &str) -> R<(Vec<String>, Vec<Id>)> {
+        let plan = self.plan_of_step(step_id)?.clone();
+        let (files, ids) = self.rewind_scope(step_id)?;
         for sid in &ids {
             self.step_mut(sid)?.status = StepStatus::Skipped;
         }

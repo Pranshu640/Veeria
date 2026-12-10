@@ -42,6 +42,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-walkthrough-create`
 - `allow-walkthrough-list`
 - `allow-walkthrough-get`
+- `allow-checkpoints-list`
+- `allow-checkpoint-preview`
+- `allow-checkpoint-undo-rewind`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -53,6 +56,32 @@ Everything the veeria desktop UI needs: all veeria commands.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`veeria:allow-checkpoint-preview`
+
+</td>
+<td>
+
+Enables the checkpoint_preview command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoint-preview`
+
+</td>
+<td>
+
+Denies the checkpoint_preview command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -76,6 +105,58 @@ Enables the checkpoint_rewind command without any pre-configured scope.
 <td>
 
 Denies the checkpoint_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-checkpoint-undo-rewind`
+
+</td>
+<td>
+
+Enables the checkpoint_undo_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoint-undo-rewind`
+
+</td>
+<td>
+
+Denies the checkpoint_undo_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-checkpoints-list`
+
+</td>
+<td>
+
+Enables the checkpoints_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoints-list`
+
+</td>
+<td>
+
+Denies the checkpoints_list command without any pre-configured scope.
 
 </td>
 </tr>

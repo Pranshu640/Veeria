@@ -241,6 +241,21 @@ async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> R
 }
 
 #[tauri::command]
+async fn checkpoints_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<CheckpointInfo>> {
+    engine.checkpoints_list(&thread_id).map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoint_preview(engine: State<'_, Engine>, step_id: String) -> Res<RewindPreview> {
+    engine.checkpoint_preview(&step_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoint_undo_rewind(engine: State<'_, Engine>, step_id: String) -> Res<Vec<String>> {
+    engine.checkpoint_undo_rewind(&step_id).await.map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -297,6 +312,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_create,
             walkthrough_list,
             walkthrough_get,
+            checkpoints_list,
+            checkpoint_preview,
+            checkpoint_undo_rewind,
             models_list,
             models_set_key,
         ])

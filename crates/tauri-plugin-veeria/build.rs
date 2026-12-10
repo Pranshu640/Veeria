@@ -38,6 +38,9 @@ const COMMANDS: &[&str] = &[
     "walkthrough_create",
     "walkthrough_list",
     "walkthrough_get",
+    "checkpoints_list",
+    "checkpoint_preview",
+    "checkpoint_undo_rewind",
     "models_list",
     "models_set_key",
 ];

@@ -178,6 +178,19 @@ pub async fn restore_files(root: &Path, commit: &str, files: &[String]) -> Resul
     Ok(())
 }
 
+/// A file's text in a checkpoint; None when the checkpoint does not have it.
+pub async fn file_at(root: &Path, commit: &str, file: &str) -> Option<String> {
+    let o = Command::new("git")
+        .args(["cat-file", "blob", &format!("{commit}:{file}")])
+        .current_dir(root)
+        .output()
+        .await
+        .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

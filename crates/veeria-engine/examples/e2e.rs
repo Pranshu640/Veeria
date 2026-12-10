@@ -329,6 +329,29 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     println!("saved walkthroughs: {}", engine2.walkthrough_list(&opened.project.id)?.len());
+
+    // History: list checkpoints, preview a rewind to the first step, rewind, undo.
+    let cps = engine2.checkpoints_list(&thread.id)?;
+    println!("checkpoints: {:?}", cps.iter().map(|c| (c.order, &c.file, c.status)).collect::<Vec<_>>());
+    if let Some(first) = cps.iter().min_by_key(|c| c.order) {
+        let before_files: Vec<(String, Option<String>)> = ["app/discounts.py", "app/cart.py"]
+            .iter()
+            .map(|f| (f.to_string(), std::fs::read_to_string(root.join(f)).ok()))
+            .collect();
+        let pv = engine2.checkpoint_preview(&first.step_id).await?;
+        println!(
+            "rewind preview: {:?}",
+            pv.files.iter().map(|f| (&f.path, f.current.is_some(), f.restored.is_some())).collect::<Vec<_>>()
+        );
+        let restored = engine2.checkpoint_rewind(&first.step_id).await?;
+        println!("rewound: {restored:?}; discounts.py exists: {}", root.join("app/discounts.py").exists());
+        assert!(engine2.checkpoints_list(&thread.id)?.iter().any(|c| c.can_undo_rewind));
+        let back = engine2.checkpoint_undo_rewind(&first.step_id).await?;
+        let same = before_files
+            .iter()
+            .all(|(f, t)| std::fs::read_to_string(root.join(f)).ok() == *t);
+        println!("undo rewind: {back:?}; files identical to before the rewind: {same}");
+    }
     engine2.shutdown().await;
     Ok(())
 }

@@ -1084,6 +1084,20 @@ impl Engine {
     pub async fn send(&self, thread_id: &str, text: &str, mode: ThreadMode) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
         let history = self.0.store.messages(thread_id).unwrap_or_default();
+        if history.is_empty() {
+            let titled = {
+                let mut st = self.0.st.lock().unwrap();
+                st.threads.get_mut(thread_id).and_then(|t| {
+                    (t.thread.title == "New thread").then(|| {
+                        t.thread.title = title_from(text);
+                        t.thread.clone()
+                    })
+                })
+            };
+            if let Some(thread) = titled {
+                self.emit(ServerEvent::ThreadUpdated { thread });
+            }
+        }
         self.0
             .store
             .add_message(&new_id("msg"), thread_id, "user", text, None, now_ms())?;
@@ -1953,6 +1967,25 @@ impl Engine {
                 gg.plan_of_step(step_id).map_err(gate_err)?.clone(),
             )
         };
+        // Keep what is on disk now so the rewind can be undone.
+        let (scope_files, _) = g.lock().unwrap().rewind_scope(step_id).map_err(gate_err)?;
+        let at = now_ms();
+        let snapshot = checks::snapshot(
+            &root,
+            &format!("rewind-{step_id}-{at}"),
+            &format!("veeria: before rewinding to {step_id}"),
+        )
+        .await?;
+        let (pid, _) = self.gate_for_step(step_id)?;
+        self.0.store.save_rewind(&crate::store::Rewind {
+            id: new_id("rw"),
+            project_id: pid,
+            step_id: step_id.into(),
+            snapshot_ref: snapshot,
+            files: scope_files,
+            plan: plan.clone(),
+            at,
+        })?;
         let (files, steps) = g
             .lock()
             .unwrap()
@@ -1972,6 +2005,95 @@ impl Engine {
             t.note = Some(note);
         }
         Ok(files)
+    }
+
+    /// What a rewind to `step_id` would change: each file now and after.
+    pub async fn checkpoint_preview(&self, step_id: &str) -> Result<RewindPreview> {
+        let (_, g) = self.gate_for_step(step_id)?;
+        let before = self
+            .0
+            .store
+            .checkpoint(step_id)?
+            .map(|c| c.0)
+            .ok_or_else(|| anyhow!("no checkpoint for {step_id}"))?;
+        let (root, (files, steps)) = {
+            let gg = g.lock().unwrap();
+            (gg.root.clone(), gg.rewind_scope(step_id).map_err(gate_err)?)
+        };
+        let mut out = vec![];
+        for f in files {
+            out.push(RewindFile {
+                current: std::fs::read_to_string(root.join(&f)).ok(),
+                restored: checks::file_at(&root, &before, &f).await,
+                path: f,
+            });
+        }
+        Ok(RewindPreview {
+            step_id: step_id.into(),
+            files: out,
+            steps,
+        })
+    }
+
+    /// Reverses the latest rewind to `step_id`: files back as they were, steps
+    /// back to applied. Returns the restored files.
+    pub async fn checkpoint_undo_rewind(&self, step_id: &str) -> Result<Vec<String>> {
+        let rw = self
+            .0
+            .store
+            .open_rewind(step_id)?
+            .ok_or_else(|| anyhow!("no rewind to undo for {step_id}"))?;
+        let g = self.gate(&rw.project_id)?;
+        let root = g.lock().unwrap().root.clone();
+        checks::restore_files(&root, &rw.snapshot_ref, &rw.files).await?;
+        {
+            let mut gg = g.lock().unwrap();
+            gg.restore(vec![rw.plan.clone()], vec![]);
+            gg.index.refresh();
+        }
+        self.0.store.mark_rewind_undone(&rw.id)?;
+        self.emit(ServerEvent::PlanUpdated { plan: rw.plan.clone() });
+        if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(&rw.plan.thread_id) {
+            t.note = Some(format!(
+                "The person undid their rewind: {} are back as they were before it, and the plan's steps are applied again. Re-read files before changing them.",
+                rw.files.join(", ")
+            ));
+        }
+        Ok(rw.files)
+    }
+
+    /// Applied steps of a thread that can be rewound to, newest first.
+    pub fn checkpoints_list(&self, thread_id: &str) -> Result<Vec<CheckpointInfo>> {
+        let pid = self.thread_project(thread_id)?;
+        let plans = match self.gate(&pid) {
+            Ok(g) => g.lock().unwrap().thread_plans(thread_id),
+            Err(_) => self
+                .0
+                .store
+                .plans(&pid)?
+                .into_iter()
+                .filter(|p| p.thread_id == thread_id)
+                .collect(),
+        };
+        let mut out = vec![];
+        for plan in &plans {
+            let ids: Vec<String> = plan.steps.iter().map(|s| s.id.clone()).collect();
+            for (sid, at) in self.0.store.checkpoint_times(&ids)? {
+                let Some(step) = plan.steps.iter().find(|s| s.id == sid) else { continue };
+                out.push(CheckpointInfo {
+                    step_id: sid.clone(),
+                    plan_id: plan.id.clone(),
+                    order: step.order,
+                    file: step.file.clone(),
+                    intent: step.intent.clone(),
+                    at,
+                    status: step.status,
+                    can_undo_rewind: self.0.store.open_rewind(&sid)?.is_some(),
+                });
+            }
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.at));
+        Ok(out)
     }
 
     pub fn graph_get(&self, scope: GraphScope, id: &str) -> Result<GraphDelta> {
@@ -3160,6 +3282,19 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A thread title from the person's first message: its first line, cut at a
+/// word near 60 characters.
+fn title_from(text: &str) -> String {
+    const MAX: usize = 60;
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("New thread");
+    if line.chars().count() <= MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(MAX).collect();
+    let at = cut.rfind(' ').filter(|i| *i > MAX / 2).unwrap_or(cut.len());
+    format!("{}…", cut[..at].trim_end_matches([',', '.', ':', ';', ' ']))
+}
+
 /// One OpenCode log line for the Output panel: drops debug noise and the
 /// timestamp/run fields (the panel has its own time).
 fn parse_opencode_log(raw: &str) -> Option<(LogLevel, String)> {
@@ -3268,6 +3403,14 @@ mod tests {
         assert_eq!(t, r#""stream error" providerID=opencode"#);
         assert_eq!(parse_opencode_log("timestamp=x level=INFO run=y message=init").unwrap().1, "init");
         assert!(parse_opencode_log("timestamp=x level=DEBUG run=y message=bus").is_none());
+    }
+
+    #[test]
+    fn thread_titles_from_the_first_message() {
+        assert_eq!(title_from("\n  Fix the login bug\nmore detail"), "Fix the login bug");
+        let t = title_from("Add discount codes: a new function apply_discount(total, code) in a new file app/discounts.py");
+        assert!(t.ends_with('…') && t.chars().count() <= 61, "{t}");
+        assert!(t.starts_with("Add discount codes"));
     }
 
     #[test]

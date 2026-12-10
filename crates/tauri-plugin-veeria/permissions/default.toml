@@ -41,6 +41,9 @@ permissions = [
   "allow-walkthrough-create",
   "allow-walkthrough-list",
   "allow-walkthrough-get",
+  "allow-checkpoints-list",
+  "allow-checkpoint-preview",
+  "allow-checkpoint-undo-rewind",
   "allow-models-list",
   "allow-models-set-key",
 ]
