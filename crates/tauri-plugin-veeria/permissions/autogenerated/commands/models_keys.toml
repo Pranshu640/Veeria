@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-models-keys"
+description = "Enables the models_keys command without any pre-configured scope."
+commands.allow = ["models_keys"]
+
+[[permission]]
+identifier = "deny-models-keys"
+description = "Denies the models_keys command without any pre-configured scope."
+commands.deny = ["models_keys"]

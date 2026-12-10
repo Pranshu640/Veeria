@@ -192,6 +192,27 @@ impl Store {
         })
     }
 
+    /// A small non-secret value in the meta table.
+    pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        self.with(|db| {
+            db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
+            .optional()
+        })
+    }
+
+    pub fn meta_set(&self, key: &str, value: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO meta(key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = ?2",
+                params![key, value],
+            )
+        })?;
+        Ok(())
+    }
+
     pub fn app_settings(&self) -> Result<AppSettings> {
         let s: Option<String> = self.with(|db| {
             db.query_row(

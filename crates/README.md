@@ -110,7 +110,9 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | command_cancel | runId | – (stops a running command; declines a pending one) |
 | commands_list | threadId | CommandRun[] (oldest first, from veeria.db) |
 | models_list | projectId | ModelInfo[] |
-| models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
+| models_set_key | projectId, provider, key | – (saved in the OS keychain; OpenCode restarts with it when no turn is running) |
+| models_keys | – | ProviderKey[] {provider, storedIn: "keychain" or "file"} (never the key) |
+| models_remove_key | provider | – (deleted from the keychain; idle OpenCode runs restart without it) |
 
 Events on `veeria://event`: `thread.updated`, `agent.delta` (`done: true` ends a
 turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
@@ -170,9 +172,14 @@ Zero setup: OpenCode's free models (`opencode/big-pickle` plans and proposes,
 `opencode/deepseek-v4.1-flash-free` explains and grades). On a rate limit or an
 unavailable model the thread continues on the next free model in a fresh
 OpenCode session (context rebuilt from veeria.db) and emits `provider.limited`.
-`models_set_key` saves OpenRouter or Groq keys in veeria's `keys.json` (owner-only
-permissions; the keychain comes with VEE-034) and hands them to OpenCode at start
-through `OPENCODE_AUTH_CONTENT`. OpenCode's own auth store is never written.
+`models_set_key` saves OpenRouter or Groq keys in the OS keychain (VEE-034:
+macOS Keychain, Windows Credential Manager, Secret Service on Linux; service
+"veeria", one entry per provider). veeria.db keeps only the list of providers
+with a key. Keys are read when an OpenCode run starts and handed over in memory
+through `OPENCODE_AUTH_CONTENT`; OpenCode's own auth store is never written. On
+first start with a keychain, an old `keys.json` is moved into it and deleted.
+Where no keychain works (headless Linux), keys stay in `keys.json` (0600) and
+`models_keys` says `storedIn: "file"`; `VEERIA_KEYSTORE=file` forces that.
 
 OpenCode's anonymous free tier is one shared budget. When it runs out, OpenCode
 answers "Free usage limit reached" and retries quietly, which looks like a hung
@@ -209,7 +216,8 @@ WAL mode, `synchronous=NORMAL`. A file written by a newer veeria is refused rath
 than guessed at. Old `events.jsonl` / `tier-corrections.jsonl` files are imported
 once and renamed `*.imported`. Provider keys are **not** in the database.
 
-Backup: copy `veeria.db` (and `veeria.db-wal` if veeria is running) plus `keys.json`.
+Backup: copy `veeria.db` (and `veeria.db-wal` if veeria is running). Keys are in
+the OS keychain under "veeria" and are not part of the backup.
 Reset: quit veeria and delete the `engine/` folder; projects and their git
 checkpoints are untouched.
 

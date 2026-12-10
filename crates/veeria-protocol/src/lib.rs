@@ -254,6 +254,13 @@ wire! {
         pub limit_today: Option<u32>,
     }
 
+    /// A provider that has a saved key (the key itself never leaves the core).
+    pub struct ProviderKey {
+        pub provider: String,
+        /// "keychain", or "file" on a system without one.
+        pub stored_in: String,
+    }
+
     pub struct ModelInfo {
         pub provider: String,
         pub model: String,
@@ -770,6 +777,8 @@ pub mod calls {
         pub struct HunkConfirmSymbol { pub step_id: Id, pub symbol: String }
         pub struct ModelsList { pub project_id: Id }
         pub struct ModelsSetKey { pub project_id: Id, pub provider: String, pub key: String }
+        /// Deletes a saved key from the keychain.
+        pub struct ModelsRemoveKey { pub provider: String }
         pub struct QuestionsAnswer { pub set_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct CheckpointRewind { pub step_id: Id }
         pub struct GraphGet { pub scope: GraphScope, pub id: Id }

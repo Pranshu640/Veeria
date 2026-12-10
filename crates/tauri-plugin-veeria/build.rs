@@ -51,6 +51,8 @@ const COMMANDS: &[&str] = &[
     "lsp_definition",
     "models_list",
     "models_set_key",
+    "models_keys",
+    "models_remove_key",
 ];
 
 fn main() {

@@ -24,8 +24,9 @@ use veeria_protocol::*;
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// veeria's own data: the SQLite store (veeria.db), provider keys (keys.json,
-    /// owner-only), per-project OpenCode config and OpenCode's throwaway run dirs.
+    /// veeria's own data: the SQLite store (veeria.db), per-project OpenCode
+    /// config and OpenCode's throwaway run dirs. Provider keys are in the OS
+    /// keychain (keys.json here only where there is no keychain).
     pub data_dir: PathBuf,
     /// OpenCode binary; found automatically when None (see opencode::find_binary).
     pub opencode_bin: Option<PathBuf>,
@@ -47,6 +48,8 @@ struct Inner {
     lsp: tokio::sync::Mutex<HashMap<Id, Arc<crate::lsp::LspClient>>>,
     /// Recent Output panel lines (not stored in veeria.db).
     logs: Mutex<std::collections::VecDeque<LogLine>>,
+    /// Provider keys (VEE-034): the OS keychain, or keys.json without one.
+    secrets: Box<dyn crate::keys::SecretStore>,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -125,6 +128,25 @@ struct State {
     commands: HashMap<Id, CmdRt>,
 }
 
+/// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
+/// forces the file (CI and dev boxes without a keychain).
+fn pick_secret_store(data_dir: &Path) -> Box<dyn crate::keys::SecretStore> {
+    let file = || -> Box<dyn crate::keys::SecretStore> {
+        Box::new(crate::keys::FileStore {
+            path: data_dir.join("keys.json"),
+        })
+    };
+    match std::env::var("VEERIA_KEYSTORE").as_deref() {
+        Ok("file") => file(),
+        Ok("memory") => Box::new(crate::keys::MemoryStore::default()),
+        _ if crate::keys::Keychain::works() => Box::new(crate::keys::Keychain),
+        _ => {
+            tracing::warn!("no usable keychain here; provider keys stay in keys.json (owner-only)");
+            file()
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -175,6 +197,7 @@ impl Engine {
                 },
             );
         }
+        let secrets = pick_secret_store(&cfg.data_dir);
         let (bridge, mut calls, mut cancels) = Bridge::start().await?;
         let (events, _) = broadcast::channel(1024);
         let engine = Engine(Arc::new(Inner {
@@ -186,7 +209,9 @@ impl Engine {
             persist: Mutex::new(Persist::default()),
             logs: Mutex::new(Default::default()),
             lsp: Default::default(),
+            secrets,
         }));
+        engine.migrate_keys();
         let e = engine.clone();
         tokio::spawn(async move {
             while let Some(call) = calls.recv().await {
@@ -692,41 +717,152 @@ impl Engine {
         }
     }
 
-    /// Provider keys veeria keeps for OpenCode, as OPENCODE_AUTH_CONTENT JSON.
-    /// Stored in veeria's data dir, readable by the owner only.
-    fn keys_path(&self) -> PathBuf {
-        self.0.cfg.data_dir.join("keys.json")
-    }
+    // ---- Provider keys (VEE-034) ----
 
-    fn load_keys(&self) -> serde_json::Map<String, Value> {
-        std::fs::read_to_string(self.keys_path())
+    fn key_providers(&self) -> Vec<String> {
+        self.0
+            .store
+            .meta_get("key_providers")
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default()
     }
 
-    fn save_key(&self, provider: &str, key: &str) -> Result<()> {
-        let mut keys = self.load_keys();
-        keys.insert(
-            provider.into(),
-            serde_json::json!({ "type": "api", "key": key }),
-        );
-        let path = self.keys_path();
-        let tmp = path.with_extension("tmp");
-        {
-            use std::io::Write;
-            let mut o = std::fs::OpenOptions::new();
-            o.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                o.mode(0o600);
+    fn set_key_providers(&self, mut ps: Vec<String>) -> Result<()> {
+        ps.sort();
+        ps.dedup();
+        self.0
+            .store
+            .meta_set("key_providers", &serde_json::to_string(&ps)?)
+    }
+
+    /// Every saved key, read now (only when an OpenCode run starts).
+    fn load_keys(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for p in self.key_providers() {
+            match self.0.secrets.get(&p) {
+                Ok(Some(k)) => {
+                    out.insert(p, k);
+                }
+                Ok(None) => {}
+                Err(e) => self.log(
+                    None,
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("reading the {p} key: {e}"),
+                ),
             }
-            let mut f = o.open(&tmp)?;
-            f.write_all(serde_json::to_string(&keys)?.as_bytes())?;
         }
-        std::fs::rename(&tmp, &path)?;
+        out
+    }
+
+    fn save_key(&self, provider: &str, key: &str) -> Result<()> {
+        crate::keys::check_provider(provider)?;
+        let key = key.trim();
+        if key.is_empty() {
+            bail!("the key is empty");
+        }
+        self.0.secrets.set(provider, key)?;
+        let mut ps = self.key_providers();
+        ps.push(provider.into());
+        self.set_key_providers(ps)
+    }
+
+    /// Moves keys from the old keys.json into the keychain, then deletes the file.
+    /// veeria never wrote to OpenCode's own auth store (VEE-016), so there is
+    /// nothing to take from there, and the person's own OpenCode is left alone.
+    fn migrate_keys(&self) {
+        let file = crate::keys::FileStore {
+            path: self.0.cfg.data_dir.join("keys.json"),
+        };
+        let old = file.all();
+        if self.0.secrets.kind() == "file" {
+            // No keychain: keys.json is the store; make sure the index knows them.
+            let mut ps = self.key_providers();
+            ps.extend(old.keys().cloned());
+            let _ = self.set_key_providers(ps);
+            return;
+        }
+        if old.is_empty() {
+            return;
+        }
+        let mut moved = 0;
+        for (p, k) in &old {
+            let ok = self.0.secrets.set(p, k).is_ok()
+                && matches!(self.0.secrets.get(p), Ok(Some(v)) if &v == k);
+            if !ok {
+                self.log(
+                    None,
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("could not move the {p} key to the keychain; keys.json kept"),
+                );
+                return;
+            }
+            moved += 1;
+        }
+        let mut ps = self.key_providers();
+        ps.extend(old.keys().cloned());
+        let _ = self.set_key_providers(ps);
+        let _ = std::fs::remove_file(&file.path);
+        self.log(
+            None,
+            LogSource::Engine,
+            LogLevel::Info,
+            format!("moved {moved} provider key(s) to the keychain and deleted keys.json"),
+        );
+    }
+
+    /// Providers that have a key, and where it is kept (never the key).
+    pub fn models_keys(&self) -> Vec<ProviderKey> {
+        let saved = self.load_keys();
+        saved
+            .keys()
+            .map(|p| ProviderKey {
+                provider: p.clone(),
+                stored_in: self.0.secrets.kind().into(),
+            })
+            .collect()
+    }
+
+    /// Deletes a provider's key; idle OpenCode runs restart without it.
+    pub async fn models_remove_key(&self, provider: &str) -> Result<()> {
+        crate::keys::check_provider(provider)?;
+        self.0.secrets.delete(provider)?;
+        let ps = self
+            .key_providers()
+            .into_iter()
+            .filter(|p| p != provider)
+            .collect();
+        self.set_key_providers(ps)?;
+        self.restart_idle_sidecars().await;
         Ok(())
+    }
+
+    async fn restart_idle_sidecars(&self) {
+        let pids: Vec<Id> = {
+            let st = self.0.st.lock().unwrap();
+            st.projects
+                .keys()
+                .filter(|pid| {
+                    !st.threads.values().any(|t| {
+                        &t.thread.project_id == *pid && t.thread.status == ThreadStatus::Working
+                    })
+                })
+                .cloned()
+                .collect()
+        };
+        for pid in pids {
+            if let Err(e) = self.restart_sidecar(&pid).await {
+                self.log(
+                    Some(&pid),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("restarting OpenCode after a key change: {e}"),
+                );
+            }
+        }
     }
 
     fn status(&self, thread_id: &str, status: ThreadStatus, mood: LumiMood, line: &str) {
@@ -877,7 +1013,7 @@ impl Engine {
             ),
         );
         self.tail_sidecar_log(project_id, &iso);
-        let auth = Value::Object(self.load_keys()).to_string();
+        let auth = crate::keys::auth_content(&self.load_keys());
         let spawned = opencode::spawn(
             bin,
             root,
@@ -4034,6 +4170,38 @@ mod tests {
         assert!(e
             .settings_update(Some("nope"), None, Some(ProjectSettings::default()))
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn keys_are_listed_and_removed_never_stored_in_the_db() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        e.save_key("openrouter", " sk-or-secret-123 ").unwrap();
+        assert!(e.save_key("../evil", "x").is_err());
+        assert!(e.save_key("groq", "  ").is_err());
+        assert_eq!(
+            e.load_keys().get("openrouter").map(String::as_str),
+            Some("sk-or-secret-123")
+        );
+        let listed = e.models_keys();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].provider, "openrouter");
+        assert!(!serde_json::to_string(&listed).unwrap().contains("sk-or"));
+        // veeria.db holds the provider list only.
+        e.0.store.meta_get("key_providers").unwrap().unwrap();
+        let db = std::fs::read(d.path().join("data/veeria.db")).unwrap();
+        let wal = std::fs::read(d.path().join("data/veeria.db-wal")).unwrap_or_default();
+        let needle = b"sk-or-secret";
+        assert!(!db.windows(needle.len()).any(|w| w == needle));
+        assert!(!wal.windows(needle.len()).any(|w| w == needle));
+        e.models_remove_key("openrouter").await.unwrap();
+        assert!(e.models_keys().is_empty());
+        assert!(e.load_keys().is_empty());
     }
 
     #[test]

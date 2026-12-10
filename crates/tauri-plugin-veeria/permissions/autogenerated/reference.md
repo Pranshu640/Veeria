@@ -55,6 +55,8 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-commands-list`
 - `allow-models-list`
 - `allow-models-set-key`
+- `allow-models-keys`
+- `allow-models-remove-key`
 
 ## Permission Table
 
@@ -822,6 +824,32 @@ Denies the lsp_sync command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-models-keys`
+
+</td>
+<td>
+
+Enables the models_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-keys`
+
+</td>
+<td>
+
+Denies the models_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-models-list`
 
 </td>
@@ -841,6 +869,32 @@ Enables the models_list command without any pre-configured scope.
 <td>
 
 Denies the models_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-models-remove-key`
+
+</td>
+<td>
+
+Enables the models_remove_key command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-remove-key`
+
+</td>
+<td>
+
+Denies the models_remove_key command without any pre-configured scope.
 
 </td>
 </tr>

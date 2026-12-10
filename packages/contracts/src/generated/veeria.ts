@@ -279,6 +279,11 @@ role: string, };
 
 export type ModelsList = { projectId: string, };
 
+/**
+ * Deletes a saved key from the keychain.
+ */
+export type ModelsRemoveKey = { provider: string, };
+
 export type ModelsSetKey = { projectId: string, provider: string, key: string, };
 
 export type NodeKind = "function" | "method" | "component" | "route" | "class";
@@ -352,6 +357,15 @@ export type ProjectSummary = { id: string, name: string, rootPath: string, opene
 exists: boolean, };
 
 export type ProjectsRecent = Record<symbol, never>;
+
+/**
+ * A provider that has a saved key (the key itself never leaves the core).
+ */
+export type ProviderKey = { provider: string, 
+/**
+ * "keychain", or "file" on a system without one.
+ */
+storedIn: string, };
 
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
 /**

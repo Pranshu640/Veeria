@@ -395,6 +395,16 @@ async fn models_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<M
 }
 
 #[tauri::command]
+async fn models_keys(engine: State<'_, Engine>) -> Res<Vec<ProviderKey>> {
+    Ok(engine.models_keys())
+}
+
+#[tauri::command]
+async fn models_remove_key(engine: State<'_, Engine>, provider: String) -> Res<()> {
+    engine.models_remove_key(&provider).await.map_err(e)
+}
+
+#[tauri::command]
 async fn models_set_key(
     engine: State<'_, Engine>,
     project_id: String,
@@ -462,6 +472,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             lsp_definition,
             models_list,
             models_set_key,
+            models_keys,
+            models_remove_key,
         ])
         .setup(|app, _api| {
             let data_dir = app.path().app_data_dir()?.join("engine");

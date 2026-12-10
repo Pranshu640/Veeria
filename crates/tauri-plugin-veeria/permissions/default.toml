@@ -54,4 +54,6 @@ permissions = [
   "allow-commands-list",
   "allow-models-list",
   "allow-models-set-key",
+  "allow-models-keys",
+  "allow-models-remove-key",
 ]
