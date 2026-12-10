@@ -25,6 +25,8 @@ pub fn run() {
             git::git_log,
             git::git_branches,
             git::git_checkout,
+            git::git_discard,
+            git::git_sync,
             sample::sample_create
         ])
         .run(tauri::generate_context!())

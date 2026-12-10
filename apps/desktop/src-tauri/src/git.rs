@@ -1,5 +1,6 @@
 //! Source control for the open project: status, the HEAD version of a file, stage, unstage,
-//! commit and recent history, by running the user's git in the project folder.
+//! discard, commit, recent history, branches and sync with the remote, by running the user's
+//! git in the project folder.
 
 use serde::Serialize;
 use std::process::Command;
@@ -42,6 +43,8 @@ pub struct GitStatus {
     upstream: Option<String>,
     ahead: u32,
     behind: u32,
+    /// Configured remotes, so the UI knows whether it can publish a branch.
+    remotes: Vec<String>,
     files: Vec<GitFile>,
 }
 
@@ -63,6 +66,13 @@ pub async fn git_status(cwd: String) -> Result<GitStatus, String> {
         upstream: None,
         ahead: 0,
         behind: 0,
+        remotes: git(&cwd, &["remote"])
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(String::from)
+            .collect(),
         files: vec![],
     };
     if let Some(head) = parts
@@ -219,4 +229,73 @@ pub async fn git_checkout(cwd: String, name: String, create: bool) -> Result<(),
     } else {
         git(&cwd, &["switch", &name]).map(|_| ())
     }
+}
+
+/// Throws away unstaged changes: tracked files go back to their staged (or committed) text,
+/// untracked files are deleted. Staged changes are kept.
+#[tauri::command]
+pub async fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    ls.extend(paths.iter().map(String::as_str));
+    let untracked: Vec<String> = git(&cwd, &ls)?
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let tracked: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            !untracked
+                .iter()
+                .any(|u| u == p || u.starts_with(&format!("{p}/")))
+        })
+        .collect();
+    if !tracked.is_empty() {
+        let mut args = vec!["checkout", "--"];
+        args.extend(tracked);
+        git(&cwd, &args)?;
+    }
+    if !untracked.is_empty() {
+        let mut args = vec!["clean", "-f", "-q", "--"];
+        args.extend(untracked.iter().map(String::as_str));
+        git(&cwd, &args)?;
+    }
+    Ok(())
+}
+
+/// Fetch, pull (fast-forward only, so it never makes a merge the person did not ask for) or
+/// push. A branch with no upstream is published to the first remote (origin when there is
+/// one). Returns git's own short summary.
+#[tauri::command]
+pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
+    match op.as_str() {
+        "fetch" => git(&cwd, &["fetch", "--prune", "-q"]),
+        "pull" => git(&cwd, &["pull", "--ff-only", "-q"]),
+        "push" => {
+            let upstream = git(
+                &cwd,
+                &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            );
+            if upstream.is_ok() {
+                git(&cwd, &["push", "-q"])
+            } else {
+                let remotes = git(&cwd, &["remote"])?;
+                let remote = remotes
+                    .lines()
+                    .find(|r| r.trim() == "origin")
+                    .or_else(|| remotes.lines().next())
+                    .map(str::trim)
+                    .ok_or("This repository has no remote to push to.")?
+                    .to_string();
+                let branch = git(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+                git(&cwd, &["push", "-q", "-u", &remote, branch.trim()])
+            }
+        }
+        other => Err(format!("Unknown sync operation: {other}")),
+    }
+    .map(|s| s.trim().to_string())
 }
