@@ -45,6 +45,10 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`
+- `allow-lsp-sync`
+- `allow-lsp-close`
+- `allow-lsp-hover`
+- `allow-lsp-definition`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -599,6 +603,110 @@ Enables the log_recent command without any pre-configured scope.
 <td>
 
 Denies the log_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-close`
+
+</td>
+<td>
+
+Enables the lsp_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-close`
+
+</td>
+<td>
+
+Denies the lsp_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-definition`
+
+</td>
+<td>
+
+Enables the lsp_definition command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-definition`
+
+</td>
+<td>
+
+Denies the lsp_definition command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-hover`
+
+</td>
+<td>
+
+Enables the lsp_hover command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-hover`
+
+</td>
+<td>
+
+Denies the lsp_hover command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-sync`
+
+</td>
+<td>
+
+Enables the lsp_sync command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-sync`
+
+</td>
+<td>
+
+Denies the lsp_sync command without any pre-configured scope.
 
 </td>
 </tr>

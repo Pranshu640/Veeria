@@ -41,6 +41,10 @@ const COMMANDS: &[&str] = &[
     "checkpoints_list",
     "checkpoint_preview",
     "checkpoint_undo_rewind",
+    "lsp_sync",
+    "lsp_close",
+    "lsp_hover",
+    "lsp_definition",
     "models_list",
     "models_set_key",
 ];

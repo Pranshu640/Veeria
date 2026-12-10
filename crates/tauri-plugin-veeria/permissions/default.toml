@@ -44,6 +44,10 @@ permissions = [
   "allow-checkpoints-list",
   "allow-checkpoint-preview",
   "allow-checkpoint-undo-rewind",
+  "allow-lsp-sync",
+  "allow-lsp-close",
+  "allow-lsp-hover",
+  "allow-lsp-definition",
   "allow-models-list",
   "allow-models-set-key",
 ]

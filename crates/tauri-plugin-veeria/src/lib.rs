@@ -256,6 +256,26 @@ async fn checkpoint_undo_rewind(engine: State<'_, Engine>, step_id: String) -> R
 }
 
 #[tauri::command]
+async fn lsp_sync(engine: State<'_, Engine>, project_id: String, path: String, text: String) -> Res<()> {
+    engine.lsp_sync(&project_id, &path, &text).await.map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_close(engine: State<'_, Engine>, project_id: String, path: String) -> Res<()> {
+    engine.lsp_close(&project_id, &path).await.map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_hover(engine: State<'_, Engine>, project_id: String, path: String, line: u32, col: u32) -> Res<Option<String>> {
+    engine.lsp_hover(&project_id, &path, line, col).await.map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_definition(engine: State<'_, Engine>, project_id: String, path: String, line: u32, col: u32) -> Res<Vec<LspLocation>> {
+    engine.lsp_definition(&project_id, &path, line, col).await.map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -315,6 +335,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             checkpoints_list,
             checkpoint_preview,
             checkpoint_undo_rewind,
+            lsp_sync,
+            lsp_close,
+            lsp_hover,
+            lsp_definition,
             models_list,
             models_set_key,
         ])
