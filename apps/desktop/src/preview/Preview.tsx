@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Marked, type Tokens } from 'marked';
 import { useStore } from '../state/store';
 import { Icon } from '../shell/Icon';
+import { isWebLink, openExternal } from '../core/external';
 import { MD_PREFIX, absPath, isImage, isMarkdown, mimeOf, sizeText } from './kinds';
 
 /* ---------- Bytes from the shell ---------- */
@@ -159,8 +160,11 @@ export function MarkdownView({ path }: { path: string }) {
       else setNote(`${local} is not in this project.`);
       return;
     }
-    void navigator.clipboard?.writeText(href);
-    setNote(`Link copied: ${href}`);
+    if (isWebLink(href)) {
+      openExternal(href).catch(() => { void navigator.clipboard?.writeText(href); setNote(`Could not open the browser; link copied: ${href}`); });
+      return;
+    }
+    setNote(`veeria does not open ${href.split(':')[0]}: links.`);
   };
   return (
     <div className="vx-preview" data-testid="markdown-preview">

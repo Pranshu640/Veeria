@@ -11,6 +11,7 @@ pub fn run() {
     pty::adopt_login_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_veeria::init())
         .manage(pty::Ptys::default())
         .invoke_handler(tauri::generate_handler![
