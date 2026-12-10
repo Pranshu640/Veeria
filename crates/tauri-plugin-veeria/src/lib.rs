@@ -55,8 +55,9 @@ async fn thread_send(
     thread_id: String,
     text: String,
     mode: ThreadMode,
+    context: Option<EditorContext>,
 ) -> Res<()> {
-    engine.send(&thread_id, &text, mode).await.map_err(e)
+    engine.send(&thread_id, &text, mode, context).await.map_err(e)
 }
 
 #[tauri::command]
