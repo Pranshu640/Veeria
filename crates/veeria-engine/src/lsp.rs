@@ -15,8 +15,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
 use veeria_protocol::{
-    LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit, LspLocation,
-    LspParameter, LspRenameResult, LspSignature, LspSignatureHelp, LspTextEdit, Severity, TextPos,
+    LspCodeAction, LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit,
+    LspLocation, LspParameter, LspRenameResult, LspSignature, LspSignatureHelp, LspSymbol,
+    LspSymbolKind, LspTextEdit, Severity, TextPos,
 };
 
 /// Which language server a file goes to.
@@ -232,6 +233,8 @@ pub fn find_python_server() -> Option<ServerCmd> {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 type OnDiagnostics = Arc<dyn Fn(String, Vec<LspDiagnostic>) + Send + Sync>;
+/// The server's own diagnostics per file, as sent, for code action requests.
+type RawDiagnostics = Arc<Mutex<HashMap<String, Vec<Value>>>>;
 
 /// The most other open files re-checked after a change when the server says
 /// diagnostics depend on other files (pull mode).
@@ -251,6 +254,7 @@ pub struct LspClient {
     pull: AtomicBool,
     inter_file: AtomicBool,
     resolve_completions: AtomicBool,
+    raw_diagnostics: RawDiagnostics,
     _child: Child,
 }
 
@@ -275,6 +279,7 @@ impl LspClient {
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
         let pending: Pending = Arc::default();
+        let raw_diagnostics: RawDiagnostics = Arc::default();
         let client = Arc::new(LspClient {
             server: cmd.name.clone(),
             root: root.to_path_buf(),
@@ -286,6 +291,7 @@ impl LspClient {
             pull: AtomicBool::new(false),
             inter_file: AtomicBool::new(false),
             resolve_completions: AtomicBool::new(false),
+            raw_diagnostics: raw_diagnostics.clone(),
             _child: child,
         });
         let root2 = root.to_path_buf();
@@ -312,6 +318,10 @@ impl LspClient {
                     Some("textDocument/publishDiagnostics") => {
                         let p = &msg["params"];
                         if let Some(rel) = p["uri"].as_str().and_then(|u| rel_from_uri(&root2, u)) {
+                            raw_diagnostics.lock().unwrap().insert(
+                                rel.clone(),
+                                p["diagnostics"].as_array().cloned().unwrap_or_default(),
+                            );
                             let diags = p["diagnostics"]
                                 .as_array()
                                 .map(|a| a.iter().map(to_diagnostic).collect())
@@ -382,6 +392,19 @@ impl LspClient {
                             },
                             "references": {},
                             "rename": { "prepareSupport": false },
+                            "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
+                            "formatting": {},
+                            "rangeFormatting": {},
+                            "codeAction": {
+                                "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
+                                    "", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                                    "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"
+                                ] } },
+                                "isPreferredSupport": true,
+                                "disabledSupport": true,
+                                "dataSupport": true,
+                                "resolveSupport": { "properties": ["edit"] }
+                            },
                             "publishDiagnostics": { "relatedInformation": false },
                             "diagnostic": { "dynamicRegistration": false, "relatedDocumentSupport": false }
                         },
@@ -546,10 +569,13 @@ impl LspClient {
                 json!({ "textDocument": { "uri": self.doc_uri(rel) } }),
             )
             .await?;
-        Ok(r["items"]
-            .as_array()
-            .map(|a| a.iter().map(to_diagnostic).collect())
-            .unwrap_or_default())
+        let items = r["items"].as_array().cloned().unwrap_or_default();
+        let out = items.iter().map(to_diagnostic).collect();
+        self.raw_diagnostics
+            .lock()
+            .unwrap()
+            .insert(rel.to_string(), items);
+        Ok(out)
     }
 
     pub async fn close(&self, rel: &str) -> Result<()> {
@@ -702,20 +728,140 @@ impl LspClient {
             .unwrap_or_default())
     }
 
-    /// The edits a rename would make, per project file. Nothing is written.
-    pub async fn rename(
+    /// The file's outline, nested by range.
+    pub async fn document_symbols(&self, rel: &str) -> Result<Vec<LspSymbol>> {
+        let v = self
+            .request(
+                "textDocument/documentSymbol",
+                json!({ "textDocument": { "uri": self.doc_uri(rel) } }),
+            )
+            .await?;
+        let items = v.as_array().cloned().unwrap_or_default();
+        // DocumentSymbol[] (has selectionRange) or flat SymbolInformation[] (has location).
+        if items.iter().any(|i| i.get("selectionRange").is_some()) {
+            Ok(items.iter().filter_map(to_symbol).collect())
+        } else {
+            let flat: Vec<LspSymbol> = items
+                .iter()
+                .filter_map(|i| {
+                    let mut i = i.clone();
+                    let range = i["location"]["range"].clone();
+                    i["range"] = range.clone();
+                    i["selectionRange"] = range;
+                    to_symbol(&i)
+                })
+                .collect();
+            Ok(nest_symbols(flat))
+        }
+    }
+
+    /// Formatting edits for the document, or a range of it. Nothing is written.
+    pub async fn format(
         &self,
         rel: &str,
-        line: u32,
-        col: u32,
-        new_name: &str,
-    ) -> Result<LspRenameResult> {
-        let mut params = self.position(rel, line, col);
-        params["newName"] = json!(new_name);
-        let v = self.request("textDocument/rename", params).await?;
-        if v.is_null() {
-            bail!("nothing to rename here");
+        range: Option<(TextPos, TextPos)>,
+        tab_size: u32,
+        insert_spaces: bool,
+    ) -> Result<Vec<LspTextEdit>> {
+        let options = json!({ "tabSize": tab_size, "insertSpaces": insert_spaces });
+        let doc = json!({ "uri": self.doc_uri(rel) });
+        let v = match range {
+            Some((s, e)) => {
+                self.request(
+                    "textDocument/rangeFormatting",
+                    json!({ "textDocument": doc, "range": lsp_range(&s, &e), "options": options }),
+                )
+                .await?
+            }
+            None => {
+                self.request(
+                    "textDocument/formatting",
+                    json!({ "textDocument": doc, "options": options }),
+                )
+                .await?
+            }
+        };
+        Ok(v.as_array()
+            .map(|a| a.iter().filter_map(to_text_edit).collect())
+            .unwrap_or_default())
+    }
+
+    /// Quick fixes and refactors for a range. The server's own diagnostics that touch
+    /// the range are sent along (better than echoing the UI's copy, which loses `data`);
+    /// `fallback` is used when there are none on record.
+    pub async fn code_actions(
+        &self,
+        rel: &str,
+        start: &TextPos,
+        end: &TextPos,
+        fallback: &[LspDiagnostic],
+    ) -> Result<Vec<LspCodeAction>> {
+        let (s0, e0) = (to_lsp_pos(start), to_lsp_pos(end));
+        let cached: Vec<Value> = self
+            .raw_diagnostics
+            .lock()
+            .unwrap()
+            .get(rel)
+            .map(|ds| {
+                ds.iter()
+                    .filter(|d| {
+                        let (ds, de) = (&d["range"]["start"], &d["range"]["end"]);
+                        pos_le(ds, &e0) && pos_le(&s0, de)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let diagnostics: Vec<Value> = if cached.is_empty() {
+            fallback.iter().map(from_diagnostic).collect()
+        } else {
+            cached
+        };
+        let v = self
+            .request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": { "uri": self.doc_uri(rel) },
+                    "range": lsp_range(start, end),
+                    "context": { "diagnostics": diagnostics, "triggerKind": 1 }
+                }),
+            )
+            .await?;
+        Ok(v.as_array()
+            .map(|a| a.iter().filter_map(|i| self.to_code_action(i)).collect())
+            .unwrap_or_default())
+    }
+
+    pub async fn code_action_resolve(&self, raw: &str) -> Result<LspCodeAction> {
+        let item: Value = serde_json::from_str(raw).context("bad code action")?;
+        let v = self.request("codeAction/resolve", item).await?;
+        self.to_code_action(&v)
+            .ok_or_else(|| anyhow!("the server returned an action veeria can't apply"))
+    }
+
+    /// Actions that only run a server-side command (no edit to show) are left out.
+    fn to_code_action(&self, a: &Value) -> Option<LspCodeAction> {
+        // A bare Command: {title, command: string}.
+        if a["command"].is_string() {
+            return None;
         }
+        let edits = a.get("edit").map(|e| self.workspace_edit(e).0);
+        let resolve = (edits.is_none() && a.get("data").is_some()).then(|| a.to_string());
+        if edits.is_none() && resolve.is_none() && a.get("disabled").is_none() {
+            return None;
+        }
+        Some(LspCodeAction {
+            title: a["title"].as_str()?.to_string(),
+            kind: a["kind"].as_str().map(str::to_string),
+            preferred: a["isPreferred"].as_bool().unwrap_or(false),
+            edits,
+            resolve,
+            disabled_reason: a["disabled"]["reason"].as_str().map(str::to_string),
+        })
+    }
+
+    /// Per-file edits from a WorkspaceEdit, and how many were outside the project.
+    fn workspace_edit(&self, v: &Value) -> (Vec<LspFileEdit>, u32) {
         let mut by_file: std::collections::BTreeMap<String, Vec<LspTextEdit>> = Default::default();
         let mut skipped = 0u32;
         let mut add = |uri: &str, edits: &Value| {
@@ -741,13 +887,31 @@ impl LspClient {
                 add(uri, edits);
             }
         }
-        Ok(LspRenameResult {
-            files: by_file
+        (
+            by_file
                 .into_iter()
                 .map(|(path, edits)| LspFileEdit { path, edits })
                 .collect(),
             skipped,
-        })
+        )
+    }
+
+    /// The edits a rename would make, per project file. Nothing is written.
+    pub async fn rename(
+        &self,
+        rel: &str,
+        line: u32,
+        col: u32,
+        new_name: &str,
+    ) -> Result<LspRenameResult> {
+        let mut params = self.position(rel, line, col);
+        params["newName"] = json!(new_name);
+        let v = self.request("textDocument/rename", params).await?;
+        if v.is_null() {
+            bail!("nothing to rename here");
+        }
+        let (files, skipped) = self.workspace_edit(&v);
+        Ok(LspRenameResult { files, skipped })
     }
 }
 
@@ -760,6 +924,115 @@ fn settings_for(section: Option<&str>) -> Value {
         }
         _ => Value::Null,
     }
+}
+
+fn to_lsp_pos(p: &TextPos) -> Value {
+    json!({ "line": p.line.saturating_sub(1), "character": p.col.saturating_sub(1) })
+}
+
+fn lsp_range(s: &TextPos, e: &TextPos) -> Value {
+    json!({ "start": to_lsp_pos(s), "end": to_lsp_pos(e) })
+}
+
+/// a <= b for LSP positions.
+fn pos_le(a: &Value, b: &Value) -> bool {
+    let k = |p: &Value| {
+        (
+            p["line"].as_u64().unwrap_or(0),
+            p["character"].as_u64().unwrap_or(0),
+        )
+    };
+    k(a) <= k(b)
+}
+
+/// veeria's diagnostic back in LSP form (when the server's own copy is not on record).
+fn from_diagnostic(d: &LspDiagnostic) -> Value {
+    json!({
+        "range": lsp_range(&d.start, &d.end),
+        "severity": match d.severity { Severity::Error => 1, Severity::Warning => 2, Severity::Info => 3 },
+        "message": d.message,
+        "code": d.code,
+        "source": d.source,
+    })
+}
+
+fn symbol_kind(n: u64) -> LspSymbolKind {
+    use LspSymbolKind::*;
+    match n {
+        1 => File,
+        2 => Module,
+        3 => Namespace,
+        4 => Package,
+        5 => Class,
+        6 => Method,
+        7 => Property,
+        8 => Field,
+        9 => Constructor,
+        10 => Enum,
+        11 => Interface,
+        12 => Function,
+        13 => Variable,
+        14 => Constant,
+        15 => String,
+        16 => Number,
+        17 => Boolean,
+        18 => Array,
+        19 => Object,
+        20 => Key,
+        21 => Null,
+        22 => EnumMember,
+        23 => Struct,
+        24 => Event,
+        25 => Operator,
+        _ => TypeParameter,
+    }
+}
+
+fn to_symbol(v: &Value) -> Option<LspSymbol> {
+    let (start, end) = to_range(&v["range"]);
+    let (selection_start, selection_end) = to_range(&v["selectionRange"]);
+    Some(LspSymbol {
+        name: v["name"].as_str()?.to_string(),
+        detail: v["detail"]
+            .as_str()
+            .filter(|d| !d.is_empty())
+            .map(str::to_string),
+        kind: symbol_kind(v["kind"].as_u64().unwrap_or(13)),
+        start,
+        end,
+        selection_start,
+        selection_end,
+        children: v["children"]
+            .as_array()
+            .map(|c| c.iter().filter_map(to_symbol).collect())
+            .unwrap_or_default(),
+    })
+}
+
+/// Nests a flat symbol list by range containment.
+fn nest_symbols(mut flat: Vec<LspSymbol>) -> Vec<LspSymbol> {
+    let key = |p: &TextPos| (p.line, p.col);
+    // Outer symbols first: earlier start, then later end.
+    flat.sort_by(|a, b| {
+        key(&a.start)
+            .cmp(&key(&b.start))
+            .then(key(&b.end).cmp(&key(&a.end)))
+    });
+    fn insert(into: &mut Vec<LspSymbol>, s: LspSymbol) {
+        let key = |p: &TextPos| (p.line, p.col);
+        if let Some(parent) = into.last_mut() {
+            if key(&parent.start) <= key(&s.start) && key(&s.end) <= key(&parent.end) {
+                insert(&mut parent.children, s);
+                return;
+            }
+        }
+        into.push(s);
+    }
+    let mut out = vec![];
+    for s in flat {
+        insert(&mut out, s);
+    }
+    out
 }
 
 fn kind_of(n: u64) -> LspCompletionKind {
