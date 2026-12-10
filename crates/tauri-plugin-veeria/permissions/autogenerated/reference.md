@@ -42,6 +42,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-walkthrough-create`
 - `allow-walkthrough-list`
 - `allow-walkthrough-get`
+- `allow-ownership-get`
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`
@@ -901,6 +902,58 @@ Denies the models_set_key command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-module-graph`
+
+</td>
+<td>
+
+Enables the module_graph command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-module-graph`
+
+</td>
+<td>
+
+Denies the module_graph command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-ownership-get`
+
+</td>
+<td>
+
+Enables the ownership_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-ownership-get`
+
+</td>
+<td>
+
+Denies the ownership_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-plan-approve`
 
 </td>
@@ -1414,6 +1467,32 @@ Enables the walkthrough_list command without any pre-configured scope.
 <td>
 
 Denies the walkthrough_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-quiz`
+
+</td>
+<td>
+
+Enables the walkthrough_quiz command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-quiz`
+
+</td>
+<td>
+
+Denies the walkthrough_quiz command without any pre-configured scope.
 
 </td>
 </tr>

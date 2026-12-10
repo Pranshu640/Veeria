@@ -485,6 +485,17 @@ impl Engine {
             .ok_or_else(|| anyhow!("unknown walkthrough {walkthrough_id}"))
     }
 
+    // ---------------------------------------------------------------- Learn (VEE-028)
+
+    /// How well you know this project, scored from veeria.db.
+    pub fn ownership_get(&self, project_id: &str) -> Result<ProjectOwnership> {
+        let rows = self.0.store.learning(project_id)?;
+        let g = self.gate(project_id)?;
+        let mut gg = g.lock().unwrap();
+        gg.index.refresh();
+        Ok(crate::learn::ownership(project_id, &rows, &gg.index))
+    }
+
     /// Output panel history, oldest first; all projects when none is named.
     pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
         self.0

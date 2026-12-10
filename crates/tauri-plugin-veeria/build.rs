@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "walkthrough_create",
     "walkthrough_list",
     "walkthrough_get",
+    "ownership_get",
     "checkpoints_list",
     "command_answer",
     "command_cancel",

@@ -372,6 +372,39 @@ impl Store {
         Ok(rows.iter().filter_map(|s| uj(s)).collect())
     }
 
+    /// Everything Learn scores from: plans with their last update, their proposals
+    /// (hunks with decisions), and the project's question sets with `cleared`.
+    pub fn learning(&self, project_id: &str) -> Result<LearningRows> {
+        let plans: Vec<(String, i64)> = self.with(|db| {
+            let mut st = db.prepare(
+                "SELECT body, updated_at FROM plans WHERE project_id = ?1 ORDER BY updated_at",
+            )?;
+            let rows = st.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        let plans: Vec<(Plan, u64)> = plans
+            .iter()
+            .filter_map(|(b, at)| Some((uj::<Plan>(b)?, *at as u64)))
+            .collect();
+        let ids: Vec<String> = plans.iter().map(|(p, _)| p.id.clone()).collect();
+        let proposals = self.proposals(&ids)?;
+        let sets: Vec<(String, i64)> = self.with(|db| {
+            let mut st =
+                db.prepare("SELECT body, cleared FROM question_sets WHERE project_id = ?1")?;
+            let rows = st.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        let sets = sets
+            .iter()
+            .filter_map(|(b, c)| Some((uj::<QuestionSet>(b)?, *c != 0)))
+            .collect();
+        Ok(LearningRows {
+            plans,
+            proposals,
+            question_sets: sets,
+        })
+    }
+
     pub fn save_proposal(&self, plan_id: &str, p: &StoredProposal, at: u64) -> Result<()> {
         self.with(|db| {
             db.execute(
@@ -693,6 +726,13 @@ fn row_thread(r: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         updated_at: r.get::<_, i64>(6)? as u64,
         message_count: r.get::<_, i64>(7)? as u32,
     })
+}
+
+/// See [`Store::learning`].
+pub struct LearningRows {
+    pub plans: Vec<(Plan, u64)>,
+    pub proposals: Vec<StoredProposal>,
+    pub question_sets: Vec<(QuestionSet, bool)>,
 }
 
 /// What the gate keeps per step, in a form that survives restarts.
