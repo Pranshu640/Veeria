@@ -125,6 +125,11 @@ export function CommandPalette() {
           <input
             ref={input}
             autoFocus
+            role="combobox"
+            aria-label="Search files, commands and symbols"
+            aria-expanded={items.length > 0}
+            aria-controls="vx-palette-list"
+            aria-activedescendant={items[sel] ? `vx-pal-${sel}` : undefined}
             value={q}
             placeholder="Go to file. Type > for commands, @ symbols, # project symbols, : line"
             spellCheck={false}
@@ -143,19 +148,19 @@ export function CommandPalette() {
             {MODES.map((m) => <button key={m.p} onMouseDown={(e) => { e.preventDefault(); setQ(m.p); }}><kbd>{m.p}</kbd> {m.label}</button>)}
           </div>
         )}
-        <div className="vx-palette-list" ref={listRef}>
+        <div className="vx-palette-list" ref={listRef} id="vx-palette-list" role="listbox" aria-label="Results" tabIndex={-1}>
           {items.length === 0 && (
             <div className="vx-palette-empty muted">
               Nothing matches "{text}". {text && <>Press <kbd>↵</kbd> to ask veeria instead.</>}
             </div>
           )}
-          {groups.map((g) => (
-            <div key={g}>
-              <div className="vx-palette-group">{g}</div>
+          {groups.map((g, gi) => (
+            <div key={g} role="group" aria-labelledby={`vx-palg-${gi}`}>
+              <div className="vx-palette-group" id={`vx-palg-${gi}`}>{g}</div>
               {items.filter((i) => i.group === g).map((i) => {
                 const idx = items.indexOf(i);
                 return (
-                  <div key={i.id} className={`vx-palette-row ${idx === sel ? 'on' : ''}`} onMouseEnter={() => setSel(idx)} onClick={i.run}>
+                  <div key={i.id} id={`vx-pal-${idx}`} role="option" aria-selected={idx === sel} className={`vx-palette-row ${idx === sel ? 'on' : ''}`} onMouseEnter={() => setSel(idx)} onClick={i.run}>
                     <Icon name={i.icon} size={14} color={i.iconColor ?? 'var(--text-3)'} />
                     <span>{i.label}</span>
                     {i.hint && <span className="mono muted vx-ellipsis" style={{ marginLeft: 'auto', fontSize: 11.5 }}>{i.hint}</span>}

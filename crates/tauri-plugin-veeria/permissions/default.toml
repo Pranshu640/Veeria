@@ -12,6 +12,7 @@ permissions = [
   "allow-plan-update",
   "allow-plan-approve",
   "allow-hunk-decide",
+  "allow-hunk-reject-with-dependents",
   "allow-hunk-confirm-symbol",
   "allow-hunk-ask",
   "allow-hunk-raise",
