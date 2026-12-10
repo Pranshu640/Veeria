@@ -1,6 +1,4 @@
-<!-- Title: VEE-NNN: ticket title -->
-
-**Ticket:** [VEE-NNN](https://github.com/Pranshu640/veeria/blob/ticket/VEE-NNN-slug/docs/tickets/VEE-NNN-slug.md) (link to the ticket branch, so it opens before merge)
+<!-- Title: VEE-NNN: short title -->
 
 ## Summary
 
@@ -19,6 +17,6 @@ What changed and why, in two to four lines.
 
 ## Follow-ups
 
-Tickets this opens or unblocks.
+Work this opens or unblocks.
 
 <!-- Pranshu merges with "Create a merge commit". Never squash. -->
