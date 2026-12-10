@@ -40,11 +40,13 @@ fn default_shell() -> String {
 }
 
 #[tauri::command]
-pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, rows: u16) -> Result<u32, String> {
+/// `shell` is the Settings choice; None or empty means the login shell.
+pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, rows: u16, shell: Option<String>) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
-    let mut cmd = CommandBuilder::new(default_shell());
+    let shell = shell.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(default_shell);
+    let mut cmd = CommandBuilder::new(&shell);
     if !cfg!(windows) {
         cmd.arg("-l");
     }

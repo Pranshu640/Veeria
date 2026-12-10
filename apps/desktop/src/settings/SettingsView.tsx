@@ -78,6 +78,9 @@ export function SettingsView() {
               <Row label="Minimap" hint="A small overview of the file beside the scrollbar." keys="editor overview">
                 <Toggle on={prefs.minimap} onChange={(v) => setPref('minimap', v)} />
               </Row>
+              <Row label="Start threads in Coach mode" hint="You write each change yourself with hints, and veeria checks it. You can switch any thread back." keys="coach learn practice">
+                <Toggle on={prefs.coachByDefault} onChange={(v) => setPref('coachByDefault', v)} />
+              </Row>
             </Section>
 
             {project && settings && (
@@ -142,8 +145,8 @@ export function SettingsView() {
               <Row label="Font size" keys="terminal text">
                 <Stepper value={prefs.terminalFontSize} min={9} max={22} step={0.5} onChange={(v) => setPref('terminalFontSize', v)} />
               </Row>
-              <Row label="Shell" hint="New terminals start your login shell, so your PATH and aliases work." keys="zsh bash">
-                <span className="mono muted">$SHELL -l</span>
+              <Row label="Shell" hint="Leave empty to use your login shell, so your PATH and aliases work. Applies to new terminals." keys="zsh bash fish">
+                <TextField value={prefs.terminalShell} placeholder="$SHELL" mono onCommit={(v) => setPref('terminalShell', v.trim())} />
               </Row>
             </Section>
 

@@ -2,8 +2,9 @@ import { create } from 'zustand';
 import { useStore } from './store';
 
 /**
- * App-wide preferences. They live in localStorage until the core's veeria.db
- * settings scope (VEE-020 T1/T2) lands, then they move there unchanged.
+ * App-wide preferences. With the core, the keys in CORE_KEYS live in veeria.db
+ * (settings_get/update, see settingsSync.ts); localStorage stays as a boot cache so
+ * the first frame has the right theme. The rest are UI-only and stay in localStorage.
  */
 export interface Prefs {
   themeMode: 'light' | 'dark' | 'system';
@@ -11,6 +12,10 @@ export interface Prefs {
   wordWrap: boolean;
   minimap: boolean;
   terminalFontSize: number;
+  /** Shell for new terminals; empty means the login shell ($SHELL). */
+  terminalShell: string;
+  /** New threads start in Coach mode. */
+  coachByDefault: boolean;
   /** First-run onboarding finished or skipped. */
   onboarded: boolean;
   /** How much to review, chosen in onboarding; applied once to each project that has no choice yet. */
@@ -28,6 +33,8 @@ export const DEFAULT_PREFS: Prefs = {
   wordWrap: false,
   minimap: false,
   terminalFontSize: 12.5,
+  terminalShell: '',
+  coachByDefault: false,
   onboarded: false,
   reviewStyle: 'balanced',
   explanationDepth: 'brief',
@@ -47,9 +54,19 @@ function load(): Prefs {
   }
 }
 
+/** Prefs the core keeps in veeria.db (AppSettings). */
+export const CORE_KEYS = ['themeMode', 'editorFontSize', 'wordWrap', 'minimap', 'terminalFontSize', 'terminalShell', 'coachByDefault'] as const;
+export type CoreKey = (typeof CORE_KEYS)[number];
+
+/** Set by settingsSync when the core is on: sends changed core keys to veeria.db. */
+let pushToCore: ((p: Prefs) => void) | null = null;
+export function setCorePush(fn: ((p: Prefs) => void) | null) { pushToCore = fn; }
+
 interface PrefsState extends Prefs {
   setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void;
   reset(): void;
+  /** Takes values that came from the core, without sending them back. */
+  fromCore(values: Partial<Prefs>): void;
 }
 
 export const usePrefs = create<PrefsState>((set, get) => ({
@@ -58,10 +75,17 @@ export const usePrefs = create<PrefsState>((set, get) => ({
     set({ [key]: value } as Partial<Prefs>);
     persist(get());
     if (key === 'themeMode') applyTheme();
+    if ((CORE_KEYS as readonly string[]).includes(key)) pushToCore?.(get());
   },
   reset() {
     // Resetting appearance should not bring onboarding back.
     set({ ...DEFAULT_PREFS, onboarded: get().onboarded });
+    persist(get());
+    applyTheme();
+    pushToCore?.(get());
+  },
+  fromCore(values) {
+    set(values);
     persist(get());
     applyTheme();
   },
@@ -89,6 +113,14 @@ export function applyTheme() {
 export function toggleTheme() {
   usePrefs.getState().setPref('themeMode', useStore.getState().theme === 'light' ? 'dark' : 'light');
 }
+
+/** New threads start in the mode Settings names. */
+function syncMode() {
+  const m = usePrefs.getState().coachByDefault ? 'coach' : 'review';
+  if (useStore.getState().defaultMode !== m) useStore.setState({ defaultMode: m });
+}
+usePrefs.subscribe(syncMode);
+syncMode();
 
 media?.addEventListener('change', () => usePrefs.getState().themeMode === 'system' && applyTheme());
 applyTheme();
