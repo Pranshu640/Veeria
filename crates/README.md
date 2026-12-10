@@ -71,6 +71,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | plan_update | planId, steps, comment? | Plan |
 | plan_approve | planId | Plan |
 | hunk_decide | hunkId, decision, userText?, reason? | Hunk |
+| hunk_reject_with_dependents | hunkId, reason? | Hunk[] (that hunk, then every hunk of the step that uses what it defines, transitively; each emits `hunk.updated`) |
 | hunk_confirm_symbol | stepId, symbol | Hunk[] (one confirm per routine function; skips risky) |
 | hunk_ask | hunkId, question | string (also emits hunk.answered) |
 | hunk_raise | hunkId | Hunk |
@@ -103,10 +104,15 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
 | lsp_sync | projectId, path, text | – (opens or updates a .py file in the Python language server; diagnostics follow as `lsp.diagnostics`) |
 | lsp_close | projectId, path | – |
-| lsp_hover | projectId, path, pos {line, col} (1-based) | string? (markdown) |
-| lsp_definition | projectId, path, pos | LspLocation[] {path, start, end} |
+| lsp_hover | projectId, path, line, col (1-based) | string? (markdown) |
+| lsp_definition | projectId, path, line, col | LspLocation[] {path, start, end} |
+| command_answer | runId, approve, note? | – (approve runs it now; decline tells the agent, with the note) |
+| command_cancel | runId | – (stops a running command; declines a pending one) |
+| commands_list | threadId | CommandRun[] (oldest first, from veeria.db) |
 | models_list | projectId | ModelInfo[] |
-| models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
+| models_set_key | projectId, provider, key | – (saved in the OS keychain; OpenCode restarts with it when no turn is running) |
+| models_keys | – | ProviderKey[] {provider, storedIn: "keychain" or "file"} (never the key) |
+| models_remove_key | provider | – (deleted from the keychain; idle OpenCode runs restart without it) |
 
 Events on `veeria://event`: `thread.updated`, `agent.delta` (`done: true` ends a
 turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
@@ -118,7 +124,12 @@ arrive as hints instead of `step.proposed`), `coach.feedback`,
 anything, batched over 150 ms, .gitignore respected; the call graph updates for
 files not in review), `log.line` {line: LogLine} (Output panel: the core's notes on
 OpenCode starts, restarts, limits and agent errors, plus OpenCode's own run log
-without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}, `lsp.diagnostics` {projectId, path,
+without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}, `command.requested` {run: CommandRun}
+(status `pending`: show the approval card with the exact command, cwd and
+reason; `blocked`: veeria refused it, show `blockedReason`), `command.output`
+{threadId, runId, stream: stdout|stderr, chunk} (live output, not stored),
+`command.updated` {run} (running, rejected, done, failed, timed-out, cancelled;
+`exitCode`, `durationMs` and `outputTail`, the last 16 KB, when it ends), `lsp.diagnostics` {projectId, path,
 diagnostics: LspDiagnostic[]} (Python only, from Astral's `ty server`; found via
 `VEERIA_PY_LSP`, a `ty` bundled next to the app, then PATH: ty,
 basedpyright-langserver, pyright-langserver. With no server installed the lsp
@@ -129,15 +140,46 @@ Project settings precedence, strongest first, merged key by key: the repo's
 own settings in veeria.db, the app's `projectDefaults`, built-in defaults. App
 settings (theme, fonts, wrap, minimap, terminal, coach default) live in veeria.db.
 
+## Commands the agent runs (VEE-032)
+
+The agent asks through its `veeria_run` tool. Every command needs the
+person's approval, every time; there is no allow list. Some commands are never
+run whatever the person clicks (`commands.rs`): deleting files (rm, find
+-delete, git clean), discarding work (git reset --hard, checkout -- .),
+publishing (git push, npm/cargo publish, docker push, gh pr/release),
+sudo, piping into a shell, recursive chmod, and anything that writes or moves
+outside the project. Every part of a pipeline, `$(...)`, backticks, `sh -c`
+and `eval` is checked. Approved commands run through `sh -c` (`cmd /C` on
+Windows) in the project folder with stdin closed, CI=1, NO_COLOR=1 and no
+pager, for at most 10 minutes; the agent gets the exit code and the last 12 KB
+of output. Cancelling the turn stops the command's whole process group. A
+message typed while a command card is open declines it, with the message as
+the note. OpenCode's own bash tool stays limited to read-only git and ls.
+
+## Hunks that depend on each other (VEE-031)
+
+Each hunk carries `dependsOn?: [{hunkId, names}]`: other hunks of the same step
+whose new definitions (functions, classes, constants, imports) it reads.
+Before a reject, the UI can check which kept hunks list the rejected one and
+offer "reject those too" (`hunk_reject_with_dependents`) or "keep them and let
+veeria fix it". If the person keeps them, the agent's step report says which
+kept change uses which rejected name, and the undefined-name check after apply
+turns a real break into a fix step.
+
 ## Models
 
 Zero setup: OpenCode's free models (`opencode/big-pickle` plans and proposes,
 `opencode/deepseek-v4.1-flash-free` explains and grades). On a rate limit or an
 unavailable model the thread continues on the next free model in a fresh
 OpenCode session (context rebuilt from veeria.db) and emits `provider.limited`.
-`models_set_key` saves OpenRouter or Groq keys in veeria's `keys.json` (owner-only
-permissions; the keychain comes with VEE-034) and hands them to OpenCode at start
-through `OPENCODE_AUTH_CONTENT`. OpenCode's own auth store is never written.
+`models_set_key` saves OpenRouter or Groq keys in the OS keychain (VEE-034:
+macOS Keychain, Windows Credential Manager, Secret Service on Linux; service
+"veeria", one entry per provider). veeria.db keeps only the list of providers
+with a key. Keys are read when an OpenCode run starts and handed over in memory
+through `OPENCODE_AUTH_CONTENT`; OpenCode's own auth store is never written. On
+first start with a keychain, an old `keys.json` is moved into it and deleted.
+Where no keychain works (headless Linux), keys stay in `keys.json` (0600) and
+`models_keys` says `storedIn: "file"`; `VEERIA_KEYSTORE=file` forces that.
 
 OpenCode's anonymous free tier is one shared budget. When it runs out, OpenCode
 answers "Free usage limit reached" and retries quietly, which looks like a hung
@@ -148,6 +190,26 @@ cancelled before it streams leaves that process cancelling every later turn), sk
 and continues on `fallback_models` (OpenRouter free models by default; used only
 once an OpenRouter key is set). In testing from one IP the cap tripped after
 roughly 40 agent requests within an hour.
+
+## Packaged OpenCode (VEE-033)
+
+`pnpm --filter @veeria/desktop bundle` runs `scripts/fetch-opencode.mjs` and then
+`tauri build --config src-tauri/tauri.bundle.conf.json`. The script downloads
+OpenCode's per-platform npm package for the pinned version, checks its sha512
+against the value pinned in the script, and writes
+`src-tauri/binaries/opencode-<target>` (Tauri `externalBin`, installed next to
+the app's executable). It also pre-installs `@opencode-ai/plugin` into
+`src-tauri/resources/opencode-deps`, which the core copies into each project's
+OpenCode config folder, so the first start needs no download. Dev builds and
+CI don't need either: the bundle config is only merged for packaged builds.
+
+Lookup order for the binary: `VEERIA_OPENCODE_BIN`, the sidecar next to the
+executable, in dev builds `src-tauri/binaries/opencode-<host>` (so
+`node scripts/fetch-opencode.mjs --skip-deps` is enough for `pnpm tauri dev`),
+then `opencode` on PATH. At project open the core runs
+`opencode --version`: a binary that fails is an error in the Output panel and
+on `project_open`; another version than the pinned one is a warning.
+OpenCode is MIT licensed and credited in `resources/licenses/`.
 
 ## Storage: veeria.db
 
@@ -174,7 +236,8 @@ WAL mode, `synchronous=NORMAL`. A file written by a newer veeria is refused rath
 than guessed at. Old `events.jsonl` / `tier-corrections.jsonl` files are imported
 once and renamed `*.imported`. Provider keys are **not** in the database.
 
-Backup: copy `veeria.db` (and `veeria.db-wal` if veeria is running) plus `keys.json`.
+Backup: copy `veeria.db` (and `veeria.db-wal` if veeria is running). Keys are in
+the OS keychain under "veeria" and are not part of the backup.
 Reset: quit veeria and delete the `engine/` folder; projects and their git
 checkpoints are untouched.
 

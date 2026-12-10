@@ -229,10 +229,14 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   );
 }
 
+/** The row's label, so a switch or field inside it has an accessible name. */
+const RowLabel = createContext('');
+
 function Row({ label, hint, keys, children }: { label: string; hint?: string; keys?: string; children: React.ReactNode }) {
   const q = useContext(Query);
   if (q && !`${label} ${hint ?? ''} ${keys ?? ''}`.toLowerCase().includes(q)) return null;
   return (
+    <RowLabel.Provider value={label}>
     <div className="vx-set-row">
       <div className="vx-set-label">
         <div>{label}</div>
@@ -240,12 +244,14 @@ function Row({ label, hint, keys, children }: { label: string; hint?: string; ke
       </div>
       <div className="vx-set-control">{children}</div>
     </div>
+    </RowLabel.Provider>
   );
 }
 
 function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  const name = useContext(RowLabel);
   return (
-    <button role="switch" aria-checked={on} className={`vx-switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)}>
+    <button role="switch" aria-checked={on} aria-label={name} className={`vx-switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)}>
       <span />
     </button>
   );
@@ -262,9 +268,11 @@ function ModelButton({ full, role }: { full: string; role: 'strong' | 'fast' }) 
 
 function TextField({ value, placeholder, mono, onCommit }: { value: string; placeholder?: string; mono?: boolean; onCommit: (v: string) => void }) {
   const [v, setV] = useState(value);
+  const name = useContext(RowLabel);
   useEffect(() => setV(value), [value]);
   return (
     <input
+      aria-label={name}
       className={`vx-input ${mono ? 'mono' : ''}`}
       value={v}
       placeholder={placeholder}

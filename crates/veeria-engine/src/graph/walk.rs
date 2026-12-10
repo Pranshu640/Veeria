@@ -25,7 +25,10 @@ pub struct Stop {
 pub fn entry_points(index: &ProjectIndex, entry: &str) -> Vec<String> {
     let entry = entry.trim();
     if let Some((file, q)) = entry.split_once("::") {
-        if index.file(file).is_some_and(|f| f.symbols.iter().any(|s| s.qualified == q)) {
+        if index
+            .file(file)
+            .is_some_and(|f| f.symbols.iter().any(|s| s.qualified == q))
+        {
             return vec![entry.to_string()];
         }
     }
@@ -45,7 +48,10 @@ pub fn entry_points(index: &ProjectIndex, entry: &str) -> Vec<String> {
             .filter(|s| !called.contains(&node_id(as_file, &s.qualified)))
             .collect();
         roots.sort_by_key(|s| s.start_line);
-        return roots.iter().map(|s| node_id(as_file, &s.qualified)).collect();
+        return roots
+            .iter()
+            .map(|s| node_id(as_file, &s.qualified))
+            .collect();
     }
     let mut hits: Vec<(bool, String)> = vec![];
     for (f, fs) in index.files() {
@@ -82,7 +88,9 @@ pub fn path(index: &ProjectIndex, entry: &str) -> Vec<Stop> {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let Some((file, sym)) = by_id.get(&id) else { continue };
+        let Some((file, sym)) = by_id.get(&id) else {
+            continue;
+        };
         let mut calls_sorted = sym.calls.clone();
         calls_sorted.sort_by_key(|c| c.line);
         let mut sorted_sym = (*sym).clone();
@@ -139,16 +147,36 @@ mod tests {
             ("app/discounts.py", "def apply_discount(total, code):\n    return total * rate(code)\n\ndef rate(code):\n    return 0.9\n"),
         ]);
         let p = path(&ix, "cart_total");
-        let names: Vec<_> = p.iter().map(|s| (s.symbol.short.as_str(), s.depth)).collect();
+        let names: Vec<_> = p
+            .iter()
+            .map(|s| (s.symbol.short.as_str(), s.depth))
+            .collect();
         assert_eq!(
             names,
-            vec![("cart_total", 0), ("unit_price", 1), ("lookup", 2), ("apply_discount", 1), ("rate", 2)]
+            vec![
+                ("cart_total", 0),
+                ("unit_price", 1),
+                ("lookup", 2),
+                ("apply_discount", 1),
+                ("rate", 2)
+            ]
         );
-        assert_eq!(p[0].calls, vec!["app/pricing.py::unit_price", "app/discounts.py::apply_discount"]);
+        assert_eq!(
+            p[0].calls,
+            vec![
+                "app/pricing.py::unit_price",
+                "app/discounts.py::apply_discount"
+            ]
+        );
 
         // A file starts from its entry points.
         let p = path(&ix, "app/pricing.py");
-        assert_eq!(p.iter().map(|s| s.symbol.short.as_str()).collect::<Vec<_>>(), vec!["unit_price", "lookup"]);
+        assert_eq!(
+            p.iter()
+                .map(|s| s.symbol.short.as_str())
+                .collect::<Vec<_>>(),
+            vec!["unit_price", "lookup"]
+        );
 
         // A node id, and unknown entries.
         assert_eq!(path(&ix, "app/discounts.py::rate").len(), 1);
@@ -157,7 +185,10 @@ mod tests {
 
     #[test]
     fn cycles_are_visited_once() {
-        let ix = index(&[("a.py", "def ping(n):\n    return pong(n)\n\ndef pong(n):\n    return ping(n - 1)\n")]);
+        let ix = index(&[(
+            "a.py",
+            "def ping(n):\n    return pong(n)\n\ndef pong(n):\n    return ping(n - 1)\n",
+        )]);
         let p = path(&ix, "ping");
         assert_eq!(p.len(), 2);
         assert_eq!(p[1].calls, vec!["a.py::ping"]);

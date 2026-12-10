@@ -48,7 +48,10 @@ pub fn watch(
             while let Ok(p) = rx.try_recv() {
                 batch.push(p);
             }
-            if batch.iter().any(|p| p.file_name().is_some_and(|n| n == ".gitignore")) {
+            if batch
+                .iter()
+                .any(|p| p.file_name().is_some_and(|n| n == ".gitignore"))
+            {
                 ignore = load_ignore(&root);
             }
             let paths: BTreeSet<String> = batch
@@ -101,7 +104,10 @@ mod tests {
         let r = d.path();
         std::fs::write(r.join(".gitignore"), "dist/\n*.log\n").unwrap();
         let ig = load_ignore(r);
-        assert_eq!(relevant(r, &ig, &r.join("src/a.ts")).as_deref(), Some("src/a.ts"));
+        assert_eq!(
+            relevant(r, &ig, &r.join("src/a.ts")).as_deref(),
+            Some("src/a.ts")
+        );
         assert_eq!(relevant(r, &ig, &r.join(".git/index")), None);
         assert_eq!(relevant(r, &ig, &r.join("node_modules/x/i.js")), None);
         assert_eq!(relevant(r, &ig, &r.join("dist/app.js")), None);

@@ -7,6 +7,7 @@ import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
 import { isSample } from '../onboarding/sample';
 import { Tip } from '../onboarding/Tips';
+import { CommandCard } from './CommandCard';
 
 export function AgentPanel() {
   const width = useStore((s) => s.agentWidth);
@@ -22,7 +23,7 @@ export function AgentPanel() {
   });
 
   return (
-    <section className="vx-agent" style={{ width }}>
+    <aside className="vx-agent" style={{ width }} aria-label="veeria">
       <Resizer />
       <header className="vx-agent-head">
         <Lumi mood={thread.mood} />
@@ -44,7 +45,7 @@ export function AgentPanel() {
       </div>
       <Tip />
       <Composer />
-    </section>
+    </aside>
   );
 }
 
@@ -109,7 +110,7 @@ function EmptyThread() {
   const sample = useStore((s) => isSample(s.project?.rootPath));
   const ideas = core && !sample
     ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
-    : ['Add login with email and password', 'Walk me through GET /tasks', 'Why does the task list show 19 tasks?'];
+    : ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
@@ -155,6 +156,8 @@ function FeedRow({ item }: { item: FeedItem }) {
       return <QuestionsCard item={item} />;
     case 'tour':
       return <TourCard walk={item.walk} />;
+    case 'command':
+      return <CommandCard run={item.run} out={item.out} />;
     case 'plan':
       return <PlanCard />;
     case 'step':
