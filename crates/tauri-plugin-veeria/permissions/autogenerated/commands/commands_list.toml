@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-commands-list"
+description = "Enables the commands_list command without any pre-configured scope."
+commands.allow = ["commands_list"]
+
+[[permission]]
+identifier = "deny-commands-list"
+description = "Denies the commands_list command without any pre-configured scope."
+commands.deny = ["commands_list"]
