@@ -91,7 +91,7 @@ export interface State {
   currentStepId: string | null;
   focusedHunk: string | null;
   /** A keyboard command for one card (open Ask or Edit), consumed by that card. */
-  cardCmd: { unitId: string; cmd: 'ask' | 'edit'; n: number } | null;
+  cardCmd: { unitId: string; cmd: 'ask' | 'edit' | 'deps'; n: number } | null;
   asks: Record<string, { question: string; answer: string; done: boolean }>;
   coach: CoachState | null;
   usage: UsageInfo;
@@ -174,6 +174,8 @@ export interface State {
   approvePlan(): void;
   decide(hunkId: string, decision: Hunk['decision'], extra?: { userText?: string; reason?: string }): void;
   raise(hunkId: string): void;
+  /** Rejects hunks and every kept hunk of the step that uses what they define (VEE-031). */
+  rejectWithDependents(hunkIds: string[], reason?: string): void;
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
@@ -181,6 +183,33 @@ export interface State {
   coachSubmit(text: string): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
+}
+
+/** A kept hunk that reads something the given hunks define, and the names it uses. */
+export interface Dependent { hunk: Hunk; names: string[] }
+
+/**
+ * Hunks of the same step, not rejected and not among `ids`, that use what `ids` define,
+ * following the chain (a hunk that uses a dependent is a dependent too).
+ */
+export function dependentsOf(hunks: Record<string, Hunk>, ids: string[]): Dependent[] {
+  const start = new Set(ids);
+  const stepIds = new Set(ids.map((id) => hunks[id]?.stepId).filter(Boolean));
+  const out = new Map<string, Dependent>();
+  const frontier = [...ids];
+  while (frontier.length) {
+    const src = frontier.pop()!;
+    for (const h of Object.values(hunks)) {
+      if (!stepIds.has(h.stepId) || start.has(h.id) || h.decision === 'rejected') continue;
+      const dep = h.dependsOn?.find((d) => d.hunkId === src);
+      if (!dep) continue;
+      const prev = out.get(h.id);
+      if (prev) { prev.names = [...new Set([...prev.names, ...dep.names])]; continue; }
+      out.set(h.id, { hunk: h, names: [...dep.names] });
+      frontier.push(h.id);
+    }
+  }
+  return [...out.values()];
 }
 
 /** A group's tabs: the live mirror for the focused group, the stored copy for the others. */
@@ -749,6 +778,12 @@ export const useStore = create<State>((set, get) => ({
     if (!h) return;
     set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
     void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
+  },
+  rejectWithDependents(hunkIds, reason) {
+    const s = get();
+    const gone = new Set([...hunkIds, ...dependentsOf(s.hunks, hunkIds).map((d) => d.hunk.id)]);
+    set({ hunks: Object.fromEntries(Object.entries(s.hunks).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h])) });
+    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null });
   },
   raise(hunkId) {
     void safeCall('hunk_raise', { hunkId });
