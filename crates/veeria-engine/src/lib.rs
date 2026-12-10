@@ -8,6 +8,8 @@ pub mod graph;
 pub mod hunks;
 pub mod opencode;
 pub mod risk;
+pub mod search;
+pub mod store;
 
 pub use engine::{Engine, EngineConfig};
 pub use veeria_protocol as protocol;

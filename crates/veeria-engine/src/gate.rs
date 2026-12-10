@@ -118,6 +118,69 @@ impl Gate {
         }
     }
 
+    /// Reloads plans and proposals saved in veeria's store (after a restart).
+    /// Plans must come oldest first so each thread's latest plan wins.
+    pub fn restore(&mut self, plans: Vec<Plan>, proposals: Vec<crate::store::StoredProposal>) {
+        for plan in plans {
+            for s in &plan.steps {
+                self.step_plan.insert(s.id.clone(), plan.id.clone());
+            }
+            self.thread_latest
+                .insert(plan.thread_id.clone(), plan.id.clone());
+            self.plans.insert(plan.id.clone(), plan);
+        }
+        for p in proposals {
+            for h in &p.hunks {
+                self.hunk_step.insert(h.id.clone(), p.step.id.clone());
+            }
+            self.step_plan
+                .entry(p.step.id.clone())
+                .or_insert_with(|| p.step.plan_id.clone());
+            self.proposals.insert(
+                p.step.id.clone(),
+                Proposal {
+                    step: p.step,
+                    before: p.before,
+                    after: p.after,
+                    hunks: p.hunks,
+                    raised: vec![],
+                },
+            );
+        }
+    }
+
+    /// The plan and its proposals, for saving to the store.
+    pub fn snapshot(&self, plan_id: &str) -> Option<(Plan, Vec<crate::store::StoredProposal>)> {
+        let plan = self.plans.get(plan_id)?.clone();
+        let props = self
+            .proposals
+            .values()
+            .filter(|p| self.step_plan.get(&p.step.id).map(|x| x == plan_id).unwrap_or(false))
+            .map(|p| crate::store::StoredProposal {
+                step: p.step.clone(),
+                before: p.before.clone(),
+                after: p.after.clone(),
+                hunks: p.hunks.clone(),
+            })
+            .collect();
+        Some((plan, props))
+    }
+
+    pub fn plan_id_of_step(&self, step_id: &str) -> Option<Id> {
+        self.step_plan.get(step_id).cloned()
+    }
+
+    pub fn step_of_hunk(&self, hunk_id: &str) -> Option<Id> {
+        self.hunk_step.get(hunk_id).cloned()
+    }
+
+    pub fn latest_plan(&self, thread_id: &str) -> Option<Plan> {
+        self.thread_latest
+            .get(thread_id)
+            .and_then(|p| self.plans.get(p))
+            .cloned()
+    }
+
     /// Normalises a project-relative path and refuses anything outside the project.
     pub fn rel(&self, file: &str) -> R<String> {
         rel_in(&self.root, file)
@@ -686,6 +749,21 @@ impl Gate {
             .values()
             .find(|p| {
                 p.step.file == rel
+                    && self
+                        .step(&p.step.id)
+                        .map(|s| s.status == StepStatus::Reviewing)
+                        .unwrap_or(false)
+            })
+            .map(|p| p.step.clone())
+    }
+
+    /// A step in review for this file, or for any file under this folder.
+    pub fn path_in_review(&self, rel: &str) -> Option<Step> {
+        let prefix = format!("{}/", rel.trim_end_matches('/'));
+        self.proposals
+            .values()
+            .find(|p| {
+                (p.step.file == rel || p.step.file.starts_with(&prefix))
                     && self
                         .step(&p.step.id)
                         .map(|s| s.status == StepStatus::Reviewing)

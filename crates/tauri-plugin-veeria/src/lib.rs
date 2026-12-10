@@ -141,6 +141,66 @@ async fn fs_write(engine: State<'_, Engine>, path: String, text: String) -> Res<
 }
 
 #[tauri::command]
+async fn fs_create(engine: State<'_, Engine>, path: String, dir: Option<bool>) -> Res<()> {
+    engine.fs_create(&path, dir.unwrap_or(false)).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_rename(engine: State<'_, Engine>, from: String, to: String) -> Res<()> {
+    engine.fs_rename(&from, &to).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_delete(engine: State<'_, Engine>, path: String) -> Res<()> {
+    engine.fs_delete(&path).map_err(e)
+}
+
+#[tauri::command]
+async fn search_text(
+    engine: State<'_, Engine>,
+    project_id: String,
+    query: String,
+    regex: Option<bool>,
+    case_sensitive: Option<bool>,
+    glob: Option<String>,
+) -> Res<SearchResult> {
+    let engine = engine.inner().clone();
+    // Walking a big project is blocking work: keep it off the async runtime.
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.search_text(
+            &project_id,
+            &query,
+            regex.unwrap_or(false),
+            case_sensitive.unwrap_or(false),
+            glob.as_deref(),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(e)
+}
+
+#[tauri::command]
+async fn threads_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<ThreadSummary>> {
+    engine.threads_list(&project_id).map_err(e)
+}
+
+#[tauri::command]
+async fn thread_load(engine: State<'_, Engine>, thread_id: String) -> Res<ThreadFeed> {
+    engine.thread_load(&thread_id).map_err(e)
+}
+
+#[tauri::command]
+async fn usage_summary(engine: State<'_, Engine>, days: Option<u32>) -> Res<Vec<UsageDay>> {
+    engine.usage_summary(days).map_err(e)
+}
+
+#[tauri::command]
+async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
+    engine.projects_recent().map_err(e)
+}
+
+#[tauri::command]
 async fn models_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<ModelInfo>> {
     engine.models_list(&project_id).await.map_err(e)
 }
@@ -177,6 +237,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             fs_read,
             fs_list,
             fs_write,
+            fs_create,
+            fs_rename,
+            fs_delete,
+            search_text,
+            threads_list,
+            thread_load,
+            projects_recent,
+            usage_summary,
             models_list,
             models_set_key,
         ])
@@ -199,6 +267,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             });
             app.manage(engine);
             Ok(())
+        })
+        .on_event(|app, event| {
+            // Stop OpenCode and wipe its run dirs when the app quits.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(engine) = app.try_state::<Engine>() {
+                    tauri::async_runtime::block_on(engine.shutdown());
+                }
+            }
         })
         .build()
 }
