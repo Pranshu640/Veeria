@@ -1,4 +1,4 @@
-import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough } from '@veeria/contracts';
+import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
@@ -50,6 +50,62 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       await sleep(18);
     }
     emit({ type: 'agent.delta', threadId: T, messageId: id, text: '', done: true });
+  }
+
+  /* ---------- Commands the agent asks to run (VEE-032) ---------- */
+  const runs = new Map<string, CommandRun>();
+  const cancelled = new Set<string>();
+  let runSeq = 0;
+  const setRun = (run: CommandRun) => { runs.set(run.id, run); emit({ type: 'command.updated', run }); };
+
+  async function demoCommand(text: string) {
+    status('working', 'awake', 'thinking');
+    await sleep(400);
+    const wantsDelete = /\b(rm|delete|clean)\b/i.test(text);
+    const run: CommandRun = {
+      id: `run${++runSeq}`, threadId: T, projectId: 'demo', at: Date.now(), cwd: '',
+      command: wantsDelete ? 'rm -rf dist' : 'npm test -- --run',
+      reason: wantsDelete ? 'Clear the old build before rebuilding' : 'Run the test suite to see what passes before changing anything',
+      status: wantsDelete ? 'blocked' : 'pending',
+      blockedReason: wantsDelete ? 'veeria never deletes files with a command. Delete them from the explorer (they go to the Trash), or ask for a change instead.' : undefined,
+    };
+    runs.set(run.id, run);
+    emit({ type: 'command.requested', run });
+    if (wantsDelete) {
+      await say('I wanted to clear the build folder, but deleting files by command is off limits. I will leave dist alone.');
+      status('awaiting-you', 'look', 'your turn');
+    } else status('awaiting-you', 'look', 'your turn');
+  }
+
+  async function runDemoCommand(run0: CommandRun) {
+    const t0 = Date.now();
+    let run: CommandRun = { ...run0, status: 'running' };
+    setRun(run);
+    status('working', 'awake', 'running npm test');
+    const lines = [
+      '\n> taskly-api@0.1.0 test\n> vitest --run\n\n',
+      ' RUN  v2.1.8 /taskly\n\n',
+      ' ✓ src/models/task.test.ts (4 tests) 12ms\n',
+      ' ✓ src/routes/tasks.test.ts (6 tests) 41ms\n',
+      ' ✓ src/controllers/authController.test.ts (5 tests) 33ms\n',
+      '\n Test Files  3 passed (3)\n      Tests  15 passed (15)\n   Duration  612ms\n',
+    ];
+    let out = '';
+    for (const chunk of lines) {
+      await sleep(350);
+      if (cancelled.has(run.id)) {
+        setRun({ ...run, status: 'cancelled', durationMs: Date.now() - t0, outputTail: out });
+        await say('Stopped. Nothing else ran.');
+        status('awaiting-you', 'look', 'your turn');
+        return;
+      }
+      out += chunk;
+      emit({ type: 'command.output', threadId: T, runId: run.id, stream: 'stdout', chunk });
+    }
+    run = { ...run, status: 'done', exitCode: 0, durationMs: Date.now() - t0, outputTail: out };
+    setRun(run);
+    await say('All 15 tests pass, so we start from green. Tell me what to change and I will keep them passing.');
+    status('awaiting-you', 'look', 'your turn');
   }
 
   async function tool(label: string, ms = 380) {
@@ -234,10 +290,36 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!p) throw new Error('This demo only keeps the canned threads');
         return p;
       }
+      case 'command_answer': {
+        const { runId, approve, note } = args as ClientCalls['command_answer'];
+        const run = runs.get(runId);
+        if (!run || run.status !== 'pending') throw new Error('That command is no longer waiting for an answer');
+        if (!approve) {
+          setRun({ ...run, status: 'rejected' });
+          await say(note ? `Fine, I won't run it. You said: "${note}". I'll work with that.` : "Fine, I won't run it. Tell me if you want me to try something else.");
+          status('awaiting-you', 'look', 'your turn');
+          return;
+        }
+        void runDemoCommand(run);
+        return;
+      }
+      case 'command_cancel': {
+        const { runId } = args as ClientCalls['command_cancel'];
+        const run = runs.get(runId);
+        if (run?.status === 'pending') setRun({ ...run, status: 'rejected' });
+        if (run?.status === 'running') cancelled.add(runId);
+        return;
+      }
+      case 'commands_list':
+        return [...runs.values()].filter((r) => r.threadId === (args as ClientCalls['commands_list']).threadId);
       case 'thread_send': {
         const { text } = args as ClientCalls['thread_send'];
         if (current.title === 'New thread') current.title = text.split('\n')[0].slice(0, 60);
         current.updatedAt = Date.now();
+        // A message typed while a command waits declines it, with the message as the note (as the core does).
+        for (const r of runs.values()) if (r.status === 'pending') setRun({ ...r, status: 'rejected' });
+        // "Run the tests" (or anything starting with "run"): the command approval flow (VEE-032).
+        if (/^\s*run\b/i.test(text)) { void demoCommand(text); return; }
         if (stage === 'done' && required() && !cleared) throw new Error("Answers required is on: answer veeria's questions first");
         if (stage === 'idle') {
           stage = 'clarifying';
