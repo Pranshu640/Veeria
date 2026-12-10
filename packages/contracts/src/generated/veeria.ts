@@ -469,7 +469,7 @@ depth: number,
  */
 calls: Array<string>, 
 /**
- * lumi's short note; empty until the explain model answers.
+ * veeria's short note; empty until the explain model answers.
  */
 note: string, };
 

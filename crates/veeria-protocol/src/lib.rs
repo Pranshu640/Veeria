@@ -321,7 +321,7 @@ wire! {
         pub depth: u32,
         /// Ids of later stops this one calls.
         pub calls: Vec<Id>,
-        /// lumi's short note; empty until the explain model answers.
+        /// veeria's short note; empty until the explain model answers.
         pub note: String,
     }
 
