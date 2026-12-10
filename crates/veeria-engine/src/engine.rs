@@ -4340,6 +4340,73 @@ mod tests {
         assert!(e.load_keys().is_empty());
     }
 
+    /// lsp_sync routes JS/TS files to TypeScript 7's server and Python to ty, with
+    /// diagnostics arriving as `lsp.diagnostics` either way (skips missing servers).
+    #[tokio::test]
+    async fn lsp_calls_route_by_language() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true}}"#,
+        )
+        .unwrap();
+        let ts = "const n: number = \"x\";\nexport { n };\n";
+        std::fs::write(root.join("main.ts"), ts).unwrap();
+        let py = "x: int = \"oops\"\n";
+        std::fs::write(root.join("main.py"), py).unwrap();
+        std::fs::write(root.join("README.md"), "# hi\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        assert!(e.lsp_sync(&pid, "README.md", "# hi\n").await.is_err());
+        let mut rx = e.subscribe();
+        let root_c = std::fs::canonicalize(&root).unwrap();
+        let mut want = vec![];
+        if crate::lsp::find_typescript_server(&root_c).is_some() {
+            e.lsp_sync(&pid, "main.ts", ts).await.unwrap();
+            want.push("main.ts");
+        }
+        if crate::lsp::find_python_server().is_some() {
+            e.lsp_sync(&pid, "main.py", py).await.unwrap();
+            want.push("main.py");
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut seen: Vec<String> = vec![];
+        while !want.iter().all(|w| seen.iter().any(|s| s == w))
+            && std::time::Instant::now() < deadline
+        {
+            if let Ok(Ok(ServerEvent::LspDiagnostics {
+                path, diagnostics, ..
+            })) = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await
+            {
+                if diagnostics
+                    .iter()
+                    .any(|d| d.start.line == 1 && d.severity == Severity::Error)
+                {
+                    seen.push(path);
+                }
+            }
+        }
+        for w in &want {
+            assert!(
+                seen.iter().any(|s| s == w),
+                "no error for {w}; saw {seen:?}"
+            );
+        }
+        assert_eq!(
+            e.0.lsp.lock().await.len(),
+            want.len(),
+            "one server per language"
+        );
+    }
+
     #[test]
     fn opencode_log_lines_for_the_output_panel() {
         let (l, t) = parse_opencode_log(r#"timestamp=2026-12-09T23:21:26.019Z level=ERROR run=8c6d7418 message="stream error" providerID=opencode"#).unwrap();
