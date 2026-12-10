@@ -14,7 +14,10 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
-use veeria_protocol::{LspDiagnostic, LspLocation, Severity, TextPos};
+use veeria_protocol::{
+    LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit, LspLocation,
+    LspParameter, LspRenameResult, LspSignature, LspSignatureHelp, LspTextEdit, Severity, TextPos,
+};
 
 /// Which language server a file goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -247,6 +250,7 @@ pub struct LspClient {
     /// well as, pushing `publishDiagnostics`. TypeScript 7 only pulls.
     pull: AtomicBool,
     inter_file: AtomicBool,
+    resolve_completions: AtomicBool,
     _child: Child,
 }
 
@@ -281,6 +285,7 @@ impl LspClient {
             on_diagnostics: on_diagnostics.clone(),
             pull: AtomicBool::new(false),
             inter_file: AtomicBool::new(false),
+            resolve_completions: AtomicBool::new(false),
             _child: child,
         });
         let root2 = root.to_path_buf();
@@ -318,13 +323,16 @@ impl LspClient {
                     Some(_) if msg.get("id").is_some() => {
                         if let Some(c) = weak.upgrade() {
                             let reply = match msg["method"].as_str() {
-                                Some("workspace/configuration") => {
-                                    let n = msg["params"]["items"]
+                                Some("workspace/configuration") => Value::Array(
+                                    msg["params"]["items"]
                                         .as_array()
-                                        .map(|a| a.len())
-                                        .unwrap_or(1);
-                                    Value::Array(vec![Value::Null; n])
-                                }
+                                        .map(|a| {
+                                            a.iter()
+                                                .map(|i| settings_for(i["section"].as_str()))
+                                                .collect()
+                                        })
+                                        .unwrap_or_else(|| vec![Value::Null]),
+                                ),
                                 _ => Value::Null,
                             };
                             let _ = c
@@ -355,15 +363,40 @@ impl LspClient {
                             "synchronization": { "didSave": false },
                             "hover": { "contentFormat": ["markdown", "plaintext"] },
                             "definition": { "linkSupport": false },
+                            "completion": {
+                                "completionItem": {
+                                    "snippetSupport": true,
+                                    "documentationFormat": ["markdown", "plaintext"],
+                                    "insertReplaceSupport": false,
+                                    "labelDetailsSupport": false,
+                                    "resolveSupport": { "properties": ["detail", "documentation", "additionalTextEdits"] }
+                                },
+                                "contextSupport": true
+                            },
+                            "signatureHelp": {
+                                "signatureInformation": {
+                                    "documentationFormat": ["markdown", "plaintext"],
+                                    "parameterInformation": { "labelOffsetSupport": true },
+                                    "activeParameterSupport": true
+                                }
+                            },
+                            "references": {},
+                            "rename": { "prepareSupport": false },
                             "publishDiagnostics": { "relatedInformation": false },
                             "diagnostic": { "dynamicRegistration": false, "relatedDocumentSupport": false }
                         },
-                        "workspace": { "configuration": true, "workspaceFolders": true },
+                        "workspace": { "configuration": true, "workspaceFolders": true, "workspaceEdit": { "documentChanges": true } },
                         "general": { "positionEncodings": ["utf-16"] }
                     }
                 }),
             )
             .await?;
+        client.resolve_completions.store(
+            init["capabilities"]["completionProvider"]["resolveProvider"]
+                .as_bool()
+                .unwrap_or(false),
+            Ordering::Relaxed,
+        );
         let provider = &init["capabilities"]["diagnosticProvider"];
         if provider.is_object() {
             client.pull.store(true, Ordering::Relaxed);
@@ -531,6 +564,256 @@ impl LspClient {
                 })
             })
             .collect())
+    }
+
+    pub async fn completion(&self, rel: &str, line: u32, col: u32) -> Result<LspCompletionList> {
+        let mut params = self.position(rel, line, col);
+        params["context"] = json!({ "triggerKind": 1 });
+        let v = self.request("textDocument/completion", params).await?;
+        let (items, incomplete) = match &v {
+            Value::Array(a) => (a.clone(), false),
+            Value::Object(_) => (
+                v["items"].as_array().cloned().unwrap_or_default(),
+                v["isIncomplete"].as_bool().unwrap_or(false),
+            ),
+            _ => (vec![], false),
+        };
+        let can_resolve = self.resolve_completions.load(Ordering::Relaxed);
+        Ok(LspCompletionList {
+            items: items
+                .iter()
+                .filter_map(|i| to_completion(i, can_resolve))
+                .collect(),
+            incomplete,
+        })
+    }
+
+    /// Fills in what the server left out of a completion item (docs, detail, auto-import edits).
+    pub async fn completion_resolve(&self, raw: &str) -> Result<LspCompletion> {
+        let item: Value = serde_json::from_str(raw).context("bad completion item")?;
+        let v = self.request("completionItem/resolve", item).await?;
+        to_completion(&v, false).ok_or_else(|| anyhow!("the server returned no item"))
+    }
+
+    pub async fn signature_help(
+        &self,
+        rel: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Option<LspSignatureHelp>> {
+        let mut params = self.position(rel, line, col);
+        params["context"] = json!({ "triggerKind": 1, "isRetrigger": false });
+        let v = self.request("textDocument/signatureHelp", params).await?;
+        let Some(sigs) = v["signatures"].as_array().filter(|a| !a.is_empty()) else {
+            return Ok(None);
+        };
+        let active_signature = v["activeSignature"].as_u64().unwrap_or(0) as u32;
+        let active_sig = sigs.get(active_signature as usize).or(sigs.first());
+        let active_parameter = active_sig
+            .and_then(|s| s["activeParameter"].as_u64())
+            .or(v["activeParameter"].as_u64())
+            .unwrap_or(0) as u32;
+        Ok(Some(LspSignatureHelp {
+            signatures: sigs
+                .iter()
+                .map(|s| {
+                    let label = s["label"].as_str().unwrap_or("").to_string();
+                    LspSignature {
+                        documentation: s.get("documentation").and_then(doc_text),
+                        parameters: s["parameters"]
+                            .as_array()
+                            .map(|ps| {
+                                ps.iter()
+                                    .map(|p| LspParameter {
+                                        label: param_label(&label, p),
+                                        documentation: p.get("documentation").and_then(doc_text),
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        label,
+                    }
+                })
+                .collect(),
+            active_signature,
+            active_parameter,
+        }))
+    }
+
+    pub async fn references(&self, rel: &str, line: u32, col: u32) -> Result<Vec<LspLocation>> {
+        let mut params = self.position(rel, line, col);
+        params["context"] = json!({ "includeDeclaration": true });
+        let v = self.request("textDocument/references", params).await?;
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|l| {
+                        let uri = l["uri"].as_str()?;
+                        let (start, end) = to_range(&l["range"]);
+                        Some(LspLocation {
+                            path: rel_from_uri(&self.root, uri)
+                                .unwrap_or_else(|| path_from_uri(uri)),
+                            start,
+                            end,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// The edits a rename would make, per project file. Nothing is written.
+    pub async fn rename(
+        &self,
+        rel: &str,
+        line: u32,
+        col: u32,
+        new_name: &str,
+    ) -> Result<LspRenameResult> {
+        let mut params = self.position(rel, line, col);
+        params["newName"] = json!(new_name);
+        let v = self.request("textDocument/rename", params).await?;
+        if v.is_null() {
+            bail!("nothing to rename here");
+        }
+        let mut by_file: std::collections::BTreeMap<String, Vec<LspTextEdit>> = Default::default();
+        let mut skipped = 0u32;
+        let mut add = |uri: &str, edits: &Value| {
+            let list: Vec<LspTextEdit> = edits
+                .as_array()
+                .map(|a| a.iter().filter_map(to_text_edit).collect())
+                .unwrap_or_default();
+            match rel_from_uri(&self.root, uri)
+                .filter(|r| !r.split('/').any(|c| c == "node_modules"))
+            {
+                Some(r) => by_file.entry(r).or_default().extend(list),
+                None => skipped += list.len() as u32,
+            }
+        };
+        if let Some(changes) = v["documentChanges"].as_array() {
+            for c in changes {
+                if let Some(uri) = c["textDocument"]["uri"].as_str() {
+                    add(uri, &c["edits"]);
+                }
+            }
+        } else if let Some(changes) = v["changes"].as_object() {
+            for (uri, edits) in changes {
+                add(uri, edits);
+            }
+        }
+        Ok(LspRenameResult {
+            files: by_file
+                .into_iter()
+                .map(|(path, edits)| LspFileEdit { path, edits })
+                .collect(),
+            skipped,
+        })
+    }
+}
+
+/// What veeria answers to `workspace/configuration`. For TypeScript: rename the
+/// symbol everywhere instead of aliasing it at the rename site (`total as sum`).
+fn settings_for(section: Option<&str>) -> Value {
+    match section {
+        Some("js/ts" | "typescript" | "javascript") => {
+            json!({ "preferences": { "useAliasesForRenames": false } })
+        }
+        _ => Value::Null,
+    }
+}
+
+fn kind_of(n: u64) -> LspCompletionKind {
+    use LspCompletionKind::*;
+    match n {
+        2 => Method,
+        3 => Function,
+        4 => Constructor,
+        5 => Field,
+        6 => Variable,
+        7 => Class,
+        8 => Interface,
+        9 => Module,
+        10 => Property,
+        11 => Unit,
+        12 => Value,
+        13 => Enum,
+        14 => Keyword,
+        15 => Snippet,
+        16 => Color,
+        17 => File,
+        18 => Reference,
+        19 => Folder,
+        20 => EnumMember,
+        21 => Constant,
+        22 => Struct,
+        23 => Event,
+        24 => Operator,
+        25 => TypeParameter,
+        _ => Text,
+    }
+}
+
+fn to_text_edit(e: &Value) -> Option<LspTextEdit> {
+    // InsertReplaceEdit has `insert`/`replace` instead of `range`.
+    let r = e.get("range").or_else(|| e.get("replace"))?;
+    let (start, end) = to_range(r);
+    Some(LspTextEdit {
+        start,
+        end,
+        new_text: e["newText"].as_str()?.to_string(),
+    })
+}
+
+fn doc_text(v: &Value) -> Option<String> {
+    hover_text(v).filter(|s| !s.trim().is_empty())
+}
+
+/// One LSP CompletionItem in veeria's shape. `resolve` keeps the raw item when the
+/// server can fill in more later.
+fn to_completion(item: &Value, can_resolve: bool) -> Option<LspCompletion> {
+    let label = item["label"].as_str()?.to_string();
+    let edit = item.get("textEdit").and_then(to_text_edit);
+    let insert_text = edit
+        .as_ref()
+        .map(|e| e.new_text.clone())
+        .or_else(|| item["insertText"].as_str().map(str::to_string))
+        .unwrap_or_else(|| label.clone());
+    let additional_edits: Vec<LspTextEdit> = item["additionalTextEdits"]
+        .as_array()
+        .map(|a| a.iter().filter_map(to_text_edit).collect())
+        .unwrap_or_default();
+    let documentation = item.get("documentation").and_then(doc_text);
+    let detail = item["detail"].as_str().map(str::to_string);
+    let resolve = (can_resolve
+        && (documentation.is_none() || detail.is_none() || item.get("data").is_some()))
+    .then(|| item.to_string());
+    Some(LspCompletion {
+        kind: kind_of(item["kind"].as_u64().unwrap_or(1)),
+        detail,
+        documentation,
+        snippet: item["insertTextFormat"].as_u64() == Some(2),
+        insert_text,
+        range: edit,
+        additional_edits,
+        sort_text: item["sortText"].as_str().map(str::to_string),
+        filter_text: item["filterText"].as_str().map(str::to_string),
+        resolve,
+        label,
+    })
+}
+
+/// A parameter label is either a string or [start, end) offsets into the signature label.
+fn param_label(sig_label: &str, p: &Value) -> String {
+    match &p["label"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) if a.len() == 2 => {
+            let (s, e) = (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0));
+            // Offsets are UTF-16 code units.
+            let units: Vec<u16> = sig_label.encode_utf16().collect();
+            let (s, e) = (s as usize, (e as usize).min(units.len()));
+            String::from_utf16_lossy(units.get(s..e).unwrap_or(&[]))
+        }
+        _ => String::new(),
     }
 }
 
