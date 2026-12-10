@@ -139,7 +139,9 @@ impl Isolation {
     /// Removes runtime dirs of processes that are gone (call at engine start).
     pub fn sweep(data_dir: &Path) {
         let base = data_dir.join("runtime");
-        let Ok(rd) = std::fs::read_dir(&base) else { return };
+        let Ok(rd) = std::fs::read_dir(&base) else {
+            return;
+        };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let pid: Option<u32> = name.split('-').next().and_then(|p| p.parse().ok());
@@ -184,8 +186,12 @@ impl Isolation {
     /// returned whole; a partial last line waits for the next call.
     pub fn read_log(&self, offset: &mut u64) -> Vec<String> {
         use std::io::{Read, Seek, SeekFrom};
-        let Some(path) = self.log_file() else { return vec![] };
-        let Ok(mut f) = std::fs::File::open(&path) else { return vec![] };
+        let Some(path) = self.log_file() else {
+            return vec![];
+        };
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            return vec![];
+        };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         if len < *offset {
             *offset = 0;
@@ -199,7 +205,9 @@ impl Isolation {
         {
             return vec![];
         }
-        let Some(end) = buf.iter().rposition(|b| *b == b'\n') else { return vec![] };
+        let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
+            return vec![];
+        };
         *offset += end as u64 + 1;
         String::from_utf8_lossy(&buf[..end])
             .lines()
@@ -220,8 +228,12 @@ impl Isolation {
     /// the API client, so this is the only place the reason shows up.
     pub fn stream_errors(&self, session: &str, offset: &mut u64) -> Vec<String> {
         use std::io::{Read, Seek, SeekFrom};
-        let Some(path) = self.log_file() else { return vec![] };
-        let Ok(mut f) = std::fs::File::open(&path) else { return vec![] };
+        let Some(path) = self.log_file() else {
+            return vec![];
+        };
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            return vec![];
+        };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         if len < *offset {
             *offset = 0; // rotated
@@ -255,7 +267,12 @@ impl Drop for Isolation {
 #[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
-        || std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+        || std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
 }
 
 #[cfg(not(unix))]
@@ -302,7 +319,15 @@ pub async fn spawn(
     for _ in 0..150 {
         if let Ok(Some(status)) = child.try_wait() {
             let err = std::fs::read_to_string(iso.runtime.join("opencode.log")).unwrap_or_default();
-            let tail: String = err.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            let tail: String = err
+                .lines()
+                .rev()
+                .take(20)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
             bail!("opencode exited early ({status}): {}", tail.trim());
         }
         if client.health().await.is_ok() {

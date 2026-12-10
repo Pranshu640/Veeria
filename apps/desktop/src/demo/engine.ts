@@ -417,6 +417,24 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         emit({ type: 'hunk.updated', hunk: structuredClone(h) });
         return;
       }
+      case 'hunk_reject_with_dependents': {
+        // Same rule as the core: the hunk, then every kept hunk of the step that uses it, transitively.
+        const { hunkId, reason } = args as ClientCalls['hunk_reject_with_dependents'];
+        const first = hunks.get(hunkId);
+        if (!first) return [];
+        const out = [first];
+        for (let i = 0; i < out.length; i++) {
+          for (const h of hunks.values()) {
+            if (h.stepId === first.stepId && h.decision !== 'rejected' && !out.includes(h) && h.dependsOn?.some((d) => d.hunkId === out[i].id)) out.push(h);
+          }
+        }
+        for (const h of out) {
+          h.decision = 'rejected';
+          if (h === first && reason) h.rejectReason = reason;
+          emit({ type: 'hunk.updated', hunk: structuredClone(h) });
+        }
+        return out.map((h) => structuredClone(h));
+      }
       case 'hunk_confirm_symbol': {
         const { stepId, symbol } = args as ClientCalls['hunk_confirm_symbol'];
         for (const h of hunks.values()) {

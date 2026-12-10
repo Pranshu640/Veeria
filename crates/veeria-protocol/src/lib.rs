@@ -120,6 +120,17 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub stale: Option<bool>,
+        /// Other hunks of this step whose new definitions this one uses. Rejecting
+        /// one of those while keeping this one would leave an undefined name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub depends_on: Option<Vec<HunkDependency>>,
+    }
+
+    pub struct HunkDependency {
+        pub hunk_id: Id,
+        /// The names this hunk uses from that one.
+        pub names: Vec<String>,
     }
 
     pub struct Step {
@@ -590,8 +601,14 @@ impl Default for ProjectSettings {
 
 /// One entry of a stored thread: a chat message, or an event to replay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[ts(export, export_to = "veeria.ts")]
+// A wire type built once per feed load; boxing the event would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
 pub enum FeedItem {
     Message { role: String, text: String, at: u64 },
     Event { at: u64, event: ServerEvent },
@@ -686,13 +703,22 @@ pub enum ServerEvent {
     CommandRequested { run: CommandRun },
     /// Output from a running command (not stored; the end is in `command.updated`).
     #[serde(rename = "command.output")]
-    CommandOutput { thread_id: Id, run_id: Id, stream: CommandStream, chunk: String },
+    CommandOutput {
+        thread_id: Id,
+        run_id: Id,
+        stream: CommandStream,
+        chunk: String,
+    },
     /// A command was approved, rejected, finished, failed, timed out or cancelled.
     #[serde(rename = "command.updated")]
     CommandUpdated { run: CommandRun },
     /// The language server's problems for one file (replaces the previous list).
     #[serde(rename = "lsp.diagnostics")]
-    LspDiagnostics { project_id: Id, path: String, diagnostics: Vec<LspDiagnostic> },
+    LspDiagnostics {
+        project_id: Id,
+        path: String,
+        diagnostics: Vec<LspDiagnostic>,
+    },
     /// A walkthrough was created or its notes arrived.
     #[serde(rename = "walkthrough.updated")]
     WalkthroughUpdated { walkthrough: Walkthrough },
@@ -729,6 +755,8 @@ pub mod calls {
             pub user_text: Option<String>,
             pub reason: Option<String>,
         }
+        /// Rejects a hunk and every pending or accepted hunk that uses what it defines.
+        pub struct HunkRejectWithDependents { pub hunk_id: Id, pub reason: Option<String> }
         pub struct HunkAsk { pub hunk_id: Id, pub question: String }
         pub struct HunkRaise { pub hunk_id: Id }
         pub struct HunkViewed { pub hunk_id: Id }

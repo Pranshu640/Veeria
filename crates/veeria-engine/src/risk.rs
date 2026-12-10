@@ -229,8 +229,10 @@ mod tests {
 
     #[test]
     fn settings_raise() {
-        let mut s = ProjectSettings::default();
-        s.risky_paths = vec!["src/billing/".into()];
+        let mut s = ProjectSettings {
+            risky_paths: vec!["src/billing/".into()],
+            ..Default::default()
+        };
         let f = HunkFacts {
             file: "src/billing/plan.ts",
             old_text: "",
