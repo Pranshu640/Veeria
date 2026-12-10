@@ -213,7 +213,12 @@ focusLine?: number, tags: Array<string>, concepts: Array<string>, tier: Tier,
 /**
  * One-line justification for the tier, from the risk guidelines.
  */
-tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: number, stale?: boolean, };
+tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: number, stale?: boolean, 
+/**
+ * Other hunks of this step whose new definitions this one uses. Rejecting
+ * one of those while keeping this one would leave an undefined name.
+ */
+dependsOn?: Array<HunkDependency>, };
 
 export type HunkAsk = { hunkId: string, question: string, };
 
@@ -226,7 +231,18 @@ export type HunkDecide = { hunkId: string, decision: HunkDecision, userText: str
 
 export type HunkDecision = "pending" | "accepted" | "rejected" | "edited";
 
+export type HunkDependency = { hunkId: string, 
+/**
+ * The names this hunk uses from that one.
+ */
+names: Array<string>, };
+
 export type HunkRaise = { hunkId: string, };
+
+/**
+ * Rejects a hunk and every pending or accepted hunk that uses what it defines.
+ */
+export type HunkRejectWithDependents = { hunkId: string, reason: string | null, };
 
 export type HunkViewed = { hunkId: string, };
 
