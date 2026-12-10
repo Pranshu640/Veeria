@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p .",
     "tauri": "tauri",
-    "e2e:lock": "node e2e/review-lock.mjs"
+    "e2e:lock": "node e2e/review-lock.mjs",
+    "e2e:smoke": "node e2e/smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",

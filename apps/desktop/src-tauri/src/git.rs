@@ -15,7 +15,11 @@ fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { err })
+        Err(if err.is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        } else {
+            err
+        })
     }
 }
 
@@ -43,28 +47,68 @@ pub struct GitStatus {
 
 #[tauri::command]
 pub async fn git_status(cwd: String) -> Result<GitStatus, String> {
-    let raw = git(&cwd, &["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"])?;
+    let raw = git(
+        &cwd,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-b",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )?;
     let mut parts = raw.split('\0').filter(|s| !s.is_empty()).peekable();
-    let mut st = GitStatus { branch: String::new(), upstream: None, ahead: 0, behind: 0, files: vec![] };
-    if let Some(head) = parts.peek().filter(|h| h.starts_with("## ")).map(|h| h[3..].to_string()) {
+    let mut st = GitStatus {
+        branch: String::new(),
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+        files: vec![],
+    };
+    if let Some(head) = parts
+        .peek()
+        .filter(|h| h.starts_with("## "))
+        .map(|h| h[3..].to_string())
+    {
         parts.next();
         // "main...origin/main [ahead 1, behind 2]" or "No commits yet on main"
-        let (names, counts) = head.split_once(" [").map(|(a, b)| (a.to_string(), b.trim_end_matches(']').to_string())).unwrap_or((head.clone(), String::new()));
+        let (names, counts) = head
+            .split_once(" [")
+            .map(|(a, b)| (a.to_string(), b.trim_end_matches(']').to_string()))
+            .unwrap_or((head.clone(), String::new()));
         let names = names.trim_start_matches("No commits yet on ").to_string();
         match names.split_once("...") {
-            Some((b, u)) => { st.branch = b.into(); st.upstream = Some(u.into()); }
+            Some((b, u)) => {
+                st.branch = b.into();
+                st.upstream = Some(u.into());
+            }
             None => st.branch = names,
         }
         for c in counts.split(", ") {
-            if let Some(n) = c.strip_prefix("ahead ") { st.ahead = n.parse().unwrap_or(0); }
-            if let Some(n) = c.strip_prefix("behind ") { st.behind = n.parse().unwrap_or(0); }
+            if let Some(n) = c.strip_prefix("ahead ") {
+                st.ahead = n.parse().unwrap_or(0);
+            }
+            if let Some(n) = c.strip_prefix("behind ") {
+                st.behind = n.parse().unwrap_or(0);
+            }
         }
     }
     while let Some(entry) = parts.next() {
-        if entry.len() < 4 { continue; }
+        if entry.len() < 4 {
+            continue;
+        }
         let (x, y, path) = (&entry[0..1], &entry[1..2], entry[3..].to_string());
-        let from = if x == "R" || x == "C" { parts.next().map(String::from) } else { None };
-        st.files.push(GitFile { path, index: x.into(), worktree: y.into(), from });
+        let from = if x == "R" || x == "C" {
+            parts.next().map(String::from)
+        } else {
+            None
+        };
+        st.files.push(GitFile {
+            path,
+            index: x.into(),
+            worktree: y.into(),
+            from,
+        });
     }
     Ok(st)
 }
@@ -87,11 +131,13 @@ pub async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> 
     let mut args = vec!["reset", "-q", "HEAD", "--"];
     args.extend(paths.iter().map(String::as_str));
     // A repository with no commits has no HEAD to reset to.
-    git(&cwd, &args).or_else(|_| {
-        let mut a = vec!["rm", "--cached", "-q", "-r", "--"];
-        a.extend(paths.iter().map(String::as_str));
-        git(&cwd, &a)
-    }).map(|_| ())
+    git(&cwd, &args)
+        .or_else(|_| {
+            let mut a = vec!["rm", "--cached", "-q", "-r", "--"];
+            a.extend(paths.iter().map(String::as_str));
+            git(&cwd, &a)
+        })
+        .map(|_| ())
 }
 
 #[tauri::command]
@@ -118,7 +164,14 @@ pub struct GitCommit {
 
 #[tauri::command]
 pub async fn git_log(cwd: String, limit: u32) -> Result<Vec<GitCommit>, String> {
-    let raw = match git(&cwd, &["log", &format!("-n{}", limit.clamp(1, 500)), "--format=%h%x1f%s%x1f%an%x1f%at%x1e"]) {
+    let raw = match git(
+        &cwd,
+        &[
+            "log",
+            &format!("-n{}", limit.clamp(1, 500)),
+            "--format=%h%x1f%s%x1f%an%x1f%at%x1e",
+        ],
+    ) {
         Ok(r) => r,
         Err(e) if e.contains("does not have any commits") => return Ok(vec![]),
         Err(e) => return Err(e),
@@ -127,7 +180,12 @@ pub async fn git_log(cwd: String, limit: u32) -> Result<Vec<GitCommit>, String> 
         .split('\x1e')
         .filter_map(|rec| {
             let f: Vec<&str> = rec.trim().split('\x1f').collect();
-            (f.len() == 4).then(|| GitCommit { hash: f[0].into(), subject: f[1].into(), author: f[2].into(), at: f[3].parse().unwrap_or(0) })
+            (f.len() == 4).then(|| GitCommit {
+                hash: f[0].into(),
+                subject: f[1].into(),
+                author: f[2].into(),
+                at: f[3].parse().unwrap_or(0),
+            })
         })
         .collect())
 }
@@ -145,7 +203,10 @@ pub async fn git_branches(cwd: String) -> Result<Vec<GitBranch>, String> {
     Ok(raw
         .lines()
         .filter(|l| !l.is_empty())
-        .map(|l| GitBranch { current: l.starts_with('*'), name: l[1..].trim().to_string() })
+        .map(|l| GitBranch {
+            current: l.starts_with('*'),
+            name: l[1..].trim().to_string(),
+        })
         .collect())
 }
 
