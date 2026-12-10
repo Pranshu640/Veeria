@@ -399,6 +399,41 @@ wire! {
         pub thread: Thread,
         pub created_at: u64,
         pub updated_at: u64,
+        /// Chat messages so far (0 for a thread that was opened and never used).
+        pub message_count: u32,
+    }
+
+    /// A step that was applied and can be rewound to (History).
+    pub struct CheckpointInfo {
+        pub step_id: Id,
+        pub plan_id: Id,
+        pub order: u32,
+        pub file: String,
+        pub intent: String,
+        pub at: u64,
+        pub status: StepStatus,
+        /// A rewind to this step can be reversed with `checkpoint_undo_rewind`.
+        pub can_undo_rewind: bool,
+    }
+
+    pub struct RewindFile {
+        pub path: String,
+        /// Text on disk now; None when the file does not exist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub current: Option<String>,
+        /// Text after the rewind; None when the rewind deletes the file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub restored: Option<String>,
+    }
+
+    /// What `checkpoint_rewind` would do, without doing it.
+    pub struct RewindPreview {
+        pub step_id: Id,
+        pub files: Vec<RewindFile>,
+        /// Steps that would be marked undone.
+        pub steps: Vec<Id>,
     }
 
     /// Requests made to one model on one day (days since the Unix epoch, UTC).
@@ -672,6 +707,10 @@ pub mod calls {
         pub struct WalkthroughCreate { pub project_id: Id, pub entry: String, pub title: Option<String> }
         pub struct WalkthroughList { pub project_id: Id }
         pub struct WalkthroughGet { pub walkthrough_id: Id }
+        pub struct CheckpointsList { pub thread_id: Id }
+        pub struct CheckpointPreview { pub step_id: Id }
+        /// Puts back the files and step states from before the latest rewind to this step.
+        pub struct CheckpointUndoRewind { pub step_id: Id }
         /// Either part may be sent alone. `project` needs `projectId`.
         pub struct SettingsUpdate {
             pub project_id: Option<Id>,

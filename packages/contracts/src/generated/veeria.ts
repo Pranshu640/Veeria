@@ -26,7 +26,25 @@ projectDefaults?: ProjectSettings, };
 
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
+/**
+ * A step that was applied and can be rewound to (History).
+ */
+export type CheckpointInfo = { stepId: string, planId: string, order: number, file: string, intent: string, at: number, status: StepStatus, 
+/**
+ * A rewind to this step can be reversed with `checkpoint_undo_rewind`.
+ */
+canUndoRewind: boolean, };
+
+export type CheckpointPreview = { stepId: string, };
+
 export type CheckpointRewind = { stepId: string, };
+
+/**
+ * Puts back the files and step states from before the latest rewind to this step.
+ */
+export type CheckpointUndoRewind = { stepId: string, };
+
+export type CheckpointsList = { threadId: string, };
 
 export type ClarifyAnswer = { threadId: string, answers: { [key in string]: string }, };
 
@@ -260,6 +278,25 @@ required: boolean, questions: Array<ComprehensionQuestion>, };
 
 export type QuestionsAnswer = { setId: string, answers: { [key in string]: string }, };
 
+export type RewindFile = { path: string, 
+/**
+ * Text on disk now; None when the file does not exist.
+ */
+current?: string, 
+/**
+ * Text after the rewind; None when the rewind deletes the file.
+ */
+restored?: string, };
+
+/**
+ * What `checkpoint_rewind` would do, without doing it.
+ */
+export type RewindPreview = { stepId: string, files: Array<RewindFile>, 
+/**
+ * Steps that would be marked undone.
+ */
+steps: Array<string>, };
+
 export type SearchHit = { 
 /**
  * Project-relative path.
@@ -358,7 +395,11 @@ export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
 /**
  * A thread with timestamps, for the thread list.
  */
-export type ThreadSummary = { createdAt: number, updatedAt: number, id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
+export type ThreadSummary = { createdAt: number, updatedAt: number, 
+/**
+ * Chat messages so far (0 for a thread that was opened and never used).
+ */
+messageCount: number, id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
 
 export type ThreadsList = { projectId: string, };
 

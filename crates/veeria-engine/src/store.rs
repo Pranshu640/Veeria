@@ -56,6 +56,14 @@ CREATE TABLE walkthroughs (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX walkthroughs_project ON walkthroughs(project_id, created_at);
 "#,
+    // v3, 2026-12-10: rewinds can be undone (VEE-027)
+    r#"
+CREATE TABLE rewinds (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, step_id TEXT NOT NULL,
+    snapshot_ref TEXT NOT NULL, files TEXT NOT NULL, plan TEXT NOT NULL,
+    at INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX rewinds_step ON rewinds(step_id, at);
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -235,7 +243,7 @@ impl Store {
     pub fn thread(&self, id: &str) -> Result<Option<ThreadSummary>> {
         self.with(|db| {
             db.query_row(
-                "SELECT id, project_id, title, mode, status, created_at, updated_at FROM threads WHERE id = ?1",
+                "SELECT id, project_id, title, mode, status, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = threads.id) FROM threads WHERE id = ?1",
                 params![id],
                 row_thread,
             )
@@ -246,7 +254,7 @@ impl Store {
     pub fn threads(&self, project_id: &str) -> Result<Vec<ThreadSummary>> {
         self.with(|db| {
             let mut st = db.prepare(
-                "SELECT id, project_id, title, mode, status, created_at, updated_at FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC",
+                "SELECT id, project_id, title, mode, status, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = threads.id) FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC",
             )?;
             let rows = st.query_map(params![project_id], row_thread)?;
             rows.collect()
@@ -391,6 +399,59 @@ impl Store {
         })
     }
 
+    /// When each step's checkpoint was taken.
+    pub fn checkpoint_times(&self, step_ids: &[String]) -> Result<Vec<(String, u64)>> {
+        let mut out = vec![];
+        for id in step_ids {
+            let at: Option<i64> = self.with(|db| {
+                db.query_row("SELECT at FROM checkpoints WHERE step_id = ?1", params![id], |r| r.get(0)).optional()
+            })?;
+            if let Some(at) = at {
+                out.push((id.clone(), at as u64));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remembers what a rewind replaced, so it can be undone.
+    pub fn save_rewind(&self, r: &Rewind) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO rewinds(id, project_id, step_id, snapshot_ref, files, plan, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![r.id, r.project_id, r.step_id, r.snapshot_ref, j(&r.files), j(&r.plan), r.at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The latest rewind to this step that has not been undone.
+    pub fn open_rewind(&self, step_id: &str) -> Result<Option<Rewind>> {
+        let row: Option<(String, String, String, String, String, i64)> = self.with(|db| {
+            db.query_row(
+                "SELECT id, project_id, snapshot_ref, files, plan, at FROM rewinds WHERE step_id = ?1 AND undone = 0 ORDER BY at DESC LIMIT 1",
+                params![step_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .optional()
+        })?;
+        Ok(row.and_then(|(id, project_id, snapshot_ref, files, plan, at)| {
+            Some(Rewind {
+                id,
+                project_id,
+                step_id: step_id.into(),
+                snapshot_ref,
+                files: uj(&files)?,
+                plan: uj(&plan)?,
+                at: at as u64,
+            })
+        }))
+    }
+
+    pub fn mark_rewind_undone(&self, id: &str) -> Result<()> {
+        self.with(|db| db.execute("UPDATE rewinds SET undone = 1 WHERE id = ?1", params![id]))?;
+        Ok(())
+    }
+
     pub fn save_walkthrough(&self, w: &Walkthrough) -> Result<()> {
         self.with(|db| {
             db.execute(
@@ -476,6 +537,19 @@ impl Store {
     }
 }
 
+/// A rewind veeria can reverse: the working tree before it (a git ref) and the
+/// plan as it was.
+#[derive(Debug, Clone)]
+pub struct Rewind {
+    pub id: String,
+    pub project_id: String,
+    pub step_id: String,
+    pub snapshot_ref: String,
+    pub files: Vec<String>,
+    pub plan: Plan,
+    pub at: u64,
+}
+
 /// A thread row with timestamps (for threads_list).
 pub type ThreadSummary = veeria_protocol::ThreadSummary;
 
@@ -490,6 +564,7 @@ fn row_thread(r: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         },
         created_at: r.get::<_, i64>(5)? as u64,
         updated_at: r.get::<_, i64>(6)? as u64,
+        message_count: r.get::<_, i64>(7)? as u32,
     })
 }
 
@@ -531,6 +606,7 @@ mod tests {
         assert_eq!(s.messages("thr_1").unwrap().len(), 2);
         let th = s.threads("proj_1").unwrap();
         assert_eq!(th[0].updated_at, 4);
+        assert_eq!(th[0].message_count, 2);
         s.add_event(Some("thr_1"), 5, &ServerEvent::AgentError { thread_id: "thr_1".into(), message: "x".into() }).unwrap();
         assert_eq!(s.events("thr_1").unwrap().len(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 1);
