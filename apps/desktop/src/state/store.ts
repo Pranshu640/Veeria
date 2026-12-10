@@ -192,7 +192,7 @@ export interface EditorGroup {
   pinned: string[];
 }
 
-function isDirty(s: Pick<State, 'files' | 'saved'>, p: string) {
+export function isDirty(s: Pick<State, 'files' | 'saved'>, p: string) {
   return s.files[p] != null && s.saved[p] != null && s.files[p] !== s.saved[p];
 }
 
