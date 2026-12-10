@@ -2115,6 +2115,24 @@ impl Engine {
         Ok(h)
     }
 
+    /// Rejects a hunk and the hunks that use what it defines (VEE-031).
+    pub fn hunk_reject_with_dependents(
+        &self,
+        hunk_id: &str,
+        reason: Option<String>,
+    ) -> Result<Vec<Hunk>> {
+        let (_, g) = self.gate_for_hunk(hunk_id)?;
+        let hs = g
+            .lock()
+            .unwrap()
+            .reject_with_dependents(hunk_id, reason)
+            .map_err(gate_err)?;
+        for h in &hs {
+            self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
+        }
+        Ok(hs)
+    }
+
     pub fn hunk_confirm_symbol(&self, step_id: &str, symbol: &str) -> Result<Vec<Hunk>> {
         let (_, g) = self.gate_for_step(step_id)?;
         let hs = g
@@ -2326,10 +2344,16 @@ impl Engine {
                 (None, Some(r)) => checks::file_at(&root, r, &step.file).await,
                 (None, None) => None,
             };
-            if let Some(r) = self
+            // The language server's type check covers undefined names too. Without a
+            // server, fall back to the plain undefined-names check (VEE-031).
+            let types = self
                 .types_check(_pid, step_id, &step.file, before_text.as_deref(), text)
-                .await
-            {
+                .await;
+            let r = match types {
+                Some(r) => Some(r),
+                None => checks::names(step_id, &root, &step.file, text).await,
+            };
+            if let Some(r) = r {
                 results.push(r);
             }
         }
