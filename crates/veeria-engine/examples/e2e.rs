@@ -107,7 +107,7 @@ async fn main() -> anyhow::Result<()> {
                 text.push_str(&t);
                 if done == Some(true) {
                     if !text.trim().is_empty() {
-                        println!("lumi: {}\n", text.trim());
+                        println!("veeria: {}\n", text.trim());
                     }
                     text.clear();
                     if plan_done {
@@ -118,7 +118,7 @@ async fn main() -> anyhow::Result<()> {
             ServerEvent::AgentTool { activity, .. } if activity.state != ToolState::Run => {
                 println!("  · {} ({:?})", activity.label, activity.state)
             }
-            ServerEvent::AgentStatus { line, .. } => println!("  [lumi: {line}]"),
+            ServerEvent::AgentStatus { line, .. } => println!("  [veeria: {line}]"),
             ServerEvent::AgentError { message, .. } => println!("  ! agent error: {message}"),
             ServerEvent::ProviderLimited { provider, .. } => {
                 println!("  ! {provider} limited, falling back")
@@ -311,7 +311,7 @@ async fn main() -> anyhow::Result<()> {
     };
     println!("search apply_discount: {} hits", hits.hits.len());
 
-    // Walkthrough of the finished feature, with lumi's notes.
+    // Walkthrough of the finished feature, with veeria's notes.
     let mut rx2 = engine2.subscribe();
     let wt = engine2.walkthrough_create(&opened.project.id, "cart_total", None)?;
     println!("walkthrough \"{}\": {:?}", wt.title, wt.stops.iter().map(|s| (&s.name, s.depth)).collect::<Vec<_>>());

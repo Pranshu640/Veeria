@@ -278,7 +278,7 @@ impl Engine {
 
     // ---------------------------------------------------------------- walkthroughs
 
-    /// Builds a tour over the call graph and saves it; lumi's notes are added in
+    /// Builds a tour over the call graph and saves it; veeria's notes are added in
     /// the background and arrive as `walkthrough.updated`.
     pub fn walkthrough_create(
         &self,
@@ -367,7 +367,7 @@ impl Engine {
             ));
         }
         let prompt = format!(
-            "You are lumi, guiding a developer through code they need to understand. Below are the stops of a walkthrough, in the order the code runs. For each stop write a note of one to three short sentences: why this function exists in the flow first, then what it does, and what to watch for (edge cases, side effects, data it touches). Plain words, no hype, no emoji, no exclamation marks. Do not restate the code line by line.\n\n{body}Reply with JSON only: [{{\"id\": \"...\", \"note\": \"...\"}}]"
+            "You are veeria, guiding a developer through code they need to understand. Below are the stops of a walkthrough, in the order the code runs. For each stop write a note of one to three short sentences: why this function exists in the flow first, then what it does, and what to watch for (edge cases, side effects, data it touches). Plain words, no hype, no emoji, no exclamation marks. Do not restate the code line by line.\n\n{body}Reply with JSON only: [{{\"id\": \"...\", \"note\": \"...\"}}]"
         );
         let answer = self.oneshot(&w.project_id, &prompt).await?;
         let Some(Value::Array(items)) = extract_json(&answer) else {
@@ -1215,7 +1215,7 @@ impl Engine {
             return Ok(());
         }
         if let Some(set) = self.blocking_questions(&pid) {
-            bail!("Answers required is on: answer lumi's questions first (question set {set})");
+            bail!("Answers required is on: answer veeria's questions first (question set {set})");
         }
         let client = self.client(&pid)?;
         let mut fresh = false;
@@ -1658,7 +1658,7 @@ impl Engine {
                     self.emit(ServerEvent::HunkUpdated { hunk: h });
                 }
                 if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).cloned() {
-                    self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so lumi is re-proposing this step.".into() });
+                    self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so veeria is re-proposing this step.".into() });
                 }
                 if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
                     self.0.bridge.resolve(&call, format!(
@@ -1849,7 +1849,7 @@ impl Engine {
                 }
             }
         }
-        // 3. lumi reviews behaviour against the agent's version (skipped if the model is unavailable).
+        // 3. veeria reviews behaviour against the agent's version (skipped if the model is unavailable).
         if notes.iter().all(|n| n.severity != Severity::Error) {
             let prompt = format!(
                 "A developer wrote this step themselves in coach mode. Step: {} ({}).\n\nReference version from the agent:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nDoes their version do what the step needs? Small style differences are fine. Reply with JSON only: {{\"passed\": true|false, \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}",
@@ -1993,7 +1993,7 @@ impl Engine {
                 .map(|k| AnswerFeedback {
                     question_id: k.clone(),
                     correct: None,
-                    feedback: "lumi could not grade this right now.".into(),
+                    feedback: "veeria could not grade this right now.".into(),
                 })
                 .collect(),
         };

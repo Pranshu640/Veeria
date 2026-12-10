@@ -161,7 +161,7 @@ except opt-in `.veeria/guidelines.md` (an old `.veeria/settings.json` is importe
 | schema_migrations | applied migration versions (forward only, `store::MIGRATIONS`) |
 | projects | id, root path, name, settings JSON, last opened |
 | threads | thread, mode, status, created/updated |
-| messages | the person's messages and lumi's finished replies (role, text, model) |
+| messages | the person's messages and veeria's finished replies (role, text, model) |
 | plans | latest plan JSON per plan id, decisions included |
 | proposals | per step: before, after, hunks with every decision |
 | checkpoints | per step: git refs before/after (the file contents live under `refs/veeria/checkpoints` in the project's own repo) |
