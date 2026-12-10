@@ -721,3 +721,4 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
   --vscode-menu-separatorBackground: var(--line);
   --vscode-widget-shadow: rgb(0 0 0 / 0.16);
 }
+.vx-crumbs-sym { color: var(--text-2); }

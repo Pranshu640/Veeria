@@ -1,8 +1,10 @@
-import type { LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspLocation, LspRenameResult, LspSignatureHelp, LspTextEdit, ServerEvent } from '@veeria/contracts';
+import type { LspCodeAction, LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit, LspLocation, LspRenameResult, LspSignatureHelp, LspSymbol, LspSymbolKind, LspTextEdit, ServerEvent } from '@veeria/contracts';
 import { monaco } from './monaco';
 import { call, onEvent } from '../core/bridge';
 import { log } from '../state/log';
-import { useStore } from '../state/store';
+import { useStore, setBeforeSave } from '../state/store';
+import { usePrefs } from '../state/prefs';
+import { create } from 'zustand';
 
 /**
  * Language intelligence from the core's language servers (VEE-023): Python (ty, or pyright) and,
@@ -12,12 +14,12 @@ import { useStore } from '../state/store';
  * definition ask the server.
  *
  * Since VEE-044 the servers also answer completion (with auto-imports on resolve), signature help,
- * find references and rename.
+ * find references and rename. Since VEE-047: document symbols (outline, ⌘⇧O, the symbol trail in
+ * the crumbs), formatting (with an optional format on save) and quick fixes / code actions.
  *
  * For JS/TS the core takes over from Monaco's in-browser TS worker: the worker's language
  * features are switched off so nothing shows twice, and switched back on when the core has no
- * TypeScript server (or in the browser demo). The worker keeps document symbols, highlights,
- * formatting, code actions and inlay hints.
+ * TypeScript server (or in the browser demo). The worker keeps highlights and inlay hints.
  */
 
 type Lang = 'python' | 'typescript';
@@ -41,7 +43,7 @@ function setTsByCore(on: boolean) {
   if (tsByCore === on) return;
   tsByCore = on;
   const mode = on
-    ? { ...WORKER_ALL, diagnostics: false, hovers: false, definitions: false, completionItems: false, signatureHelp: false, references: false, rename: false }
+    ? { ...WORKER_ALL, diagnostics: false, hovers: false, definitions: false, completionItems: false, signatureHelp: false, references: false, rename: false, documentSymbols: false, documentRangeFormattingEdits: false, onTypeFormattingEdits: false, codeActions: false }
     : WORKER_ALL;
   for (const d of [ts.typescriptDefaults, ts.javascriptDefaults]) d.setModeConfiguration(mode);
   if (!on) for (const m of monaco.editor.getModels()) if (langOf(m) === 'typescript') monaco.editor.setModelMarkers(m, 'typescript', []);
@@ -58,7 +60,7 @@ const HELP: Record<Lang, string> = {
   typescript: 'TypeScript: the core\'s TypeScript 7 language server is missing or stopped, so the editor\'s built-in checker is used instead (no node_modules types). Add typescript@7 to the project, or set VEERIA_TS_LSP, and reopen it.',
 };
 
-type LspCall = 'lsp_sync' | 'lsp_close' | 'lsp_hover' | 'lsp_definition' | 'lsp_completion' | 'lsp_completion_resolve' | 'lsp_signature_help' | 'lsp_references' | 'lsp_rename';
+type LspCall = 'lsp_sync' | 'lsp_close' | 'lsp_hover' | 'lsp_definition' | 'lsp_completion' | 'lsp_completion_resolve' | 'lsp_signature_help' | 'lsp_references' | 'lsp_rename' | 'lsp_document_symbols' | 'lsp_format' | 'lsp_code_actions' | 'lsp_code_action_resolve';
 
 async function lsp<T>(lang: Lang, name: LspCall, args: Record<string, unknown>): Promise<T | null> {
   try {
@@ -174,7 +176,7 @@ function toItem(c: LspCompletion, fallback: monaco.IRange, ctx: { lang: Lang; pr
  * files show as unsaved and ⌘S (or Save all) writes them. Edits in the file being edited go back
  * to Monaco, so ⌘Z undoes them there.
  */
-async function applyElsewhere(res: LspRenameResult, here: string) {
+async function applyElsewhere(res: { files: LspFileEdit[]; skipped?: number }, here: string, what = 'Rename') {
   const st = useStore.getState();
   let files = 0;
   for (const f of res.files) {
@@ -190,8 +192,191 @@ async function applyElsewhere(res: LspRenameResult, here: string) {
     useStore.getState().setFile(f.path, m.getValue());
     files++;
   }
-  if (files) log('app', 'info', `Rename changed ${files} other file${files === 1 ? '' : 's'}; they are unsaved until you save them.`);
-  if (res.skipped) log('app', 'warn', `Rename skipped ${res.skipped} location${res.skipped === 1 ? '' : 's'} outside the project.`);
+  if (files) log('app', 'info', `${what} changed ${files} other file${files === 1 ? '' : 's'}; they are unsaved until you save them.`);
+  if (res.skipped) log('app', 'warn', `${what} skipped ${res.skipped} location${res.skipped === 1 ? '' : 's'} outside the project.`);
+}
+
+
+/* ---------- VEE-047: outline, formatting, code actions ---------- */
+
+const SK = monaco.languages.SymbolKind;
+const SYMBOL_KIND: Record<LspSymbolKind, monaco.languages.SymbolKind> = {
+  file: SK.File, module: SK.Module, namespace: SK.Namespace, package: SK.Package, class: SK.Class, method: SK.Method,
+  property: SK.Property, field: SK.Field, constructor: SK.Constructor, enum: SK.Enum, interface: SK.Interface,
+  function: SK.Function, variable: SK.Variable, constant: SK.Constant, string: SK.String, number: SK.Number,
+  boolean: SK.Boolean, array: SK.Array, object: SK.Object, key: SK.Key, null: SK.Null, 'enum-member': SK.EnumMember,
+  struct: SK.Struct, event: SK.Event, operator: SK.Operator, 'type-parameter': SK.TypeParameter,
+};
+const toSymbol = (s: LspSymbol): monaco.languages.DocumentSymbol => ({
+  name: s.name,
+  detail: s.detail ?? '',
+  kind: SYMBOL_KIND[s.kind] ?? SK.Variable,
+  tags: [],
+  range: rangeOf(s),
+  selectionRange: rangeOf({ start: s.selectionStart, end: s.selectionEnd }),
+  children: s.children.map(toSymbol),
+});
+
+/** Symbols per file, cached by model version, for the crumbs' symbol trail. */
+const symbolCache = new Map<string, { version: number; symbols: LspSymbol[] }>();
+async function symbolsOf(model: monaco.editor.ITextModel): Promise<LspSymbol[] | null> {
+  const lang = langOf(model);
+  const pid = lang && projectId(lang);
+  if (!lang || !pid) return null;
+  const path = pathOf(model);
+  const hit = symbolCache.get(path);
+  if (hit && hit.version === model.getVersionId()) return hit.symbols;
+  const version = model.getVersionId();
+  await flush(model, lang, pid);
+  const symbols = await lsp<LspSymbol[]>(lang, 'lsp_document_symbols', { projectId: pid, path });
+  if (symbols) symbolCache.set(path, { version, symbols });
+  return symbols;
+}
+
+/** Sends pending edits before a request that reads the file. */
+async function flush(model: monaco.editor.ITextModel, lang: Lang, pid: string) {
+  const path = pathOf(model);
+  if (synced.has(path)) { clearTimeout(synced.get(path)!.timer); await lsp(lang, 'lsp_sync', { projectId: pid, path, text: model.getValue() }); }
+}
+
+/** The names of the symbols around a position, outermost first ("UserService › login"). */
+export async function symbolTrail(path: string, line: number, col: number): Promise<string[]> {
+  const m = modelAt(path);
+  const syms = m && (await symbolsOf(m));
+  const trail: string[] = [];
+  let level = syms ?? [];
+  const inside = (s: LspSymbol) => (line > s.start.line || (line === s.start.line && col >= s.start.col)) && (line < s.end.line || (line === s.end.line && col <= s.end.col));
+  for (;;) {
+    const hit = level.find(inside);
+    if (!hit) break;
+    trail.push(hit.name);
+    level = hit.children;
+  }
+  return trail;
+}
+
+/** The symbol trail at the cursor of the editor last moved, for the crumbs bar. */
+export const useTrail = create<{ path: string | null; trail: string[] }>(() => ({ path: null, trail: [] }));
+
+function trackTrail(ed: monaco.editor.ICodeEditor) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const update = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const m = ed.getModel();
+      const pos = ed.getPosition();
+      if (!m || !pos || !langOf(m) || m.uri.scheme !== 'file') return;
+      const path = pathOf(m);
+      const trail = await symbolTrail(path, pos.lineNumber, pos.column);
+      if (ed.getModel() === m) useTrail.setState({ path, trail });
+    }, 200);
+  };
+  ed.onDidChangeCursorPosition(update);
+  ed.onDidFocusEditorText(update);
+  ed.onDidChangeModelContent(update);
+  ed.onDidDispose(() => clearTimeout(timer));
+}
+
+async function formatEdits(model: monaco.editor.ITextModel, range: monaco.IRange | null, opts: { tabSize: number; insertSpaces: boolean }) {
+  const lang = langOf(model);
+  const pid = lang && projectId(lang);
+  if (!lang || !pid) return null;
+  await flush(model, lang, pid);
+  const r = range ? { start: { line: range.startLineNumber, col: range.startColumn }, end: { line: range.endLineNumber, col: range.endColumn } } : null;
+  return lsp<LspTextEdit[]>(lang, 'lsp_format', { projectId: pid, path: pathOf(model), range: r, tabSize: opts.tabSize, insertSpaces: opts.insertSpaces });
+}
+
+/** Format on save (a preference): the server's edits are applied as one undoable edit first. */
+async function formatBeforeSave(path: string) {
+  if (!usePrefs.getState().formatOnSave) return;
+  const m = modelAt(path);
+  if (!m || !langOf(m)) return;
+  const o = m.getOptions();
+  const edits = await formatEdits(m, null, { tabSize: o.tabSize, insertSpaces: o.insertSpaces });
+  if (!edits?.length) return;
+  m.pushStackElement();
+  m.pushEditOperations([], edits.map(textEdit), () => null);
+  m.pushStackElement();
+  useStore.getState().setFile(path, m.getValue());
+}
+
+const APPLY_ELSEWHERE = 'veeria.applyEditsElsewhere';
+let applyCmd: string | null = null;
+
+function toAction(a: LspCodeAction, model: monaco.editor.ITextModel, markers: monaco.editor.IMarkerData[], ctx: { lang: Lang; projectId: string }): monaco.languages.CodeAction & { veeria?: { resolve: string; lang: Lang; projectId: string; path: string } } {
+  const path = pathOf(model);
+  const mine = a.edits?.find((f) => f.path === path)?.edits ?? [];
+  const others = (a.edits ?? []).filter((f) => f.path !== path && f.edits.length);
+  return {
+    title: a.title,
+    kind: a.kind ?? 'quickfix',
+    isPreferred: a.preferred,
+    diagnostics: a.kind?.startsWith('quickfix') ? markers : undefined,
+    disabled: a.disabledReason,
+    edit: a.edits ? { edits: mine.map((e) => ({ resource: model.uri, textEdit: textEdit(e), versionId: undefined })) } : undefined,
+    command: others.length && applyCmd ? { id: applyCmd, title: a.title, arguments: [{ files: others }, path] } : undefined,
+    veeria: !a.edits && a.resolve ? { resolve: a.resolve, ...ctx, path } : undefined,
+  };
+}
+
+const toLspDiagnostic = (m: monaco.editor.IMarkerData): LspDiagnostic => ({
+  start: { line: m.startLineNumber, col: m.startColumn },
+  end: { line: m.endLineNumber, col: m.endColumn },
+  severity: m.severity === monaco.MarkerSeverity.Error ? 'error' : m.severity === monaco.MarkerSeverity.Warning ? 'warning' : 'info',
+  message: m.message,
+  code: typeof m.code === 'string' ? m.code : m.code?.value,
+  source: m.source,
+});
+
+function wireEditing(languageId: string, lang: Lang) {
+  monaco.languages.registerDocumentSymbolProvider(languageId, {
+    displayName: 'veeria',
+    async provideDocumentSymbols(model) {
+      if (langOf(model) !== lang) return null;
+      const syms = await symbolsOf(model);
+      return syms ? syms.map(toSymbol) : null;
+    },
+  });
+  monaco.languages.registerDocumentFormattingEditProvider(languageId, {
+    displayName: 'veeria',
+    async provideDocumentFormattingEdits(model, opts) {
+      if (langOf(model) !== lang) return null;
+      return (await formatEdits(model, null, opts))?.map(textEdit) ?? null;
+    },
+  });
+  monaco.languages.registerDocumentRangeFormattingEditProvider(languageId, {
+    displayName: 'veeria',
+    async provideDocumentRangeFormattingEdits(model, range, opts) {
+      if (langOf(model) !== lang) return null;
+      return (await formatEdits(model, range, opts))?.map(textEdit) ?? null;
+    },
+  });
+  monaco.languages.registerCodeActionProvider(languageId, {
+    async provideCodeActions(model, range, context) {
+      const pid = projectId(lang);
+      if (!pid || langOf(model) !== lang) return null;
+      await flush(model, lang, pid);
+      const markers = context.markers;
+      const list = await lsp<LspCodeAction[]>(lang, 'lsp_code_actions', {
+        projectId: pid,
+        path: pathOf(model),
+        start: { line: range.startLineNumber, col: range.startColumn },
+        end: { line: range.endLineNumber, col: range.endColumn },
+        diagnostics: markers.length ? markers.map(toLspDiagnostic) : null,
+      });
+      if (!list?.length) return { actions: [], dispose() {} };
+      return { actions: list.map((a) => toAction(a, model, markers, { lang, projectId: pid })), dispose() {} };
+    },
+    async resolveCodeAction(action: monaco.languages.CodeAction & { veeria?: { resolve: string; lang: Lang; projectId: string; path: string } }) {
+      const v = action.veeria;
+      if (!v) return action;
+      const r = await lsp<LspCodeAction>(v.lang, 'lsp_code_action_resolve', { projectId: v.projectId, path: v.path, resolve: v.resolve });
+      const model = modelAt(v.path);
+      if (!r || !model) return action;
+      const full = toAction(r, model, (action.diagnostics as monaco.editor.IMarkerData[]) ?? [], v);
+      return { ...action, edit: full.edit, command: full.command };
+    },
+  }, { providedCodeActionKinds: ['quickfix', 'refactor', 'source'] });
 }
 
 let wired = false;
@@ -205,10 +390,13 @@ export function wireLsp() {
     if (!langOf(m)) return;
     if (openPaths().has(pathOf(m))) sync(m, true);
     m.onDidChangeContent(() => { if (synced.has(pathOf(m))) sync(m); });
-    m.onWillDispose(() => close(pathOf(m)));
+    m.onWillDispose(() => { symbolCache.delete(pathOf(m)); close(pathOf(m)); });
   });
 
   onEvent((ev) => { if (ev.type === 'lsp.diagnostics') onDiagnostics(ev); });
+  setBeforeSave(formatBeforeSave);
+  monaco.editor.onDidCreateEditor(trackTrail);
+  applyCmd = monaco.editor.registerCommand(APPLY_ELSEWHERE, (_a, edits: { files: LspFileEdit[] }, here: string) => void applyElsewhere(edits, here, 'Quick fix')) ? APPLY_ELSEWHERE : null;
 
   // A new project starts with fresh servers; models of the old one are disposed elsewhere.
   let root = useStore.getState().project?.rootPath;
@@ -226,6 +414,7 @@ export function wireLsp() {
 
   for (const languageId of ['python', 'typescript', 'javascript']) {
     const lang: Lang = languageId === 'python' ? 'python' : 'typescript';
+    wireEditing(languageId, lang);
     monaco.languages.registerHoverProvider(languageId, {
       async provideHover(model, pos) {
         const pid = projectId(lang);

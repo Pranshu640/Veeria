@@ -75,6 +75,9 @@ export function SettingsView() {
               <Row label="Wrap long lines" hint="Wraps lines at the edge of the editor instead of scrolling sideways." keys="word wrap editor">
                 <Toggle on={prefs.wordWrap} onChange={(v) => setPref('wordWrap', v)} />
               </Row>
+              <Row label="Format on save" hint="Formats JavaScript, TypeScript and Python files with their language server each time you save." keys="format prettier save editor">
+                <Toggle on={prefs.formatOnSave} onChange={(v) => setPref('formatOnSave', v)} />
+              </Row>
               <Row label="Minimap" hint="A small overview of the file beside the scrollbar." keys="editor overview">
                 <Toggle on={prefs.minimap} onChange={(v) => setPref('minimap', v)} />
               </Row>

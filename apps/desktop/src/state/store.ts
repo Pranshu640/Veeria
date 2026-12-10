@@ -295,6 +295,9 @@ async function readText(path: string) {
     useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (fs_read): ${String(err)}`, done: true }] });
   }
 }
+/** Runs before a file is saved (format on save, set by the language wiring). */
+let beforeSave: ((path: string) => Promise<void>) | null = null;
+export function setBeforeSave(fn: ((path: string) => Promise<void>) | null) { beforeSave = fn; }
 
 export const useStore = create<State>((set, get) => ({
   core: !isDemo,
@@ -685,6 +688,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ files: { ...s.files, [path]: text }, saved: { ...s.saved, [path]: text } }));
   },
   async saveFile(path) {
+    if (beforeSave && get().files[path] != null) await beforeSave(path).catch(() => undefined);
     const { core, files, saved } = get();
     const text = files[path];
     if (text == null || text === saved[path]) return;
