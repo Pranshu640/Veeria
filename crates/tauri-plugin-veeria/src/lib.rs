@@ -241,6 +241,21 @@ async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> R
 }
 
 #[tauri::command]
+async fn command_answer(engine: State<'_, Engine>, run_id: String, approve: bool, note: Option<String>) -> Res<()> {
+    engine.command_answer(&run_id, approve, note).map_err(e)
+}
+
+#[tauri::command]
+async fn command_cancel(engine: State<'_, Engine>, run_id: String) -> Res<()> {
+    engine.command_cancel(&run_id).map_err(e)
+}
+
+#[tauri::command]
+async fn commands_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<CommandRun>> {
+    engine.commands_list(&thread_id).map_err(e)
+}
+
+#[tauri::command]
 async fn checkpoints_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<CheckpointInfo>> {
     engine.checkpoints_list(&thread_id).map_err(e)
 }
@@ -333,6 +348,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_list,
             walkthrough_get,
             checkpoints_list,
+            command_answer,
+            command_cancel,
+            commands_list,
             checkpoint_preview,
             checkpoint_undo_rewind,
             lsp_sync,

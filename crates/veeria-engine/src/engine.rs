@@ -4,6 +4,7 @@
 
 use crate::bridge::{Bridge, ToolCall};
 use crate::checks;
+use crate::commands;
 use crate::gate::{Gate, GateError, PlanArgs, ProposeArgs};
 use crate::graph::{self, symbols::TOP_LEVEL};
 use crate::opencode::{self, Client, ModelRef};
@@ -87,6 +88,15 @@ enum Wait {
     Plan(Id),
     Step(Id),
     Clarify(Id),
+    /// A command card: pending approval, then running (the agent's call waits on both).
+    Command(Id),
+}
+
+/// A command the agent asked for, while this run of veeria knows it.
+struct CmdRt {
+    run: CommandRun,
+    /// Stops it while it runs.
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 struct QSet {
@@ -112,6 +122,7 @@ struct State {
     watchdogs: HashSet<Id>,
     /// Models (or "provider/*") known to be limited, until a time (ms).
     limited: HashMap<String, u64>,
+    commands: HashMap<Id, CmdRt>,
 }
 
 fn now_ms() -> u64 {
@@ -510,7 +521,11 @@ impl Engine {
                 | ServerEvent::FsChanged { .. }
                 | ServerEvent::LogAdded { .. }
                 | ServerEvent::WalkthroughUpdated { .. }
-                | ServerEvent::LspDiagnostics { .. } => return,
+                | ServerEvent::LspDiagnostics { .. }
+                | ServerEvent::CommandOutput { .. } => return,
+                ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } => {
+                    (Some(run.thread_id.clone()), None)
+                }
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -1205,6 +1220,17 @@ impl Engine {
             self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
             return Ok(());
         }
+        let pending_cmd = {
+            let st = self.0.st.lock().unwrap();
+            st.commands
+                .values()
+                .find(|c| c.run.thread_id == thread_id && c.run.status == CommandStatus::Pending)
+                .map(|c| c.run.id.clone())
+        };
+        if let Some(run_id) = pending_cmd {
+            self.command_answer(&run_id, false, Some(text.to_string()))?;
+            return Ok(());
+        }
         if let Some(call) = clarify_wait {
             self.resolve_wait(
                 &Wait::Clarify(thread_id.into()),
@@ -1411,6 +1437,7 @@ impl Engine {
                 "Cancelled by the person. Stop and wait for their next message.".into(),
             );
         }
+        self.stop_thread_commands(thread_id);
         if let Some(s) = session {
             self.client(&pid)?.abort(&s).await?;
         }
@@ -1421,6 +1448,7 @@ impl Engine {
     fn wait_thread(&self, st: &State, w: &Wait) -> Option<Id> {
         match w {
             Wait::Clarify(t) => Some(t.clone()),
+            Wait::Command(r) => st.commands.get(r).map(|c| c.run.thread_id.clone()),
             Wait::Plan(p) => st.projects.values().find_map(|pr| {
                 pr.gate
                     .lock()
@@ -2660,6 +2688,7 @@ impl Engine {
             "veeria_propose" => self.tool_propose(&thread_id, &call).await,
             "veeria_clarify" => self.tool_clarify(&thread_id, &call),
             "veeria_questions" => self.tool_questions(&thread_id, &call),
+            "veeria_run" => self.tool_run(&thread_id, &call),
             other => Err(anyhow!("unknown veeria tool {other}")),
         };
         match out {
@@ -2814,6 +2843,236 @@ impl Engine {
             "your turn",
         );
         Ok(None)
+    }
+
+    // ---- Commands the agent asks to run (VEE-032) ----
+
+    fn tool_run(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct A {
+            command: String,
+            #[serde(default)]
+            cwd: Option<String>,
+            #[serde(default)]
+            reason: String,
+        }
+        let a: A = serde_json::from_value(call.args.clone()).context("bad arguments")?;
+        let pid = self.thread_project(thread_id)?;
+        let root = self.gate(&pid)?.lock().unwrap().root.clone();
+        let (_, cwd) = commands::resolve_cwd(&root, a.cwd.as_deref())?;
+        let mut run = CommandRun {
+            id: new_id("cmd"),
+            thread_id: thread_id.into(),
+            project_id: pid.clone(),
+            command: a.command.trim().to_string(),
+            cwd,
+            reason: a.reason.trim().to_string(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        if let commands::Verdict::Blocked(why) = commands::classify(&run.command) {
+            run.status = CommandStatus::Blocked;
+            run.blocked_reason = Some(why.clone());
+            self.emit(ServerEvent::CommandRequested { run });
+            return Ok(Some(format!(
+                "veeria will not run this command: {why}. Commands like this are left to the person. \
+                 If it is really needed, tell them exactly what to run in their own terminal and why, then wait."
+            )));
+        }
+        {
+            let mut st = self.0.st.lock().unwrap();
+            st.commands.insert(run.id.clone(), CmdRt { run: run.clone(), stop: None });
+            st.waits.insert(Wait::Command(run.id.clone()), call.id.clone());
+        }
+        self.emit(ServerEvent::CommandRequested { run });
+        self.status(thread_id, ThreadStatus::AwaitingYou, LumiMood::Look, "your turn");
+        Ok(None)
+    }
+
+    /// Approve (runs it now) or reject a pending command.
+    pub fn command_answer(&self, run_id: &str, approve: bool, note: Option<String>) -> Result<()> {
+        let (run, call) = {
+            let mut st = self.0.st.lock().unwrap();
+            let c = st
+                .commands
+                .get_mut(run_id)
+                .ok_or_else(|| anyhow!("no such command"))?;
+            if c.run.status != CommandStatus::Pending {
+                bail!("this command is no longer waiting for you");
+            }
+            c.run.status = if approve { CommandStatus::Running } else { CommandStatus::Rejected };
+            let run = c.run.clone();
+            let call = st.waits.get(&Wait::Command(run_id.into())).cloned();
+            (run, call)
+        };
+        let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.emit(ServerEvent::CommandUpdated { run: run.clone() });
+        if !approve {
+            if let Some(call) = call {
+                let said = note
+                    .map(|n| format!(" They said: \"{n}\"."))
+                    .unwrap_or_default();
+                self.resolve_wait(
+                    &Wait::Command(run_id.into()),
+                    &call,
+                    format!("The person chose not to run `{}`.{said} Do not run it again unless they ask; carry on without it or ask them what they want.", run.command),
+                );
+            }
+            self.0.st.lock().unwrap().commands.remove(run_id);
+            self.status(&run.thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+            return Ok(());
+        }
+        self.status(&run.thread_id, ThreadStatus::Working, LumiMood::Awake, "running a command");
+        let root = self.gate(&run.project_id)?.lock().unwrap().root.clone();
+        let (cwd, _) = commands::resolve_cwd(&root, Some(&run.cwd))?;
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
+            c.stop = Some(stop_tx);
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let e = self.clone();
+        let (tid, rid) = (run.thread_id.clone(), run.id.clone());
+        tokio::spawn(async move {
+            while let Some((stream, chunk)) = rx.recv().await {
+                e.0.st.lock().unwrap().last_activity.insert(tid.clone(), now_ms());
+                let stream = match stream {
+                    commands::Stream::Stdout => CommandStream::Stdout,
+                    commands::Stream::Stderr => CommandStream::Stderr,
+                };
+                e.emit(ServerEvent::CommandOutput {
+                    thread_id: tid.clone(),
+                    run_id: rid.clone(),
+                    stream,
+                    chunk,
+                });
+            }
+        });
+        let e = self.clone();
+        let rid = run.id.clone();
+        tokio::spawn(async move {
+            let res = commands::run(&run.command, &cwd, tx, stop_rx).await;
+            e.command_finished(&rid, res);
+        });
+        Ok(())
+    }
+
+    fn command_finished(&self, run_id: &str, res: Result<commands::Finished>) {
+        let Some(mut c) = self.0.st.lock().unwrap().commands.remove(run_id) else {
+            return;
+        };
+        let agent_text = match &res {
+            Ok(f) => {
+                c.run.exit_code = f.exit_code;
+                c.run.duration_ms = Some(f.ms);
+                c.run.output_tail = Some(commands::tail(&f.output, 16 * 1024).to_string());
+                c.run.status = if f.cancelled {
+                    CommandStatus::Cancelled
+                } else if f.timed_out {
+                    CommandStatus::TimedOut
+                } else if f.exit_code == Some(0) {
+                    CommandStatus::Done
+                } else {
+                    CommandStatus::Failed
+                };
+                let head = if f.cancelled {
+                    "The person stopped the command.".to_string()
+                } else if f.timed_out {
+                    format!("The command ran past {} minutes and was stopped.", commands::TIMEOUT.as_secs() / 60)
+                } else {
+                    format!(
+                        "Exit code {} after {:.1} s.",
+                        f.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".into()),
+                        f.ms as f64 / 1000.0
+                    )
+                };
+                let out = commands::tail(&f.output, commands::AGENT_BYTES);
+                let cut = if out.len() < f.output.len() { " (last part only)" } else { "" };
+                if out.trim().is_empty() {
+                    format!("{head} No output.")
+                } else {
+                    format!("{head} Output{cut}:\n```\n{}\n```", out.trim_end())
+                }
+            }
+            Err(err) => {
+                c.run.status = CommandStatus::Failed;
+                c.run.output_tail = Some(err.to_string());
+                format!("The command could not start: {err}")
+            }
+        };
+        let thread_id = c.run.thread_id.clone();
+        let project_id = c.run.project_id.clone();
+        self.emit(ServerEvent::CommandUpdated { run: c.run });
+        self.log(Some(&project_id), LogSource::Engine, LogLevel::Info, format!("command {run_id} ended: {}", agent_text.lines().next().unwrap_or("")));
+        if let Some(call) = self.take_wait(&Wait::Command(run_id.into())) {
+            self.0.bridge.resolve(&call, agent_text);
+            self.status(&thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+        }
+    }
+
+    /// Stops a running command, or rejects a pending one.
+    pub fn command_cancel(&self, run_id: &str) -> Result<()> {
+        let pending = {
+            let mut st = self.0.st.lock().unwrap();
+            let c = st
+                .commands
+                .get_mut(run_id)
+                .ok_or_else(|| anyhow!("this command is not running"))?;
+            match c.stop.take() {
+                Some(stop) => {
+                    let _ = stop.send(());
+                    false
+                }
+                None => c.run.status == CommandStatus::Pending,
+            }
+        };
+        if pending {
+            self.command_answer(run_id, false, None)?;
+        }
+        Ok(())
+    }
+
+    /// Commands in a thread, oldest first, from veeria.db (plus any still pending here).
+    pub fn commands_list(&self, thread_id: &str) -> Result<Vec<CommandRun>> {
+        let mut by_id: BTreeMap<Id, CommandRun> = BTreeMap::new();
+        for (_, ev) in self.0.store.events(thread_id)? {
+            if let ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } = ev {
+                by_id.insert(run.id.clone(), run);
+            }
+        }
+        for c in self.0.st.lock().unwrap().commands.values() {
+            if c.run.thread_id == thread_id {
+                by_id.insert(c.run.id.clone(), c.run.clone());
+            }
+        }
+        let mut v: Vec<CommandRun> = by_id.into_values().collect();
+        v.sort_by_key(|r| r.at);
+        Ok(v)
+    }
+
+    /// On cancel: stop running commands and close pending cards in this thread.
+    fn stop_thread_commands(&self, thread_id: &str) {
+        let mut pending = vec![];
+        {
+            let mut st = self.0.st.lock().unwrap();
+            for c in st.commands.values_mut().filter(|c| c.run.thread_id == thread_id) {
+                if let Some(stop) = c.stop.take() {
+                    let _ = stop.send(());
+                } else if c.run.status == CommandStatus::Pending {
+                    c.run.status = CommandStatus::Cancelled;
+                    pending.push(c.run.clone());
+                }
+            }
+            for r in &pending {
+                st.commands.remove(&r.id);
+            }
+        }
+        for run in pending {
+            self.emit(ServerEvent::CommandUpdated { run });
+        }
     }
 
     fn tool_questions(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
