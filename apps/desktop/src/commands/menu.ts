@@ -15,7 +15,7 @@ function accel(chord?: string): string | undefined {
   return [...parts.map((p) => mods[p] ?? p), k].join('+');
 }
 
-const TITLES: Record<MenuName, string> = { file: 'File', edit: 'Edit', view: 'View', go: 'Go', lumi: 'lumi', help: 'Help' };
+const TITLES: Record<MenuName, string> = { file: 'File', edit: 'Edit', view: 'View', go: 'Go', agent: 'Agent', help: 'Help' };
 
 /**
  * The native menu bar, built from the command registry. macOS only: on Windows and Linux
@@ -72,7 +72,7 @@ export async function installMenu() {
       ...(await section('edit')),
     ],
   }));
-  for (const name of ['view', 'go', 'lumi'] as const) submenus.push(await Submenu.new({ text: TITLES[name], items: await section(name) }));
+  for (const name of ['view', 'go', 'agent'] as const) submenus.push(await Submenu.new({ text: TITLES[name], items: await section(name) }));
   submenus.push(await Submenu.new({
     text: 'Window',
     items: [await PredefinedMenuItem.new({ item: 'Minimize' }), await PredefinedMenuItem.new({ item: 'Zoom' }), await PredefinedMenuItem.new({ item: 'Fullscreen' })],

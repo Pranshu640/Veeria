@@ -82,7 +82,7 @@ export function SettingsView() {
 
             {project && settings && (
               <>
-                <Section title="Models" note={`lumi uses these for ${project.name}. Free OpenCode models need no key.`}>
+                <Section title="Models" note={`veeria uses these for ${project.name}. Free OpenCode models need no key.`}>
                   <Row label="Writes code" hint="Plans the change and proposes each file." keys="model provider strong">
                     <ModelButton full={settings.model} role="strong" />
                   </Row>
@@ -112,14 +112,14 @@ export function SettingsView() {
                   <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk." keys="risky folders">
                     <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
                   </Row>
-                  <Row label="Explanations" hint="How much lumi says on each card." keys="brief detailed depth">
+                  <Row label="Explanations" hint="How much veeria says on each card." keys="brief detailed depth">
                     <div className="vx-seg">
                       {(['brief', 'detailed'] as const).map((d) => (
                         <button key={d} className={settings.explanationDepth === d ? 'on' : ''} onClick={() => void save({ explanationDepth: d })}>{d === 'brief' ? 'Brief' : 'Detailed'}</button>
                       ))}
                     </div>
                   </Row>
-                  <Row label="Answers required" hint="lumi's comprehension questions must be answered before the next task starts." keys="questions quiz">
+                  <Row label="Answers required" hint="veeria's comprehension questions must be answered before the next task starts." keys="questions quiz">
                     <Toggle on={settings.answersRequired} onChange={(v) => void save({ answersRequired: v })} />
                   </Row>
                 </Section>

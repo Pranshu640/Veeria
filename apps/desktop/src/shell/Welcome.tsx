@@ -22,7 +22,7 @@ export function Welcome() {
         <Lumi mood={opening ? 'awake' : 'sleep'} scale={6} />
       </div>
       <h1 className="display">A second pair of eyes for your code</h1>
-      <p className="soft">Open a project and ask lumi for a change. It plans, writes one file at a time and stops you only where your judgement matters.</p>
+      <p className="soft">Open a project and ask veeria for a change. It plans, writes one file at a time and stops you only where your judgement matters.</p>
       <div className="vx-welcome-actions">
         <button className="btn primary" disabled={opening} onClick={() => open()}>
           <Icon name="folder" size={15} /> {opening ? 'Opening…' : 'Open a project folder'}

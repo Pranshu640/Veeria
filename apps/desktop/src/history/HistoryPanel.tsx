@@ -74,7 +74,7 @@ export function HistoryPanel() {
         </div>
         {err && <p className="vx-history-note err">Couldn't load threads. {err}</p>}
         {!project && <p className="vx-history-note muted">Open a project to see its threads.</p>}
-        {project && list && !rows.length && <p className="vx-history-note muted">{q ? 'No thread matches.' : 'No threads yet. Ask lumi for something and it shows up here.'}</p>}
+        {project && list && !rows.length && <p className="vx-history-note muted">{q ? 'No thread matches.' : 'No threads yet. Ask veeria for something and it shows up here.'}</p>}
         {groups.map(([label, items]) => (
           <div key={label} className="vx-history-group">
             <div className="vx-learn-sec">{label}</div>

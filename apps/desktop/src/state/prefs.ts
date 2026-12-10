@@ -16,7 +16,7 @@ export interface Prefs {
   /** How much to review, chosen in onboarding; applied once to each project that has no choice yet. */
   reviewStyle: 'balanced' | 'careful' | 'everything-shown';
   explanationDepth: 'brief' | 'detailed';
-  /** Show lumi's first-task tips in the agent panel. */
+  /** Show veeria's first-task tips in the agent panel. */
   tips: boolean;
 }
 

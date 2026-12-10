@@ -286,7 +286,7 @@ export function Explorer() {
                 {n && item(targets.length > 1 ? `Copy ${targets.length} paths` : 'Copy path', () => void navigator.clipboard.writeText(targets.map((p) => join(root, p)).join('\n')))}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} relative paths` : 'Copy relative path', () => void navigator.clipboard.writeText(targets.join('\n')))}
                 {n && item('Open in terminal', () => openTerminalAt(n.file ? parentOf(n.path) : n.path))}
-                {n?.file && targets.length === 1 && item('Ask lumi about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
+                {n?.file && targets.length === 1 && item('Ask veeria about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
                 {n && <div className="vx-menu-sep" />}
                 {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(targets)}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">⌘⌫</span></button>}
               </>

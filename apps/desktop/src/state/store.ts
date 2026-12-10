@@ -689,7 +689,7 @@ export const useStore = create<State>((set, get) => ({
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t0) } : s.thread,
     }));
     const threadId = get().threadId;
-    // lumi reads files from disk, so unsaved edits are saved before it starts.
+    // veeria reads files from disk, so unsaved edits are saved before it starts.
     const { files, saved } = get();
     const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
     void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
@@ -791,7 +791,7 @@ function eventThread(ev: ServerEvent): string | undefined {
 }
 
 // When the agent hands over (plan, step, hints, idle), nothing it was doing is still running.
-/** How lumi looks for a thread opened in a given state. */
+/** How veeria looks for a thread opened in a given state. */
 const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
   idle: { mood: 'sleep', line: 'resting' },
   working: { mood: 'awake', line: 'working' },
@@ -851,7 +851,7 @@ function reduce(ev: ServerEvent) {
       break;
     }
     case 'agent.tool': {
-      // A late "run" after lumi handed over (plan or step shown) is already finished.
+      // A late "run" after veeria handed over (plan or step shown) is already finished.
       const act = ev.activity.state === 'run' && s.thread.status === 'awaiting-you' ? { ...ev.activity, state: 'done' as const } : ev.activity;
       const last = s.feed[s.feed.length - 1];
       if (last?.kind === 'tools') {

@@ -84,7 +84,7 @@ export function CodeMap() {
           {laid.groups.map((grp) => (
             <div key={grp.id} className="vx-flow-group" style={{ left: grp.x, top: grp.y, width: grp.w, height: grp.h }}>
               <span className="mono">{grp.id}</span>
-              <button className="vx-map-explain" title={`Ask lumi to walk you through ${grp.id}`} onClick={() => useStore.getState().send(`Walk me through ${grp.id}: what each file does and how they connect.`)}>Explain</button>
+              <button className="vx-map-explain" title={`Ask veeria to walk you through ${grp.id}`} onClick={() => useStore.getState().send(`Walk me through ${grp.id}: what each file does and how they connect.`)}>Explain</button>
             </div>
           ))}
           <svg className="vx-flow-edges" width={laid.w} height={laid.h}>

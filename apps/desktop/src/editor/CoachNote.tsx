@@ -17,7 +17,7 @@ export function CoachNote({ hint, wrong, revealed, index, total }: { hint: Coach
         <div className="vx-coach-keys muted">
           <span><kbd>↵</kbd> check</span>
           <span style={{ flex: 1 }} />
-          <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => useStore.getState().coachHandoff()}>Let lumi write this step</button>
+          <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => useStore.getState().coachHandoff()}>Let veeria write this step</button>
         </div>
         <div className="vx-coach-keys muted" style={{ marginTop: 2 }}>
           {shown ? <span><kbd>Tab</kbd> fill in the hint</span> : (

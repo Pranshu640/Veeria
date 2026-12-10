@@ -230,7 +230,7 @@ function TourLayer({ editor }: { editor: Editor }) {
   return <>{useZones(editor, zones, zones[0].id + start)}</>;
 }
 
-/* ---------- Coach: you type, lumi hints and checks ---------- */
+/* ---------- Coach: you type, veeria hints and checks ---------- */
 
 const norm = (s: string) => s.replace(/\s+/g, '');
 
@@ -268,7 +268,7 @@ function CoachLayer({ editor }: { editor: Editor }) {
     return () => sub.dispose();
   }, [editor]);
 
-  // The hinted line gets the lamp wash and lumi in the gutter; the code itself appears as a ghost
+  // The hinted line gets the lamp wash and the cat in the gutter; the code itself appears as a ghost
   // only after a wrong try or when asked for (Tab).
   useEffect(() => {
     deco.current ??= editor.createDecorationsCollection();

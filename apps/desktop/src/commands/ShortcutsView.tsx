@@ -51,7 +51,7 @@ export function ShortcutsView() {
           {rows.map((c) => <Row key={c.id} c={c} recording={rec === c.id} onRecord={() => setRec(c.id)} clash={keysOf(c).some((k) => clash.has(normChord(k)))} />)}
           {!rows.length && <p className="muted">No command matches “{q}”.</p>}
         </div>
-        <p className="muted vx-keys-foot">⌥⌘1 to ⌥⌘9 jump to a tab. In review: J and K move between changes, A accepts, R rejects, Enter confirms a function, ? asks lumi, E edits.</p>
+        <p className="muted vx-keys-foot">⌥⌘1 to ⌥⌘9 jump to a tab. In review: J and K move between changes, A accepts, R rejects, Enter confirms a function, ? asks veeria, E edits.</p>
       </div>
     </div>
   );
