@@ -148,7 +148,7 @@ old clone without force-pushing:
 ```sh
 git fetch --prune origin                 # remote branches now point at rewritten history
 git branch backup/<branch> <branch>      # keep a copy of your local work
-git log --oneline <branch>@{u}@{1}..<branch>   # your commits the remote never had
+git log --oneline origin/<branch>@{1}..<branch>  # your commits the remote never had (origin/<branch>@{1} = its tip before the fetch)
 git checkout -B <branch> origin/<branch> # start from the rewritten branch
 git cherry-pick <those commits, oldest first>
 git push origin <branch>
