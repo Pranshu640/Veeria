@@ -181,6 +181,14 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         }
         return;
       }
+      case 'fs_copy': {
+        const { from, to } = args as ClientCalls['fs_copy'];
+        lockCheck(to);
+        if (to in files) throw new Error(`${to} already exists`);
+        if (!(from in files)) throw new Error(`${from} does not exist`);
+        files[to] = files[from];
+        return;
+      }
       case 'fs_delete': {
         const { path } = args as ClientCalls['fs_delete'];
         lockCheck(path);
