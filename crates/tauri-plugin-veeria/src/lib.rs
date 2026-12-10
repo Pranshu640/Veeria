@@ -102,6 +102,17 @@ async fn hunk_decide(
 }
 
 #[tauri::command]
+async fn hunk_reject_with_dependents(
+    engine: State<'_, Engine>,
+    hunk_id: String,
+    reason: Option<String>,
+) -> Res<Vec<Hunk>> {
+    engine
+        .hunk_reject_with_dependents(&hunk_id, reason)
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn hunk_confirm_symbol(
     engine: State<'_, Engine>,
     step_id: String,
@@ -409,6 +420,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             plan_update,
             plan_approve,
             hunk_decide,
+            hunk_reject_with_dependents,
             hunk_confirm_symbol,
             hunk_ask,
             hunk_raise,

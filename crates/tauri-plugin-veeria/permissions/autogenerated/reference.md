@@ -13,6 +13,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-plan-update`
 - `allow-plan-approve`
 - `allow-hunk-decide`
+- `allow-hunk-reject-with-dependents`
 - `allow-hunk-confirm-symbol`
 - `allow-hunk-ask`
 - `allow-hunk-raise`
@@ -632,6 +633,32 @@ Enables the hunk_raise command without any pre-configured scope.
 <td>
 
 Denies the hunk_raise command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-hunk-reject-with-dependents`
+
+</td>
+<td>
+
+Enables the hunk_reject_with_dependents command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-reject-with-dependents`
+
+</td>
+<td>
+
+Denies the hunk_reject_with_dependents command without any pre-configured scope.
 
 </td>
 </tr>
