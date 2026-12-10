@@ -702,7 +702,7 @@ export const useStore = create<State>((set, get) => ({
         threadId = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
         set({ threadId, threadOrigin: 'new' });
       }
-      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet & { walkthroughId?: string };
+      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet;
       // questions.asked usually lands first; this covers a core that only returns the set.
       set((s) => (s.feed.some((f) => f.kind === 'questions' && f.set.id === qs.id) ? {} : { feed: [...s.feed, { kind: 'questions', id: nid('q'), set: { walkthroughId: walkId, ...qs } }] }));
     } catch (err) {

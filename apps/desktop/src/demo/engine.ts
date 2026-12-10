@@ -2,6 +2,8 @@ import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, W
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
+import { demoOwnership } from './ownership';
+import { demoModuleGraph } from './imports';
 import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
@@ -289,6 +291,15 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         const set = { id: `tq-${walkthroughId}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
         emit({ type: 'questions.asked', set });
         return set;
+      }
+      case 'ownership_get': {
+        const { projectId } = args as ClientCalls['ownership_get'];
+        return demoOwnership(projectId);
+      }
+      case 'module_graph': {
+        const { projectId, folder } = args as ClientCalls['module_graph'];
+        const own = demoOwnership(projectId);
+        return demoModuleGraph((f) => own.files.find((x) => x.file === f)?.score ?? 0, folder);
       }
       case 'walkthrough_list':
         return walks;

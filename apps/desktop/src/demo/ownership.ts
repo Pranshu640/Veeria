@@ -1,14 +1,15 @@
 import { create } from 'zustand';
+import type { FileOwnership as CoreFileOwnership, OwnLevel, ProjectOwnership } from '@veeria/contracts';
 import { useStore } from '../state/store';
 
 /**
- * How well you know each file, from what you did in veeria: reviewed hunks, code you wrote in
- * Coach mode, questions you answered. Kept per project in localStorage until the core scores it
- * from veeria.db (VEE-028 T1).
+ * The browser demo's stand-in for the core's ownership scoring (VEE-028 T1): what you did in
+ * the demo (reviewed hunks, Coach steps, answered questions), kept per project in localStorage
+ * and answered to ownership_get in the core's shape. The real app scores from veeria.db.
  */
-export type Level = 'wrote' | 'reviewed' | 'skimmed';
+type Level = 'wrote' | 'reviewed' | 'skimmed';
 
-export interface FileOwnership {
+interface FileOwnership {
   wrote: number;
   reviewed: number;
   skimmed: number;
@@ -20,7 +21,7 @@ export interface FileOwnership {
 
 const RANK: Record<Level, number> = { wrote: 3, reviewed: 2, skimmed: 1 };
 
-export const useOwnership = create<{ root: string | null; files: Record<string, FileOwnership> }>(() => ({ root: null, files: {} }));
+const useOwnership = create<{ root: string | null; files: Record<string, FileOwnership> }>(() => ({ root: null, files: {} }));
 
 const key = (root: string) => `veeria.own:${root}`;
 
@@ -45,25 +46,41 @@ function bump(file: string, level: Level | 'answered', symbol?: string) {
 }
 
 /** 0 to 100: writing counts most, then reviewing, then skimming; answered questions add a little. */
-export function score(f?: FileOwnership): number {
-  if (!f) return 0;
+function score(f: FileOwnership): number {
   const syms = Object.values(f.symbols);
   const base = syms.length ? syms.reduce((a, l) => a + RANK[l], 0) / (syms.length * 3) : Math.min(1, (f.wrote * 3 + f.reviewed * 2 + f.skimmed) / 6);
   return Math.round(Math.min(1, base + Math.min(0.2, f.answered * 0.1)) * 100);
 }
 
-export function levelOf(f?: FileOwnership): Level | 'unseen' {
-  if (!f) return 'unseen';
+function levelOf(f: FileOwnership): OwnLevel {
   if (f.wrote) return 'wrote';
   if (f.reviewed) return 'reviewed';
   if (f.skimmed) return 'skimmed';
   return 'unseen';
 }
 
-export function wireOwnership() {
+export const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs|py)$/;
+
+/** ownership_get, as the demo answers it. */
+export function demoOwnership(projectId: string): ProjectOwnership {
+  const tree = useStore.getState().tree;
+  const codeFiles = tree.filter((p) => CODE_FILE.test(p) && !p.includes('node_modules/')).length;
+  const files: CoreFileOwnership[] = Object.entries(useOwnership.getState().files)
+    .filter(([p]) => tree.includes(p))
+    .map(([file, f]) => ({
+      file, wrote: f.wrote, reviewed: f.reviewed, skimmed: f.skimmed, answered: f.answered,
+      symbols: Object.entries(f.symbols).map(([symbol, level]) => ({ symbol, level })),
+      score: score(f), level: levelOf(f), at: f.at,
+    }));
+  const total = files.reduce((a, f) => a + f.score, 0);
+  return { projectId, score: codeFiles ? Math.round(total / codeFiles) : 0, codeFiles, files };
+}
+
+export function wireDemoOwnership() {
   let prev = useStore.getState();
   if (prev.project) load(prev.project.rootPath);
   useStore.subscribe((s) => {
+    if (s.core) { prev = s; return; }
     if (s.project?.rootPath !== prev.project?.rootPath && s.project) load(s.project.rootPath);
     const stepFile = (id: string) => s.plan?.steps.find((x) => x.id === id);
     if (s.hunks !== prev.hunks) {
