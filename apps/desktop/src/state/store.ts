@@ -124,6 +124,8 @@ export interface State {
   setPicker(open: boolean, role?: 'strong' | 'fast'): void;
   createPath(path: string, dir: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
+  /** Duplicates a file on disk (fs_copy) and opens the copy. */
+  copyPath(from: string, to: string): Promise<void>;
   deletePath(path: string): Promise<void>;
   /** Re-read open files from disk: reload clean ones, flag edited ones. */
   checkDisk(paths?: string[]): Promise<void>;
@@ -314,6 +316,15 @@ export const useStore = create<State>((set, get) => ({
     if (!core && !dir) get().setDisk(path, '');
     set((s) => (dir ? { dirs: [...new Set([...s.dirs, path])].sort() } : { tree: [...new Set([...s.tree, path])].sort() }));
     if (!dir) get().open(path);
+  },
+  async copyPath(from, to) {
+    // Unsaved edits go with the copy, so save them first; the core copies what is on disk.
+    if (isDirty(get(), from)) await get().saveFile(from);
+    await call('fs_copy', { from, to });
+    const text = get().files[from] ?? get().saved[from];
+    if (text != null) get().setDisk(to, text);
+    set((s) => ({ tree: [...new Set([...s.tree, to])].sort() }));
+    get().open(to);
   },
   async renamePath(from, to) {
     await call('fs_rename', { from, to });
@@ -802,6 +813,9 @@ const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
 /** Thread state that a new or loaded thread starts from. */
 const FRESH_THREAD = { tour: null, feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
 
+let fsPending: string[] = [];
+let fsTimer: ReturnType<typeof setTimeout> | undefined;
+
 /** True while a saved thread is replayed, so replayed events skip side effects such as opening tabs. */
 let replaying = false;
 export const isReplaying = () => replaying;
@@ -949,6 +963,21 @@ function reduce(ev: ServerEvent) {
     case 'check.result':
       set({ feed: [...s.feed, { kind: 'check', id: nid('k'), result: ev.result }] });
       break;
+    case 'fs.changed': {
+      if (s.project?.id !== ev.projectId) break;
+      // Changes made outside veeria (terminal, git, another editor): open files reload or ask, the tree refreshes.
+      fsPending.push(...ev.paths);
+      clearTimeout(fsTimer);
+      fsTimer = setTimeout(() => {
+        const paths = [...new Set(fsPending.splice(0))];
+        const st = useStore.getState();
+        const known = new Set([...st.tree, ...st.dirs]);
+        // A path that is new, or gone from disk, changes the tree; plain edits do not.
+        if (paths.some((p) => !known.has(p)) || paths.some((p) => known.has(p) && !(p in st.saved) && st.tree.includes(p))) void st.loadTree();
+        void st.checkDisk(paths.filter((p) => p in st.saved));
+      }, 120);
+      break;
+    }
     case 'walkthrough.updated': {
       const w = ev.walkthrough;
       set({
