@@ -1,32 +1,12 @@
 # Working on veeria
 
-Every change to veeria belongs to a ticket. Tickets live in [`docs/tickets/`](docs/tickets/README.md),
-one Markdown file per ticket, versioned with the code they describe. The index
-(`docs/tickets/README.md`) is generated from those files, so it never drifts.
-
 This file is the workflow every contributor follows, people and Claude build threads alike.
 
-## 1. Tickets
+## 1. Work IDs
 
-- **ID**: `VEE-NNN`, three digits, never reused. Take the next free number with
-  `node scripts/tickets.mjs next`.
-- **File**: `docs/tickets/VEE-NNN-short-slug.md`, created from
-  [`docs/tickets/_TEMPLATE.md`](docs/tickets/_TEMPLATE.md).
-- **Front matter** (machine-read by `scripts/tickets.mjs`):
-  `id`, `title`, `status`, `area`, `priority`, `milestone`, `owner`, `branch`, `depends`.
-- **Body**: Why, Scope, Out of scope, Acceptance criteria, Tasks, Notes and decisions, Log.
-
-### Status values
-
-| Status | Meaning |
-| --- | --- |
-| `todo` | Ready to pick up. Scope and acceptance criteria are written. |
-| `needs-decision` | Blocked on a product call from Pranshu. The open question is in Notes. |
-| `in-progress` | A `ticket/` branch exists and has commits. |
-| `review` | Branch is complete and waiting to merge (or, later, a GitHub PR is open). |
-| `blocked` | Waiting on another ticket or on something outside the repo. Say what in Notes. |
-| `done` | Merged to main. Every task is ticked and has its commit hash. |
-| `dropped` | Not doing it. Say why in the Log. Keep the file. |
+Each piece of work has an ID, `VEE-NNN`, used in its branch name, its commit subjects
+and its pull request title. Planning notes for that work are kept outside this
+repository; `docs/tickets/` is gitignored so they never get committed.
 
 ### Areas and owners
 
@@ -35,35 +15,23 @@ This file is the workflow every contributor follows, people and Claude build thr
 | `ui` | `apps/desktop` (React, Monaco, Tauri shell in `src-tauri`) | desktop UI thread |
 | `engine` | `crates/` (protocol, engine, Tauri plugin) and generated contracts | agent engine thread |
 | `infra` | repo, tooling, CI, packaging, release, docs, naming | coordinator |
-| `product` | decisions and research that unblock the others | Pranshu + coordinator |
-
-A ticket can list two areas (`ui, engine`). The first one owns the branch; the
-other contributes commits to the same branch.
-
-### Priorities and milestones
-
-- `P0` blocks daily use, `P1` is needed for v1, `P2` is after v1.
-- `M0 Foundation`: what was built on 2026-12-09 before the tracker existed (backfilled).
-- `M1 Real IDE`: veeria works as a day-to-day editor (terminal, files, search, settings, its own storage).
-- `M2 Full loop`: every screen in the spec works (history, Learn, walkthrough, questions, onboarding).
-- `M3 Ship`: a signed app anyone can install (bundled OpenCode, keychain, packaging, GitHub, CI, name).
 
 ## 2. Branches
 
-One branch per ticket, cut from the latest main:
+One branch per piece of work, cut from the latest main:
 
 ```sh
 git checkout main && git pull --rebase
 git checkout -b ticket/VEE-015-local-database
 ```
 
-Name: `ticket/VEE-NNN-slug`, the slug matching the ticket file. Push the branch to
+Name: `ticket/VEE-NNN-slug`. Push the branch to
 the shared repo as you go (`git push -u origin ticket/VEE-015-local-database`) so
 every thread can see work in progress. Never commit feature work straight to main.
 
 ## 3. Commits: one per task, as many as you like
 
-Each task in a ticket is at least one commit. More is better: small commits make
+Each task is at least one commit. More is better: small commits make
 rollback, bisect and review easy, and there is no limit.
 
 ```
@@ -74,64 +42,85 @@ Why this change, in a sentence or two. What a reviewer should look at.
 Co-Authored-By: ...
 ```
 
-- Subject starts with the ticket ID and task number: `VEE-015 T3: ...`. A commit that
+- Subject starts with the work ID and task number: `VEE-015 T3: ...`. A commit that
   touches no single task uses just the ID: `VEE-015: fix typo in schema doc`.
 - Imperative mood, 72 characters or fewer in the subject.
-- Tick the task in the ticket file in the same commit (`- [x] T3 ...`).
-- `git log --grep 'VEE-015'` (or `node scripts/tickets.mjs log VEE-015`) lists
-  everything for a ticket.
+- `git log --grep 'VEE-015'` lists everything for one piece of work.
 
-## 4. The "pull request" (until GitHub exists)
+## 4. Pull requests on GitHub
 
-There is no GitHub remote yet, so a merge commit is the pull request:
+The repo is https://github.com/Pranshu640/veeria (since 2026-12-10, VEE-036). Every
+piece of work ends in a real pull request.
 
-1. Finish the tasks. Run the checks for the areas you touched:
+1. Push the branch as you go: `git push -u origin ticket/VEE-015-local-database`.
+2. When the tasks are done, run the checks for the areas you touched:
    - engine: `cargo test --workspace` and `cargo clippy --workspace`
    - ui: `pnpm typecheck` and `pnpm build`
-2. Record commits: `node scripts/tickets.mjs log VEE-015` and paste the hashes next to
-   each task. Set `status: done`, add a Log line. Commit as `VEE-015: record commits`.
-3. Rebase onto main if it moved: `git fetch && git rebase origin/main`
-   (your own branch only; never rewrite main or someone else's branch).
-4. Merge with a real merge commit, written like a PR description:
+3. Bring the branch up to date if main moved: `git fetch && git merge origin/main`
+   (a merge, so no hashes change and nothing needs a force-push).
+4. Push the branch, then open the PR against `main`:
+   - Push: `git push origin ticket/VEE-015-local-database`, so every commit is on GitHub.
+   - Title: `VEE-015: veeria-owned local database`
+   - Body: the template in `.github/pull_request_template.md` (summary, tasks, how
+     it was tested, follow-ups).
+   - Assignee: `Pranshu640`.
+   - Keep the PR green: fix CI and answer review comments on the branch. Start the
+     next piece of work meanwhile, branching off this one if it depends on it.
+5. **Pranshu reviews and merges every PR** (decided 2026-12-10). Threads never merge
+   their own or each other's PRs. Pranshu merges with **"Create a merge commit"**;
+   never squash or rebase-merge, because the per-task commits are the history we keep.
+6. After Pranshu merges, `git checkout main && git pull --ff-only`. Leave the branch
+   in place; it is the record.
 
-   ```sh
-   git checkout main && git pull --rebase
-   git merge --no-ff ticket/VEE-015-local-database -m "Merge VEE-015: veeria-owned local database" -m "$(cat <<'EOF'
-   Summary: what changed and why, 2-4 lines.
-   Tasks: T1-T7 (see docs/tickets/VEE-015-local-database.md)
-   Tested: cargo test --workspace, manual run on macOS
-   Follow-ups: VEE-016
-   EOF
-   )"
-   ```
+`git log --first-parent main` reads like a list of merged PRs.
 
-5. Regenerate the index (`node scripts/tickets.mjs index`), commit it as
-   `tickets: update index`, then `git push origin main`.
-6. Leave the branch in place. It is the record of the PR.
+### Commit author
 
-`git log --first-parent main` then reads like a list of merged PRs.
+Every commit is authored as Pranshu640 (Pranshu, 2026-12-10), so it counts on their
+GitHub contribution graph once it is on main. Set this in every clone:
 
-**Once GitHub exists (VEE-036)**: push the branch, open a real PR titled
-`VEE-015: veeria-owned local database`, body = the merge message above plus a link
-to the ticket file. Merge with "Create a merge commit", not squash, so the
-per-task commits survive.
+```sh
+git config user.name Pranshu640
+git config user.email 178651419+Pranshu640@users.noreply.github.com
+```
+
+All history was rewritten to this author on 2026-12-10 in a one-time force-push
+that Pranshu asked for, and once more the same day to take planning notes out of
+history, also at Pranshu's request. Those were the only exceptions: never force-push again.
+
+**Clones from before a rewrite** have old hashes and cannot push to the rewritten
+branches. The safest fix is a fresh clone. To carry over unpushed work from an
+old clone without force-pushing anything on GitHub, replay only your own commits
+onto the rewritten base:
+
+```sh
+git branch backup/<branch> <branch>       # keep a copy of your local work
+OLD_BASE=$(git rev-parse origin/<base>)   # before fetching: the old tip your work sits on
+git fetch --prune origin                  # remote branches now point at rewritten history
+git rebase --empty=drop --onto origin/<base> "$OLD_BASE" <branch>
+git push origin <branch>
+```
+
+`<base>` is the branch your work started from (`main`, or the branch you stacked
+on). This covers both cases: a branch that was already on GitHub (use its own
+name as `<base>`) and one that never was (use `main`). Do not `git merge
+origin/main` into an old-history branch: git refuses unrelated histories. Commits
+that already exist upstream become empty and `--empty=drop` skips them.
 
 ## 5. Working alongside other threads
 
-- The shared repo is `/mnt/project-files/claudex` (non-bare, `receive.denyCurrentBranch=updateInstead`).
-  Always work in your own clone and push. Never edit files in the shared folder directly.
+- GitHub is the only remote. The old shared folder `/mnt/project-files/claudex` is
+  retired as of 2026-12-10: do not push to it. Point your clone at GitHub with
+  `git remote set-url origin https://github.com/Pranshu640/veeria`.
 - Only edit code your area owns. If you need a change in another area, add a task to
-  the ticket for the owning thread (or open a ticket) and tell them through the coordinator.
-- Ticket files are edited only on that ticket's branch, except the index, which
-  anyone regenerates on main.
-- New work that has no ticket gets one first. Small fixes found mid-ticket can ride on
-  the current ticket as an extra task (`T8 (added)`).
-- `git pull --rebase` before every push to main. If a push is refused because main
-  moved, pull and push again; never force-push main.
+  the owning thread through the coordinator.
+- Small fixes found mid-work can ride on the current branch as an extra task (`T8 (added)`).
+- Nothing goes straight to main. Never
+  force-push main or another thread's branch. Never rewrite pushed history.
 
 ## 6. Rollback
 
 - Undo one task: `git revert <task commit>`.
-- Undo a whole ticket: `git revert -m 1 <merge commit>`.
+- Undo a whole pull request: `git revert -m 1 <merge commit>`.
 - Find when something broke: `git bisect` across `--first-parent` merges first, then
-  inside the ticket branch.
+  inside the branch.
