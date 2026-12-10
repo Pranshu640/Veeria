@@ -130,6 +130,10 @@ impl ProjectIndex {
         }
     }
 
+    pub fn remove(&mut self, rel: &str) {
+        self.files.remove(rel);
+    }
+
     pub fn file(&self, rel: &str) -> Option<&FileSymbols> {
         self.files.get(rel).map(|(_, f)| f)
     }
