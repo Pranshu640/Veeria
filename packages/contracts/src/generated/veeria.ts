@@ -6,6 +6,24 @@ export type AnswerFeedback = { questionId: string,
  */
 correct: boolean | null, feedback: string, };
 
+/**
+ * App-wide preferences, stored in veeria.db. Missing keys take their defaults,
+ * so older and newer builds can share one database.
+ */
+export type AppSettings = { themeMode: ThemeMode, editorFontSize: number, wordWrap: boolean, minimap: boolean, terminalFontSize: number, 
+/**
+ * Shell for new terminals; the login shell ($SHELL) when unset.
+ */
+terminalShell?: string, 
+/**
+ * New threads start in Coach mode.
+ */
+coachByDefault: boolean, 
+/**
+ * Starting values for projects that have no settings of their own.
+ */
+projectDefaults?: ProjectSettings, };
+
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
 export type CheckpointRewind = { stepId: string, };
@@ -246,7 +264,35 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+
+export type SettingsGet = { projectId: string | null, };
+
+/**
+ * Settings as the UI shows them. Precedence for a project, strongest first:
+ * `.veeria/settings.json` in the repo, then veeria.db, then the app's
+ * projectDefaults, then built-in defaults.
+ */
+export type SettingsSnapshot = { app: AppSettings, 
+/**
+ * Effective settings for the requested project.
+ */
+project?: ProjectSettings, projectSource?: SettingsSource, 
+/**
+ * Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
+ * until the file changes.
+ */
+fileKeys: Array<string>, };
+
+/**
+ * Where a project's effective settings came from, strongest first.
+ */
+export type SettingsSource = "file" | "database" | "default";
+
+/**
+ * Either part may be sent alone. `project` needs `projectId`.
+ */
+export type SettingsUpdate = { projectId: string | null, app: AppSettings | null, project: ProjectSettings | null, };
 
 export type Severity = "info" | "warning" | "error";
 
@@ -262,6 +308,8 @@ export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, gra
 export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
+
+export type ThemeMode = "light" | "dark" | "system";
 
 export type Thread = { id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
 

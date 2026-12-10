@@ -219,7 +219,9 @@ impl Engine {
                     }
                     return;
                 }
-                ServerEvent::AgentStatus { .. } | ServerEvent::UsageUpdated { .. } => return,
+                ServerEvent::AgentStatus { .. }
+                | ServerEvent::UsageUpdated { .. }
+                | ServerEvent::SettingsChanged { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -377,11 +379,7 @@ impl Engine {
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
-        let settings = match self.0.store.project_settings(&pid)? {
-            Some(s) => s,
-            // First open: import an older .veeria/settings.json if there is one.
-            None => load_settings(&root),
-        };
+        let (settings, _, _) = self.project_layers(&root, &pid)?;
         let mut gate = Gate::new(&root, settings.clone());
         // Plans and proposals from earlier runs.
         {
@@ -425,7 +423,7 @@ impl Engine {
             languages,
             branch: checks::current_branch(&root).await,
         };
-        self.0.store.upsert_project(&project, &settings, now_ms())?;
+        self.0.store.upsert_project(&project, now_ms())?;
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
             anyhow!(
                 "OpenCode was not found. Set VEERIA_OPENCODE_BIN or bundle the opencode sidecar"
@@ -563,15 +561,127 @@ impl Engine {
         Ok(())
     }
 
+    /// Saves a project's own settings in veeria.db and returns the effective ones
+    /// (the repo's `.veeria/settings.json` still wins for the keys it sets).
     pub fn update_settings(
         &self,
         project_id: &str,
         settings: ProjectSettings,
     ) -> Result<ProjectSettings> {
-        let gate = self.gate(project_id)?;
-        self.0.store.set_project_settings(project_id, &settings)?;
-        gate.lock().unwrap().settings = settings.clone();
-        Ok(settings)
+        self.settings_update(Some(project_id), None, Some(settings))?
+            .project
+            .ok_or_else(|| anyhow!("project {project_id} is unknown"))
+    }
+
+    /// Effective settings for a project, strongest first: `.veeria/settings.json`,
+    /// veeria.db, the app's projectDefaults, built-in defaults. Merged key by key.
+    fn project_layers(
+        &self,
+        root: &Path,
+        project_id: &str,
+    ) -> Result<(ProjectSettings, SettingsSource, Vec<String>)> {
+        let app = self.0.store.app_settings()?;
+        let mut merged = serde_json::to_value(
+            app.project_defaults.clone().unwrap_or_default(),
+        )?;
+        let mut source = SettingsSource::Default;
+        if let Some(db) = self.0.store.project_settings(project_id)? {
+            merge_json(&mut merged, serde_json::to_value(db)?);
+            source = SettingsSource::Database;
+        }
+        let mut file_keys = vec![];
+        let file = root.join(".veeria/settings.json");
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(m)) => {
+                    file_keys = m.keys().cloned().collect();
+                    file_keys.sort();
+                    if !file_keys.is_empty() {
+                        source = SettingsSource::File;
+                    }
+                    merge_json(&mut merged, Value::Object(m));
+                }
+                _ => tracing::warn!("ignoring {}: not a JSON object", file.display()),
+            }
+        }
+        let settings = match serde_json::from_value::<ProjectSettings>(merged) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("project settings for {project_id} are invalid ({e}); using defaults");
+                ProjectSettings::default()
+            }
+        };
+        Ok((settings, source, file_keys))
+    }
+
+    /// App settings, plus a project's effective settings when one is named.
+    pub fn settings_get(&self, project_id: Option<&str>) -> Result<SettingsSnapshot> {
+        let app = self.0.store.app_settings()?;
+        let mut snap = SettingsSnapshot {
+            app,
+            project: None,
+            project_source: None,
+            file_keys: vec![],
+        };
+        if let Some(pid) = project_id {
+            let root = match self.gate(pid) {
+                Ok(g) => g.lock().unwrap().root.clone(),
+                Err(_) => PathBuf::from(
+                    self.0
+                        .store
+                        .project_root(pid)?
+                        .ok_or_else(|| anyhow!("project {pid} is unknown"))?,
+                ),
+            };
+            let (settings, source, keys) = self.project_layers(&root, pid)?;
+            snap.project = Some(settings);
+            snap.project_source = Some(source);
+            snap.file_keys = keys;
+        }
+        Ok(snap)
+    }
+
+    /// Saves app and/or project settings, applies them live and emits
+    /// `settings.changed`.
+    pub fn settings_update(
+        &self,
+        project_id: Option<&str>,
+        app: Option<AppSettings>,
+        project: Option<ProjectSettings>,
+    ) -> Result<SettingsSnapshot> {
+        if let Some(a) = &app {
+            self.0.store.set_app_settings(a)?;
+        }
+        if let Some(p) = &project {
+            let pid = project_id.ok_or_else(|| anyhow!("projectId is needed to save project settings"))?;
+            if self.0.store.project_root(pid)?.is_none() {
+                bail!("project {pid} is unknown");
+            }
+            self.0.store.set_project_settings(pid, p)?;
+        }
+        // App changes (projectDefaults) can change every open project.
+        let open: Vec<Id> = self.0.st.lock().unwrap().projects.keys().cloned().collect();
+        for pid in &open {
+            if app.is_some() || Some(pid.as_str()) == project_id {
+                if let Ok(snap) = self.settings_get(Some(pid)) {
+                    if let (Some(eff), Ok(g)) = (snap.project.clone(), self.gate(pid)) {
+                        g.lock().unwrap().settings = eff;
+                    }
+                    if Some(pid.as_str()) != project_id {
+                        self.emit(ServerEvent::SettingsChanged {
+                            project_id: Some(pid.clone()),
+                            settings: snap,
+                        });
+                    }
+                }
+            }
+        }
+        let snap = self.settings_get(project_id)?;
+        self.emit(ServerEvent::SettingsChanged {
+            project_id: project_id.map(String::from),
+            settings: snap.clone(),
+        });
+        Ok(snap)
     }
 
     fn gate(&self, project_id: &str) -> Result<Arc<Mutex<Gate>>> {
@@ -2766,11 +2876,22 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
     }
 }
 
-fn load_settings(root: &Path) -> ProjectSettings {
-    std::fs::read_to_string(root.join(".veeria/settings.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+/// Overlays `top` onto `base`, object key by object key (arrays and scalars replace).
+fn merge_json(base: &mut Value, top: Value) {
+    match (base, top) {
+        (Value::Object(b), Value::Object(t)) => {
+            for (k, v) in t {
+                match b.get_mut(&k) {
+                    Some(slot) if slot.is_object() && v.is_object() => merge_json(slot, v),
+                    _ => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (b, t) if !t.is_null() => *b = t,
+        _ => {}
+    }
 }
 
 /// Pulls the first JSON object or array out of a model reply (tolerates code fences).
@@ -2785,6 +2906,53 @@ pub fn extract_json(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn settings_layers_file_over_db_over_app() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(root.join(".veeria")).unwrap();
+        let e = Engine::start(EngineConfig { data_dir: d.path().join("data"), opencode_bin: None })
+            .await
+            .unwrap();
+        let p = Project { id: "proj_x".into(), name: "proj".into(), root_path: root.to_string_lossy().into(), languages: vec![], branch: "main".into() };
+        e.0.store.upsert_project(&p, 1).unwrap();
+        let mut rx = e.subscribe();
+
+        // Built-in defaults, then the app's projectDefaults.
+        let snap = e.settings_get(Some("proj_x")).unwrap();
+        assert_eq!(snap.project_source, Some(SettingsSource::Default));
+        let mut app = AppSettings::default();
+        let mut pd = ProjectSettings::default();
+        pd.review_everything = true;
+        app.project_defaults = Some(pd);
+        app.theme_mode = ThemeMode::Dark;
+        let snap = e.settings_update(None, Some(app), None).unwrap();
+        assert_eq!(snap.app.theme_mode, ThemeMode::Dark);
+        assert!(matches!(rx.try_recv(), Ok(ServerEvent::SettingsChanged { project_id: None, .. })));
+        assert!(e.settings_get(Some("proj_x")).unwrap().project.unwrap().review_everything);
+
+        // The project's own settings in veeria.db win over the app's defaults.
+        let mut own = ProjectSettings::default();
+        own.check_command = Some("pytest -q".into());
+        let snap = e.settings_update(Some("proj_x"), None, Some(own)).unwrap();
+        assert_eq!(snap.project_source, Some(SettingsSource::Database));
+        assert!(!snap.project.as_ref().unwrap().review_everything);
+
+        // The repo file wins for the keys it sets, and only those.
+        std::fs::write(root.join(".veeria/settings.json"), r#"{"answersRequired": true}"#).unwrap();
+        let snap = e.settings_get(Some("proj_x")).unwrap();
+        let eff = snap.project.unwrap();
+        assert!(eff.answers_required);
+        assert_eq!(eff.check_command.as_deref(), Some("pytest -q"));
+        assert_eq!(snap.file_keys, vec!["answersRequired".to_string()]);
+        assert_eq!(snap.project_source, Some(SettingsSource::File));
+
+        // A broken file is ignored rather than breaking the project.
+        std::fs::write(root.join(".veeria/settings.json"), "not json").unwrap();
+        assert!(!e.settings_get(Some("proj_x")).unwrap().project.unwrap().answers_required);
+        assert!(e.settings_update(Some("nope"), None, Some(ProjectSettings::default())).is_err());
+    }
 
     #[test]
     fn json_extraction() {

@@ -147,12 +147,39 @@ impl Store {
 
     // ---- projects
 
-    pub fn upsert_project(&self, p: &Project, settings: &ProjectSettings, at: u64) -> Result<()> {
+    /// Records that a project was opened. Its own settings are left as they are
+    /// (a new project has none: "null").
+    pub fn upsert_project(&self, p: &Project, at: u64) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET name = ?3, settings = ?4, opened_at = ?5",
-                params![p.id, p.root_path, p.name, j(settings), at as i64],
+                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES (?1, ?2, ?3, 'null', ?4)
+                 ON CONFLICT(id) DO UPDATE SET name = ?3, root_path = ?2, opened_at = ?4",
+                params![p.id, p.root_path, p.name, at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn project_root(&self, project_id: &str) -> Result<Option<String>> {
+        self.with(|db| {
+            db.query_row("SELECT root_path FROM projects WHERE id = ?1", params![project_id], |r| r.get(0))
+                .optional()
+        })
+    }
+
+    pub fn app_settings(&self) -> Result<AppSettings> {
+        let s: Option<String> = self.with(|db| {
+            db.query_row("SELECT value FROM meta WHERE key = 'app_settings'", [], |r| r.get(0)).optional()
+        })?;
+        Ok(s.and_then(|s| uj(&s)).unwrap_or_default())
+    }
+
+    pub fn set_app_settings(&self, settings: &AppSettings) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO meta(key, value) VALUES ('app_settings', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = ?1",
+                params![j(settings)],
             )
         })?;
         Ok(())
@@ -450,7 +477,18 @@ mod tests {
     fn roundtrip() {
         let s = Store::memory().unwrap();
         let p = Project { id: "proj_1".into(), name: "shop".into(), root_path: "/x/shop".into(), languages: vec![], branch: "main".into() };
-        s.upsert_project(&p, &ProjectSettings::default(), 1).unwrap();
+        s.upsert_project(&p, 1).unwrap();
+        assert_eq!(s.project_settings("proj_1").unwrap(), None);
+        let mut ps = ProjectSettings::default();
+        ps.review_everything = true;
+        s.set_project_settings("proj_1", &ps).unwrap();
+        s.upsert_project(&p, 2).unwrap();
+        assert_eq!(s.project_settings("proj_1").unwrap(), Some(ps));
+        assert_eq!(s.app_settings().unwrap(), AppSettings::default());
+        let mut a = AppSettings::default();
+        a.minimap = true;
+        s.set_app_settings(&a).unwrap();
+        assert!(s.app_settings().unwrap().minimap);
         assert_eq!(s.recent_projects(10).unwrap()[0].name, "shop");
         let t = Thread { id: "thr_1".into(), project_id: "proj_1".into(), title: "login".into(), mode: ThreadMode::Review, status: ThreadStatus::Idle };
         s.upsert_thread(&t, 2).unwrap();

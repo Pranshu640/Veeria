@@ -53,6 +53,9 @@ wire_enum! {
     pub enum Privacy { Private, Retained, MayTrain }
     pub enum ToolState { Run, Done, Error }
     pub enum ExplanationDepth { Brief, Detailed }
+    pub enum ThemeMode { Light, Dark, System }
+    /// Where a project's effective settings came from, strongest first.
+    pub enum SettingsSource { File, Database, Default }
     pub enum Severity { Info, Warning, Error }
 }
 
@@ -303,6 +306,44 @@ wire! {
         pub fallback_models: Vec<String>,
     }
 
+    /// App-wide preferences, stored in veeria.db. Missing keys take their defaults,
+    /// so older and newer builds can share one database.
+    #[serde(default)]
+    pub struct AppSettings {
+        pub theme_mode: ThemeMode,
+        pub editor_font_size: f32,
+        pub word_wrap: bool,
+        pub minimap: bool,
+        pub terminal_font_size: f32,
+        /// Shell for new terminals; the login shell ($SHELL) when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub terminal_shell: Option<String>,
+        /// New threads start in Coach mode.
+        pub coach_by_default: bool,
+        /// Starting values for projects that have no settings of their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_defaults: Option<ProjectSettings>,
+    }
+
+    /// Settings as the UI shows them. Precedence for a project, strongest first:
+    /// `.veeria/settings.json` in the repo, then veeria.db, then the app's
+    /// projectDefaults, then built-in defaults.
+    pub struct SettingsSnapshot {
+        pub app: AppSettings,
+        /// Effective settings for the requested project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project: Option<ProjectSettings>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_source: Option<SettingsSource>,
+        /// Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
+        /// until the file changes.
+        pub file_keys: Vec<String>,
+    }
+
     pub struct FsEntry {
         pub name: String,
         pub path: String,
@@ -381,6 +422,21 @@ fn default_fallbacks() -> Vec<String> {
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(),
         "openrouter/google/gemma-4-31b-it:free".into(),
     ]
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme_mode: ThemeMode::Light,
+            editor_font_size: 13.0,
+            word_wrap: false,
+            minimap: false,
+            terminal_font_size: 12.5,
+            terminal_shell: None,
+            coach_by_default: false,
+            project_defaults: None,
+        }
+    }
 }
 
 impl Default for ProjectSettings {
@@ -488,6 +544,14 @@ pub enum ServerEvent {
     UsageUpdated { usage: UsageInfo },
     #[serde(rename = "provider.limited")]
     ProviderLimited { provider: String, reset_at: u64 },
+    /// App or project settings changed (from any window, or the repo file).
+    #[serde(rename = "settings.changed")]
+    SettingsChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_id: Option<Id>,
+        settings: SettingsSnapshot,
+    },
 }
 
 /// Calls from the UI to the core, invoked as `plugin:veeria|<name>`.
@@ -545,6 +609,13 @@ pub mod calls {
         pub struct ThreadLoad { pub thread_id: Id }
         pub struct ProjectsRecent {}
         pub struct UsageSummary { pub days: Option<u32> }
+        pub struct SettingsGet { pub project_id: Option<Id> }
+        /// Either part may be sent alone. `project` needs `projectId`.
+        pub struct SettingsUpdate {
+            pub project_id: Option<Id>,
+            pub app: Option<AppSettings>,
+            pub project: Option<ProjectSettings>,
+        }
     }
 }
 
