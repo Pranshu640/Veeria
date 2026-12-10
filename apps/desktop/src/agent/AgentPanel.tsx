@@ -98,7 +98,7 @@ function TourCard({ walk }: { walk: Walkthrough }) {
           : <button className="btn sm" onClick={() => st().playWalkthrough(walk)}><Icon name="play" size={12} /> Play again</button>}
         {quizzing
           ? <span className="muted px" style={{ fontSize: 12 }}>writing questions…</span>
-          : !quizzed && walk.notesReady && <button className="btn sm ghost" onClick={() => void st().quizTour(walk.id)}><Icon name="ask" size={12} /> Check my understanding</button>}
+          : !playing && !quizzed && walk.notesReady && <button className="btn sm ghost" onClick={() => void st().quizTour(walk.id)}><Icon name="ask" size={12} /> Check my understanding</button>}
       </div>
     </div>
   );
