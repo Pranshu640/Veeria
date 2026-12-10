@@ -20,11 +20,12 @@ const chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 const steps = [
   { name: 'fmt engine', cmd: 'cargo fmt --all --check', cwd: root },
   { name: 'fmt desktop shell', cmd: 'cargo fmt --check', cwd: tauri },
+  // The desktop shell embeds the built UI at compile time, so build it before clippy.
+  { name: 'build ui', cmd: 'pnpm -s build', cwd: root },
   { name: 'clippy engine', cmd: 'cargo clippy --workspace --all-targets -- -D warnings', cwd: root, slow: true },
   { name: 'clippy desktop shell', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: tauri, slow: true },
   { name: 'test engine', cmd: 'cargo test --workspace', cwd: root, slow: true },
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
-  { name: 'build ui', cmd: 'pnpm -s build', cwd: root },
   { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs'], slow: true },
 ];
 
