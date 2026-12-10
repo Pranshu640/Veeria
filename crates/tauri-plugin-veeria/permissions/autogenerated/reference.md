@@ -49,6 +49,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-lsp-close`
 - `allow-lsp-hover`
 - `allow-lsp-definition`
+- `allow-command-answer`
+- `allow-command-cancel`
+- `allow-commands-list`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -239,6 +242,84 @@ Enables the coach_submit command without any pre-configured scope.
 <td>
 
 Denies the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-command-answer`
+
+</td>
+<td>
+
+Enables the command_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-command-answer`
+
+</td>
+<td>
+
+Denies the command_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-command-cancel`
+
+</td>
+<td>
+
+Enables the command_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-command-cancel`
+
+</td>
+<td>
+
+Denies the command_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-commands-list`
+
+</td>
+<td>
+
+Enables the commands_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-commands-list`
+
+</td>
+<td>
+
+Denies the commands_list command without any pre-configured scope.
 
 </td>
 </tr>

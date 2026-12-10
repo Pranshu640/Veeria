@@ -58,6 +58,10 @@ wire_enum! {
     pub enum LogLevel { Info, Warn, Error }
     /// Where a project's effective settings came from, strongest first.
     pub enum SettingsSource { File, Database, Default }
+    /// A command the agent asked to run. `pending` waits for the person;
+    /// `blocked` is never run (see `blockedReason`).
+    pub enum CommandStatus { Pending, Blocked, Rejected, Running, Done, Failed, Cancelled, TimedOut }
+    pub enum CommandStream { Stdout, Stderr }
     pub enum Severity { Info, Warning, Error }
 }
 
@@ -190,6 +194,34 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub detail: Option<String>,
+    }
+
+    /// One command the agent asked to run, and what became of it.
+    pub struct CommandRun {
+        pub id: Id,
+        pub thread_id: Id,
+        pub project_id: Id,
+        /// Exactly what runs, through `sh -c` (`cmd /C` on Windows).
+        pub command: String,
+        /// Folder relative to the project root; "" is the root.
+        pub cwd: String,
+        /// The agent's one-line reason.
+        pub reason: String,
+        pub status: CommandStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub blocked_reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub exit_code: Option<i32>,
+        /// The end of the output (up to 16 KB), set when the command ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub output_tail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub duration_ms: Option<u64>,
+        pub at: u64,
     }
 
     pub struct ClarifyQuestion {
@@ -649,6 +681,15 @@ pub enum ServerEvent {
     /// else). Project-relative paths; batched, .gitignore respected.
     #[serde(rename = "fs.changed")]
     FsChanged { project_id: Id, paths: Vec<String> },
+    /// The agent asks to run a command (status `pending`), or veeria refused it (`blocked`).
+    #[serde(rename = "command.requested")]
+    CommandRequested { run: CommandRun },
+    /// Output from a running command (not stored; the end is in `command.updated`).
+    #[serde(rename = "command.output")]
+    CommandOutput { thread_id: Id, run_id: Id, stream: CommandStream, chunk: String },
+    /// A command was approved, rejected, finished, failed, timed out or cancelled.
+    #[serde(rename = "command.updated")]
+    CommandUpdated { run: CommandRun },
     /// The language server's problems for one file (replaces the previous list).
     #[serde(rename = "lsp.diagnostics")]
     LspDiagnostics { project_id: Id, path: String, diagnostics: Vec<LspDiagnostic> },
@@ -736,6 +777,12 @@ pub mod calls {
         pub struct WalkthroughGet { pub walkthrough_id: Id }
         pub struct CheckpointsList { pub thread_id: Id }
         /// Python files only for now. Send the whole text on open and on each change.
+        /// Approve (runs it now) or reject a pending command. `note` goes to the agent.
+        pub struct CommandAnswer { pub run_id: Id, pub approve: bool, pub note: Option<String> }
+        /// Stops a running command (or rejects a pending one).
+        pub struct CommandCancel { pub run_id: Id }
+        /// Commands in a thread, oldest first.
+        pub struct CommandsList { pub thread_id: Id }
         pub struct LspSync { pub project_id: Id, pub path: String, pub text: String }
         pub struct LspClose { pub project_id: Id, pub path: String }
         /// `line`/`col` are 1-based.

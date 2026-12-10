@@ -103,8 +103,11 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
 | lsp_sync | projectId, path, text | – (opens or updates a .py file in the Python language server; diagnostics follow as `lsp.diagnostics`) |
 | lsp_close | projectId, path | – |
-| lsp_hover | projectId, path, pos {line, col} (1-based) | string? (markdown) |
-| lsp_definition | projectId, path, pos | LspLocation[] {path, start, end} |
+| lsp_hover | projectId, path, line, col (1-based) | string? (markdown) |
+| lsp_definition | projectId, path, line, col | LspLocation[] {path, start, end} |
+| command_answer | runId, approve, note? | – (approve runs it now; decline tells the agent, with the note) |
+| command_cancel | runId | – (stops a running command; declines a pending one) |
+| commands_list | threadId | CommandRun[] (oldest first, from veeria.db) |
 | models_list | projectId | ModelInfo[] |
 | models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
 
@@ -118,7 +121,12 @@ arrive as hints instead of `step.proposed`), `coach.feedback`,
 anything, batched over 150 ms, .gitignore respected; the call graph updates for
 files not in review), `log.line` {line: LogLine} (Output panel: the core's notes on
 OpenCode starts, restarts, limits and agent errors, plus OpenCode's own run log
-without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}, `lsp.diagnostics` {projectId, path,
+without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}, `command.requested` {run: CommandRun}
+(status `pending`: show the approval card with the exact command, cwd and
+reason; `blocked`: veeria refused it, show `blockedReason`), `command.output`
+{threadId, runId, stream: stdout|stderr, chunk} (live output, not stored),
+`command.updated` {run} (running, rejected, done, failed, timed-out, cancelled;
+`exitCode`, `durationMs` and `outputTail`, the last 16 KB, when it ends), `lsp.diagnostics` {projectId, path,
 diagnostics: LspDiagnostic[]} (Python only, from Astral's `ty server`; found via
 `VEERIA_PY_LSP`, a `ty` bundled next to the app, then PATH: ty,
 basedpyright-langserver, pyright-langserver. With no server installed the lsp
@@ -128,6 +136,22 @@ Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's
 own settings in veeria.db, the app's `projectDefaults`, built-in defaults. App
 settings (theme, fonts, wrap, minimap, terminal, coach default) live in veeria.db.
+
+## Commands the agent runs (VEE-032)
+
+The agent asks through its `veeria_run` tool. Every command needs the
+person's approval, every time; there is no allow list. Some commands are never
+run whatever the person clicks (`commands.rs`): deleting files (rm, find
+-delete, git clean), discarding work (git reset --hard, checkout -- .),
+publishing (git push, npm/cargo publish, docker push, gh pr/release),
+sudo, piping into a shell, recursive chmod, and anything that writes or moves
+outside the project. Every part of a pipeline, `$(...)`, backticks, `sh -c`
+and `eval` is checked. Approved commands run through `sh -c` (`cmd /C` on
+Windows) in the project folder with stdin closed, CI=1, NO_COLOR=1 and no
+pager, for at most 10 minutes; the agent gets the exit code and the last 12 KB
+of output. Cancelling the turn stops the command's whole process group. A
+message typed while a command card is open declines it, with the message as
+the note. OpenCode's own bash tool stays limited to read-only git and ls.
 
 ## Models
 
