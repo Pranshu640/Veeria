@@ -12,7 +12,7 @@ import type {
   WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet,
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents,
-  LspSync, LspClose, LspHover, LspDefinition,
+  LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename,
 } from './generated/veeria';
 
 export type Id = string;
@@ -75,6 +75,11 @@ export interface ClientCalls {
   lsp_definition: LspDefinition;
   ownership_get: OwnershipGet;
   module_graph: ModuleGraphGet;
+  lsp_completion: LspCompletionArgs;
+  lsp_completion_resolve: LspCompletionResolve;
+  lsp_signature_help: LspSignatureHelpArgs;
+  lsp_references: LspReferences;
+  lsp_rename: LspRename;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';

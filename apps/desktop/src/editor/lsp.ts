@@ -1,4 +1,4 @@
-import type { LspDiagnostic, LspLocation, ServerEvent } from '@veeria/contracts';
+import type { LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspLocation, LspRenameResult, LspSignatureHelp, LspTextEdit, ServerEvent } from '@veeria/contracts';
 import { monaco } from './monaco';
 import { call, onEvent } from '../core/bridge';
 import { log } from '../state/log';
@@ -11,10 +11,13 @@ import { useStore } from '../state/store';
  * diagnostics become Monaco markers, so they show as squiggles and in Problems. Hover and go to
  * definition ask the server.
  *
- * For JS/TS the core takes over from Monaco's in-browser TS worker: the worker's diagnostics,
- * hover and definitions are switched off so nothing shows twice, and switched back on when the
- * core has no TypeScript server (or in the browser demo). The worker keeps completion, signature
- * help, references and rename until the core offers those (VEE-044).
+ * Since VEE-044 the servers also answer completion (with auto-imports on resolve), signature help,
+ * find references and rename.
+ *
+ * For JS/TS the core takes over from Monaco's in-browser TS worker: the worker's language
+ * features are switched off so nothing shows twice, and switched back on when the core has no
+ * TypeScript server (or in the browser demo). The worker keeps document symbols, highlights,
+ * formatting, code actions and inlay hints.
  */
 
 type Lang = 'python' | 'typescript';
@@ -37,7 +40,9 @@ let tsByCore: boolean | null = null;
 function setTsByCore(on: boolean) {
   if (tsByCore === on) return;
   tsByCore = on;
-  const mode = on ? { ...WORKER_ALL, diagnostics: false, hovers: false, definitions: false } : WORKER_ALL;
+  const mode = on
+    ? { ...WORKER_ALL, diagnostics: false, hovers: false, definitions: false, completionItems: false, signatureHelp: false, references: false, rename: false }
+    : WORKER_ALL;
   for (const d of [ts.typescriptDefaults, ts.javascriptDefaults]) d.setModeConfiguration(mode);
   if (!on) for (const m of monaco.editor.getModels()) if (langOf(m) === 'typescript') monaco.editor.setModelMarkers(m, 'typescript', []);
 }
@@ -53,7 +58,9 @@ const HELP: Record<Lang, string> = {
   typescript: 'TypeScript: the core\'s TypeScript 7 language server is missing or stopped, so the editor\'s built-in checker is used instead (no node_modules types). Add typescript@7 to the project, or set VEERIA_TS_LSP, and reopen it.',
 };
 
-async function lsp<T>(lang: Lang, name: 'lsp_sync' | 'lsp_close' | 'lsp_hover' | 'lsp_definition', args: Record<string, unknown>): Promise<T | null> {
+type LspCall = 'lsp_sync' | 'lsp_close' | 'lsp_hover' | 'lsp_definition' | 'lsp_completion' | 'lsp_completion_resolve' | 'lsp_signature_help' | 'lsp_references' | 'lsp_rename';
+
+async function lsp<T>(lang: Lang, name: LspCall, args: Record<string, unknown>): Promise<T | null> {
   try {
     return (await call(name, args as never)) as T;
   } catch (err) {
@@ -134,6 +141,59 @@ function onDiagnostics(ev: Extract<ServerEvent, { type: 'lsp.diagnostics' }>) {
 /** Only files in the project open in a tab; library paths come back absolute. */
 const inProject = (l: LspLocation) => !l.path.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(l.path);
 
+const rangeOf = (e: { start: { line: number; col: number }; end: { line: number; col: number } }) => new monaco.Range(e.start.line, e.start.col, e.end.line, e.end.col);
+const textEdit = (e: LspTextEdit) => ({ range: rangeOf(e), text: e.newText });
+
+const K = monaco.languages.CompletionItemKind;
+const KIND: Record<LspCompletionKind, monaco.languages.CompletionItemKind> = {
+  text: K.Text, method: K.Method, function: K.Function, constructor: K.Constructor, field: K.Field, variable: K.Variable,
+  class: K.Class, interface: K.Interface, module: K.Module, property: K.Property, unit: K.Unit, value: K.Value, enum: K.Enum,
+  keyword: K.Keyword, snippet: K.Snippet, color: K.Color, file: K.File, reference: K.Reference, folder: K.Folder,
+  'enum-member': K.EnumMember, constant: K.Constant, struct: K.Struct, event: K.Event, operator: K.Operator, 'type-parameter': K.TypeParameter,
+};
+type Item = monaco.languages.CompletionItem & { veeria?: { lang: Lang; projectId: string; path: string; resolve: string } };
+
+function toItem(c: LspCompletion, fallback: monaco.IRange, ctx: { lang: Lang; projectId: string; path: string }): Item {
+  return {
+    label: c.label,
+    kind: KIND[c.kind] ?? K.Text,
+    detail: c.detail,
+    documentation: c.documentation ? { value: c.documentation } : undefined,
+    insertText: c.insertText,
+    insertTextRules: c.snippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+    range: c.range ? rangeOf(c.range) : fallback,
+    additionalTextEdits: c.additionalEdits.map(textEdit),
+    sortText: c.sortText,
+    filterText: c.filterText,
+    veeria: c.resolve ? { ...ctx, resolve: c.resolve } : undefined,
+  };
+}
+
+/**
+ * A rename's edits in other files go into veeria's buffers, like the person's own typing: the
+ * files show as unsaved and ⌘S (or Save all) writes them. Edits in the file being edited go back
+ * to Monaco, so ⌘Z undoes them there.
+ */
+async function applyElsewhere(res: LspRenameResult, here: string) {
+  const st = useStore.getState();
+  let files = 0;
+  for (const f of res.files) {
+    if (f.path === here || !f.edits.length || !inProject({ path: f.path, start: f.edits[0].start, end: f.edits[0].end })) continue;
+    let text = st.files[f.path];
+    if (text == null) {
+      try { text = (await call('fs_read', { path: f.path })) as string; } catch { continue; }
+      useStore.getState().setDisk(f.path, text);
+    }
+    const m = modelAt(f.path) ?? monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: 'file', path: '/' + f.path }));
+    if (m.getValue() !== text) m.setValue(text);
+    m.pushEditOperations([], f.edits.map(textEdit), () => null);
+    useStore.getState().setFile(f.path, m.getValue());
+    files++;
+  }
+  if (files) log('app', 'info', `Rename changed ${files} other file${files === 1 ? '' : 's'}; they are unsaved until you save them.`);
+  if (res.skipped) log('app', 'warn', `Rename skipped ${res.skipped} location${res.skipped === 1 ? '' : 's'} outside the project.`);
+}
+
 let wired = false;
 
 export function wireLsp() {
@@ -177,6 +237,77 @@ export function wireLsp() {
           contents: [{ value: md }],
           range: word ? new monaco.Range(pos.lineNumber, word.startColumn, pos.lineNumber, word.endColumn) : undefined,
         };
+      },
+    });
+    monaco.languages.registerCompletionItemProvider(languageId, {
+      triggerCharacters: lang === 'python' ? ['.'] : ['.', '"', "'", '`', '/', '@', '<', '#'],
+      async provideCompletionItems(model, pos) {
+        const pid = projectId(lang);
+        if (!pid || langOf(model) !== lang) return null;
+        // The server must see the text as typed so far.
+        const path = pathOf(model);
+        if (synced.has(path)) { clearTimeout(synced.get(path)!.timer); await lsp(lang, 'lsp_sync', { projectId: pid, path, text: model.getValue() }); }
+        const list = await lsp<LspCompletionList>(lang, 'lsp_completion', { projectId: pid, path, line: pos.lineNumber, col: pos.column });
+        if (!list) return null;
+        const w = model.getWordUntilPosition(pos);
+        const fallback = new monaco.Range(pos.lineNumber, w.startColumn, pos.lineNumber, w.endColumn);
+        return { suggestions: list.items.map((c) => toItem(c, fallback, { lang, projectId: pid, path })), incomplete: list.incomplete };
+      },
+      async resolveCompletionItem(item: Item) {
+        const v = item.veeria;
+        if (!v) return item;
+        const r = await lsp<LspCompletion>(v.lang, 'lsp_completion_resolve', { projectId: v.projectId, path: v.path, resolve: v.resolve });
+        if (!r) return item;
+        return {
+          ...item,
+          detail: r.detail ?? item.detail,
+          documentation: r.documentation ? { value: r.documentation } : item.documentation,
+          additionalTextEdits: r.additionalEdits.length ? r.additionalEdits.map(textEdit) : item.additionalTextEdits,
+        };
+      },
+    });
+    monaco.languages.registerSignatureHelpProvider(languageId, {
+      signatureHelpTriggerCharacters: ['(', ','],
+      signatureHelpRetriggerCharacters: [')'],
+      async provideSignatureHelp(model, pos) {
+        const pid = projectId(lang);
+        if (!pid || langOf(model) !== lang) return null;
+        const path = pathOf(model);
+        if (synced.has(path)) { clearTimeout(synced.get(path)!.timer); await lsp(lang, 'lsp_sync', { projectId: pid, path, text: model.getValue() }); }
+        const h = await lsp<LspSignatureHelp | null>(lang, 'lsp_signature_help', { projectId: pid, path, line: pos.lineNumber, col: pos.column });
+        if (!h || !h.signatures.length) return null;
+        return {
+          value: {
+            signatures: h.signatures.map((sg) => ({
+              label: sg.label,
+              documentation: sg.documentation ? { value: sg.documentation } : undefined,
+              parameters: sg.parameters.map((p) => ({ label: p.label, documentation: p.documentation ? { value: p.documentation } : undefined })),
+            })),
+            activeSignature: h.activeSignature,
+            activeParameter: h.activeParameter,
+          },
+          dispose() {},
+        };
+      },
+    });
+    monaco.languages.registerReferenceProvider(languageId, {
+      async provideReferences(model, pos) {
+        const pid = projectId(lang);
+        if (!pid || langOf(model) !== lang) return null;
+        const locs = await lsp<LspLocation[]>(lang, 'lsp_references', { projectId: pid, path: pathOf(model), line: pos.lineNumber, col: pos.column });
+        return (locs ?? []).filter(inProject).map((l) => ({ uri: monaco.Uri.from({ scheme: 'file', path: '/' + l.path }), range: rangeOf(l) }));
+      },
+    });
+    monaco.languages.registerRenameProvider(languageId, {
+      async provideRenameEdits(model, pos, newName) {
+        const pid = projectId(lang);
+        if (!pid || langOf(model) !== lang) return null;
+        const path = pathOf(model);
+        const res = await lsp<LspRenameResult>(lang, 'lsp_rename', { projectId: pid, path, line: pos.lineNumber, col: pos.column, newName });
+        if (!res || !res.files.length) return { edits: [], rejectReason: 'Nothing to rename here.' };
+        await applyElsewhere(res, path);
+        const mine = res.files.find((f) => f.path === path)?.edits ?? [];
+        return { edits: mine.map((e) => ({ resource: model.uri, textEdit: textEdit(e), versionId: undefined })) };
       },
     });
     monaco.languages.registerDefinitionProvider(languageId, {
