@@ -104,7 +104,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | log_recent | projectId? | LogLine[] (last 1000 Output panel lines, oldest first) |
 | settings_get | projectId? | SettingsSnapshot {app, project? (effective), projectSource?, fileKeys} |
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
-| lsp_sync | projectId, path, text | – (opens or updates a .py file in the Python language server; diagnostics follow as `lsp.diagnostics`) |
+| lsp_sync | projectId, path, text | – (opens or updates a Python or JS/TS file in its language server; diagnostics follow as `lsp.diagnostics`) |
 | lsp_close | projectId, path | – |
 | lsp_hover | projectId, path, line, col (1-based) | string? (markdown) |
 | lsp_definition | projectId, path, line, col | LspLocation[] {path, start, end} |
@@ -132,10 +132,19 @@ reason; `blocked`: veeria refused it, show `blockedReason`), `command.output`
 {threadId, runId, stream: stdout|stderr, chunk} (live output, not stored),
 `command.updated` {run} (running, rejected, done, failed, timed-out, cancelled;
 `exitCode`, `durationMs` and `outputTail`, the last 16 KB, when it ends), `lsp.diagnostics` {projectId, path,
-diagnostics: LspDiagnostic[]} (Python only, from Astral's `ty server`; found via
-`VEERIA_PY_LSP`, a `ty` bundled next to the app, then PATH: ty,
-basedpyright-langserver, pyright-langserver. With no server installed the lsp
-calls fail with "no Python language server found").
+diagnostics: LspDiagnostic[]}. One language server per project and language:
+Python (.py, .pyi) uses Astral's `ty server`, found via `VEERIA_PY_LSP`, a `ty`
+bundled next to the app, then PATH (ty, basedpyright-langserver,
+pyright-langserver). JS/TS (.ts .tsx .mts .cts .js .jsx .mjs .cjs, VEE-041) uses
+TypeScript 7's native `tsc --lsp --stdio`, found via `VEERIA_TS_LSP`, the
+project's own `node_modules/@typescript/typescript-<platform>/lib/tsc`, the copy
+shipped with the app (`typescript/lib/tsc` in its resources, fetched by
+`scripts/fetch-typescript.mjs`), the dev copy that script leaves in
+src-tauri/resources/typescript, then a `tsc` on PATH that is version 7 or later.
+TypeScript 7 only answers pull requests (`textDocument/diagnostic`), so the core
+pulls after each sync and re-checks other open files. The event is the same
+either way. With no server, the lsp calls fail with "no Python language server
+found" or "no TypeScript 7 language server found").
 
 Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's
