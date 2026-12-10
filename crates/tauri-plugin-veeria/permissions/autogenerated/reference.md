@@ -57,6 +57,10 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-lsp-signature-help`
 - `allow-lsp-references`
 - `allow-lsp-rename`
+- `allow-lsp-document-symbols`
+- `allow-lsp-format`
+- `allow-lsp-code-actions`
+- `allow-lsp-code-action-resolve`
 - `allow-command-answer`
 - `allow-command-cancel`
 - `allow-commands-list`
@@ -727,6 +731,58 @@ Denies the lsp_close command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-lsp-code-action-resolve`
+
+</td>
+<td>
+
+Enables the lsp_code_action_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-code-action-resolve`
+
+</td>
+<td>
+
+Denies the lsp_code_action_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-code-actions`
+
+</td>
+<td>
+
+Enables the lsp_code_actions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-code-actions`
+
+</td>
+<td>
+
+Denies the lsp_code_actions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-lsp-completion`
 
 </td>
@@ -798,6 +854,58 @@ Enables the lsp_definition command without any pre-configured scope.
 <td>
 
 Denies the lsp_definition command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-document-symbols`
+
+</td>
+<td>
+
+Enables the lsp_document_symbols command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-document-symbols`
+
+</td>
+<td>
+
+Denies the lsp_document_symbols command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-format`
+
+</td>
+<td>
+
+Enables the lsp_format command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-format`
+
+</td>
+<td>
+
+Denies the lsp_format command without any pre-configured scope.
 
 </td>
 </tr>
