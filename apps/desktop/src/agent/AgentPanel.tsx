@@ -22,7 +22,7 @@ export function AgentPanel() {
   });
 
   return (
-    <section className="vx-agent" style={{ width }}>
+    <aside className="vx-agent" style={{ width }} aria-label="veeria">
       <Resizer />
       <header className="vx-agent-head">
         <Lumi mood={thread.mood} />
@@ -44,7 +44,7 @@ export function AgentPanel() {
       </div>
       <Tip />
       <Composer />
-    </section>
+    </aside>
   );
 }
 
