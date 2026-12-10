@@ -25,7 +25,12 @@ export function TourNote({ stop, index, total }: { stop: WalkStop; index: number
             <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }}><Icon name="chev" size={12} /></span> Back
           </button>
           {last ? (
-            <button className="btn sm primary" onClick={() => st().endTour()}><Icon name="check" size={12} /> Finish</button>
+            <>
+              <button className="btn sm primary" onClick={() => st().endTour()}><Icon name="check" size={12} /> Finish</button>
+              <button className="btn sm" onClick={() => { const w = st().tour?.walk; if (w) void st().quizTour(w.id); }} title="Finish, then answer a few questions about what you just read">
+                <Icon name="ask" size={12} /> Check my understanding
+              </button>
+            </>
           ) : (
             <button className="btn sm primary" onClick={() => st().tourGo(index + 1)} title={shortcutOf('tour.next') ? `Next (${shortcutOf('tour.next')})` : 'Next'}>
               Next <Icon name="chev" size={12} />

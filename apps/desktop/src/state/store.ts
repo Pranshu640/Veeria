@@ -18,7 +18,7 @@ export type FeedItem =
   | { kind: 'step'; id: string; stepId: string }
   | { kind: 'check'; id: string; result: CheckResult }
   | { kind: 'tour'; id: string; walk: Walkthrough }
-  | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
+  | { kind: 'questions'; id: string; set: QuestionSet & { walkthroughId?: string }; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
@@ -165,6 +165,10 @@ export interface State {
   playWalkthrough(walk: Walkthrough, index?: number): void;
   tourGo(index: number): void;
   endTour(): void;
+  /** Walkthrough id whose end-of-tour questions are being written. */
+  quizzing: string | null;
+  /** Ends the tour and asks the core for a few questions about it (VEE-029 T5). */
+  quizTour(walkId: string): Promise<void>;
   answerClarify(feedId: string, answers: Record<string, string>): void;
   answerQuestions(setId: string, answers: Record<string, string>): void;
   skipQuestions(setId: string): void;
@@ -258,6 +262,7 @@ export const useStore = create<State>((set, get) => ({
   threadOrigin: 'new',
   loadingThread: false,
   tour: null,
+  quizzing: null,
   usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
@@ -651,6 +656,26 @@ export const useStore = create<State>((set, get) => ({
   },
   endTour() {
     set({ tour: null });
+  },
+  async quizTour(walkId) {
+    const p = get().project;
+    if (!p || get().quizzing) return;
+    set({ tour: null, quizzing: walkId });
+    try {
+      let threadId = get().threadId;
+      if (!threadId) {
+        threadId = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        set({ threadId, threadOrigin: 'new' });
+      }
+      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet & { walkthroughId?: string };
+      // questions.asked usually lands first; this covers a core that only returns the set.
+      set((s) => (s.feed.some((f) => f.kind === 'questions' && f.set.id === qs.id) ? {} : { feed: [...s.feed, { kind: 'questions', id: nid('q'), set: { walkthroughId: walkId, ...qs } }] }));
+    } catch (err) {
+      const old = /not found|unknown|command/i.test(String(err));
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: old ? 'This version of veeria can\'t write questions about a walkthrough yet.' : `Couldn't write questions about that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
+    } finally {
+      set({ quizzing: null });
+    }
   },
   async newThread() {
     const p = get().project;

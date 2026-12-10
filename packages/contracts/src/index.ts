@@ -14,6 +14,13 @@ import type {
 
 export type Id = string;
 
+/**
+ * Provisional until the core's ts-rs types land (VEE-029 T5, agreed with the engine thread):
+ * questions about a finished walkthrough. Returns a QuestionSet and emits questions.asked;
+ * grading goes through questions_answer as for plan questions. The set carries walkthroughId.
+ */
+export type WalkthroughQuiz = { walkthroughId: string; threadId: string };
+
 /** Calls from the UI to the core, invoked as "plugin:veeria|<key>" (crate tauri-plugin-veeria). */
 export interface ClientCalls {
   project_open: ProjectOpen;
@@ -59,6 +66,7 @@ export interface ClientCalls {
   walkthrough_create: WalkthroughCreate;
   walkthrough_list: WalkthroughList;
   walkthrough_get: WalkthroughGet;
+  walkthrough_quiz: WalkthroughQuiz;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';
