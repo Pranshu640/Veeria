@@ -1,5 +1,6 @@
-//! A small LSP client for the Python language server (ty, or basedpyright /
-//! pyright as fallbacks), run by the core over stdio and bridged to the UI.
+//! A small LSP client run by the core over stdio and bridged to the UI: ty (or
+//! basedpyright / pyright) for Python, TypeScript 7's native `tsc --lsp` for
+//! JS/TS (VEE-041).
 //! veeria positions are 1-based lines and columns (Monaco's); LSP's are 0-based.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -7,13 +8,168 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
 use veeria_protocol::{LspDiagnostic, LspLocation, Severity, TextPos};
+
+/// Which language server a file goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LspLang {
+    Python,
+    TypeScript,
+}
+
+impl LspLang {
+    pub fn of(path: &str) -> Option<LspLang> {
+        let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+        match ext.as_str() {
+            "py" | "pyi" => Some(LspLang::Python),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => {
+                Some(LspLang::TypeScript)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            LspLang::Python => "Python",
+            LspLang::TypeScript => "TypeScript",
+        }
+    }
+}
+
+/// The LSP `languageId` for a file.
+pub fn language_id(path: &str) -> &'static str {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        _ => "python",
+    }
+}
+
+/// npm's platform name for this machine, as in `@typescript/typescript-<platform>`.
+fn npm_platform() -> Option<String> {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        _ => return None,
+    };
+    Some(format!("{os}-{arch}"))
+}
+
+fn tsc_name() -> &'static str {
+    if cfg!(windows) {
+        "tsc.exe"
+    } else {
+        "tsc"
+    }
+}
+
+/// True when `program --version` says TypeScript 7 or later (the native build with `--lsp`).
+fn is_native_tsc(program: &Path) -> bool {
+    std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|v| {
+            v.trim()
+                .strip_prefix("Version ")
+                .and_then(|v| v.split('.').next())
+                .and_then(|m| m.parse::<u32>().ok())
+        })
+        .is_some_and(|major| major >= 7)
+}
+
+/// Finds TypeScript 7's native compiler for `tsc --lsp --stdio`: `VEERIA_TS_LSP`, the
+/// project's own `node_modules/@typescript/typescript-<platform>` (so the version
+/// matches the project), the copy shipped with the app, a dev-fetched copy in debug
+/// builds, then a `tsc` on PATH that is version 7 or later.
+pub fn find_typescript_server(root: &Path) -> Option<ServerCmd> {
+    let cmd = |p: PathBuf| ServerCmd {
+        program: p,
+        args: vec!["--lsp".into(), "--stdio".into()],
+        name: "tsc".into(),
+    };
+    if let Some(p) = std::env::var_os("VEERIA_TS_LSP").map(PathBuf::from) {
+        if p.is_file() {
+            return Some(cmd(p));
+        }
+    }
+    let mut candidates: Vec<PathBuf> = vec![];
+    if let Some(plat) = npm_platform() {
+        candidates.push(
+            root.join("node_modules/@typescript")
+                .join(format!("typescript-{plat}"))
+                .join("lib")
+                .join(tsc_name()),
+        );
+    }
+    for dir in shipped_dirs() {
+        candidates.push(dir.join("typescript/lib").join(tsc_name()));
+    }
+    if cfg!(debug_assertions) {
+        candidates.push(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/desktop/src-tauri/resources/typescript/lib")
+                .join(tsc_name()),
+        );
+    }
+    for p in candidates {
+        if p.is_file() && is_native_tsc(&p) {
+            return Some(cmd(p));
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join(tsc_name());
+        if p.is_file() && is_native_tsc(&p) {
+            return Some(cmd(p));
+        }
+    }
+    None
+}
+
+/// Where a packaged app keeps its resources: next to the binary (Windows, dev),
+/// `../Resources` (macOS .app) and `../lib/veeria` (Linux packages).
+fn shipped_dirs() -> Vec<PathBuf> {
+    let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    else {
+        return vec![];
+    };
+    vec![
+        exe_dir.clone(),
+        exe_dir.join("../Resources"),
+        exe_dir.join("../lib/veeria"),
+    ]
+}
+
+/// The server for a file's language.
+pub fn find_server(lang: LspLang, root: &Path) -> Option<ServerCmd> {
+    match lang {
+        LspLang::Python => find_python_server(),
+        LspLang::TypeScript => find_typescript_server(root),
+    }
+}
 
 /// How the Python server is started: binary plus arguments.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +228,11 @@ pub fn find_python_server() -> Option<ServerCmd> {
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type OnDiagnostics = Arc<dyn Fn(String, Vec<LspDiagnostic>) + Send + Sync>;
+
+/// The most other open files re-checked after a change when the server says
+/// diagnostics depend on other files (pull mode).
+const PULL_OTHERS: usize = 10;
 
 /// One running language server for one project.
 pub struct LspClient {
@@ -81,6 +242,11 @@ pub struct LspClient {
     pending: Pending,
     next_id: AtomicU64,
     versions: Mutex<HashMap<String, i64>>,
+    on_diagnostics: OnDiagnostics,
+    /// The server wants `textDocument/diagnostic` requests (pull) instead of, or as
+    /// well as, pushing `publishDiagnostics`. TypeScript 7 only pulls.
+    pull: AtomicBool,
+    inter_file: AtomicBool,
     _child: Child,
 }
 
@@ -92,6 +258,7 @@ impl LspClient {
         root: &Path,
         on_diagnostics: impl Fn(String, Vec<LspDiagnostic>) + Send + Sync + 'static,
     ) -> Result<Arc<LspClient>> {
+        let on_diagnostics: OnDiagnostics = Arc::new(on_diagnostics);
         let mut child = Command::new(&cmd.program)
             .args(&cmd.args)
             .current_dir(root)
@@ -111,10 +278,14 @@ impl LspClient {
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
             versions: Mutex::default(),
+            on_diagnostics: on_diagnostics.clone(),
+            pull: AtomicBool::new(false),
+            inter_file: AtomicBool::new(false),
             _child: child,
         });
         let root2 = root.to_path_buf();
         let weak = Arc::downgrade(&client);
+        let push = on_diagnostics.clone();
         tokio::spawn(async move {
             let mut rd = BufReader::new(stdout);
             while let Ok(Some(msg)) = read_message(&mut rd).await {
@@ -140,7 +311,7 @@ impl LspClient {
                                 .as_array()
                                 .map(|a| a.iter().map(to_diagnostic).collect())
                                 .unwrap_or_default();
-                            on_diagnostics(rel, diags);
+                            push(rel, diags);
                         }
                     }
                     // Server-to-client requests: answer so the server doesn't wait.
@@ -172,7 +343,7 @@ impl LspClient {
             }
         });
         let root_uri = uri_for(root);
-        client
+        let init = client
             .request(
                 "initialize",
                 json!({
@@ -184,7 +355,8 @@ impl LspClient {
                             "synchronization": { "didSave": false },
                             "hover": { "contentFormat": ["markdown", "plaintext"] },
                             "definition": { "linkSupport": false },
-                            "publishDiagnostics": { "relatedInformation": false }
+                            "publishDiagnostics": { "relatedInformation": false },
+                            "diagnostic": { "dynamicRegistration": false, "relatedDocumentSupport": false }
                         },
                         "workspace": { "configuration": true, "workspaceFolders": true },
                         "general": { "positionEncodings": ["utf-16"] }
@@ -192,6 +364,14 @@ impl LspClient {
                 }),
             )
             .await?;
+        let provider = &init["capabilities"]["diagnosticProvider"];
+        if provider.is_object() {
+            client.pull.store(true, Ordering::Relaxed);
+            client.inter_file.store(
+                provider["interFileDependencies"].as_bool().unwrap_or(false),
+                Ordering::Relaxed,
+            );
+        }
         client.notify("initialized", json!({})).await?;
         Ok(client)
     }
@@ -233,7 +413,7 @@ impl LspClient {
     }
 
     /// Opens or replaces a document's whole text (full sync).
-    pub async fn set_text(&self, rel: &str, text: &str) -> Result<()> {
+    pub async fn set_text(self: &Arc<Self>, rel: &str, text: &str) -> Result<()> {
         let uri = self.doc_uri(rel);
         let version = {
             let mut v = self.versions.lock().unwrap();
@@ -244,16 +424,59 @@ impl LspClient {
         if version == 1 {
             self.notify(
                 "textDocument/didOpen",
-                json!({ "textDocument": { "uri": uri, "languageId": "python", "version": version, "text": text } }),
+                json!({ "textDocument": { "uri": uri, "languageId": language_id(rel), "version": version, "text": text } }),
             )
-            .await
+            .await?;
         } else {
             self.notify(
                 "textDocument/didChange",
                 json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
             )
-            .await
+            .await?;
         }
+        if self.pull.load(Ordering::Relaxed) {
+            self.schedule_pull(rel, version);
+        }
+        Ok(())
+    }
+
+    /// Pull mode: asks for the file's diagnostics a moment after the change (dropped if
+    /// another change came in meanwhile), then re-checks other open files when the
+    /// server says diagnostics cross files. Results go to `on_diagnostics` like pushed ones.
+    fn schedule_pull(self: &Arc<Self>, rel: &str, version: i64) {
+        let me = Arc::downgrade(self);
+        let rel = rel.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let Some(c) = me.upgrade() else { return };
+            if c.versions.lock().unwrap().get(&rel) != Some(&version) {
+                return;
+            }
+            let mut files = vec![rel.clone()];
+            if c.inter_file.load(Ordering::Relaxed) {
+                let v = c.versions.lock().unwrap();
+                files.extend(v.keys().filter(|k| **k != rel).take(PULL_OTHERS).cloned());
+            }
+            for f in files {
+                if let Ok(d) = c.pull_diagnostics(&f).await {
+                    (c.on_diagnostics)(f, d);
+                }
+            }
+        });
+    }
+
+    /// `textDocument/diagnostic` for one open file.
+    pub async fn pull_diagnostics(&self, rel: &str) -> Result<Vec<LspDiagnostic>> {
+        let r = self
+            .request(
+                "textDocument/diagnostic",
+                json!({ "textDocument": { "uri": self.doc_uri(rel) } }),
+            )
+            .await?;
+        Ok(r["items"]
+            .as_array()
+            .map(|a| a.iter().map(to_diagnostic).collect())
+            .unwrap_or_default())
     }
 
     pub async fn close(&self, rel: &str) -> Result<()> {
@@ -449,6 +672,79 @@ mod tests {
             "```python\ndef f()\n```"
         );
         assert_eq!(hover_text(&json!(["a", "b"])).unwrap(), "a\n\nb");
+    }
+
+    #[test]
+    fn routes_files_by_language() {
+        assert_eq!(LspLang::of("a/b.py"), Some(LspLang::Python));
+        assert_eq!(LspLang::of("x.TSX"), Some(LspLang::TypeScript));
+        assert_eq!(LspLang::of("x.mjs"), Some(LspLang::TypeScript));
+        assert_eq!(LspLang::of("README.md"), None);
+        assert_eq!(LspLang::of("Makefile"), None);
+        assert_eq!(language_id("a.tsx"), "typescriptreact");
+        assert_eq!(language_id("a.cjs"), "javascript");
+        assert_eq!(language_id("a.py"), "python");
+    }
+
+    /// Runs against TypeScript 7's native server when one is found (VEERIA_TS_LSP etc.).
+    #[tokio::test]
+    async fn typescript_server_diagnostics_hover_definition() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        let Some(cmd) = find_typescript_server(&root) else {
+            eprintln!("no TypeScript 7 language server found; skipping");
+            return;
+        };
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"target":"es2022","module":"nodenext"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("lib.ts"),
+            "export function total(n: number): number {\n  return n * 2;\n}\n",
+        )
+        .unwrap();
+        let main = "import { total } from \"./lib.js\";\n\nconst x: number = total(2);\nconst y: number = \"oops\";\nexport { x, y };\n";
+        std::fs::write(root.join("main.ts"), main).unwrap();
+        type Seen = Arc<Mutex<Vec<(String, Vec<LspDiagnostic>)>>>;
+        let got: Seen = Arc::default();
+        let g2 = got.clone();
+        let c = LspClient::start(&cmd, &root, move |p, d| g2.lock().unwrap().push((p, d)))
+            .await
+            .unwrap();
+        c.set_text("main.ts", main).await.unwrap();
+        // `total` on line 3, column 20.
+        let defs = c.definition("main.ts", 3, 20).await.unwrap();
+        assert!(
+            defs.iter().any(|l| l.path == "lib.ts" && l.start.line == 1),
+            "{defs:?}"
+        );
+        let h = c.hover("main.ts", 3, 20).await.unwrap().unwrap_or_default();
+        assert!(h.contains("total") && h.contains("number"), "{h}");
+        for _ in 0..100 {
+            if got
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(p, d)| p == "main.ts" && !d.is_empty())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let all = got.lock().unwrap().clone();
+        let diags: Vec<_> = all
+            .iter()
+            .filter(|(p, _)| p == "main.ts")
+            .flat_map(|(_, d)| d.clone())
+            .collect();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.start.line == 4 && d.severity == Severity::Error),
+            "{all:?}"
+        );
     }
 
     /// Runs against a real server when one is installed (ty or basedpyright).
