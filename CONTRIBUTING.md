@@ -91,20 +91,27 @@ ticket ends in a real pull request.
    - engine: `cargo test --workspace` and `cargo clippy --workspace`
    - ui: `pnpm typecheck` and `pnpm build`
 3. Record commits: `node scripts/tickets.mjs log VEE-015`, paste the hashes next to
-   each task, set `status: done`, add a Log line. Commit as `VEE-015: record commits`.
+   each task, set `status: review`, add a Log line. Commit as `VEE-015: record commits`.
 4. Bring the branch up to date if main moved: `git fetch && git merge origin/main`
    (a merge, so no hashes change and nothing needs a force-push).
-5. Open the PR against `main`:
+5. Push the branch, then open the PR against `main`:
+   - Push: `git push origin ticket/VEE-015-local-database`, so the record and merge
+     commits are on GitHub.
    - Title: `VEE-015: veeria-owned local database`
    - Body: the template in `.github/pull_request_template.md` (ticket link, summary,
      tasks, how it was tested, follow-ups).
    - Assignee: `Pranshu640`.
-6. Merge with **"Create a merge commit"** (API: `merge_method=merge`). Never squash or
-   rebase-merge: the per-task commits are the history we keep. Pranshu's standing
-   order is that threads work on their own, so the thread that opened the PR merges
-   it once checks pass, unless Pranshu has asked to review that one first.
-7. After the merge, on main: `node scripts/tickets.mjs index`, commit
-   `tickets: update index`, push. Leave the branch in place; it is the record.
+   - Keep the PR green: fix CI and answer review comments on the branch. Start the
+     next ticket meanwhile, branching off this one if it depends on it.
+6. **Pranshu reviews and merges every PR** (decided 2026-12-10). Threads never merge
+   their own or each other's PRs. Pranshu merges with **"Create a merge commit"**;
+   never squash or rebase-merge, because the per-task commits are the history we keep.
+7. After Pranshu merges, the thread that opened the PR updates main:
+   `git checkout main && git pull --ff-only`, set the ticket's `status: done` with a
+   Log line, run `node scripts/tickets.mjs index`, commit
+   `VEE-015: mark done, update index`, and push. If the push is rejected because
+   main moved, pull again, regenerate the index, and push. Leave the branch in place;
+   it is the record.
 
 `git log --first-parent main` reads like a list of merged PRs.
 
@@ -129,7 +136,7 @@ Co-authored-by: Pranshu <178651419+Pranshu640@users.noreply.github.com>
   anyone regenerates on main.
 - New work that has no ticket gets one first. Small fixes found mid-ticket can ride on
   the current ticket as an extra task (`T8 (added)`).
-- Nothing goes straight to main except the index update after a merge. Never
+- Nothing goes straight to main except the post-merge status and index update. Never
   force-push main or another thread's branch. Never rewrite pushed history.
 
 ## 6. Rollback

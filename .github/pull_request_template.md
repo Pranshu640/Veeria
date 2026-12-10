@@ -1,6 +1,6 @@
 <!-- Title: VEE-NNN: ticket title -->
 
-**Ticket:** [VEE-NNN](../blob/main/docs/tickets/VEE-NNN-slug.md)
+**Ticket:** [VEE-NNN](https://github.com/Pranshu640/veeria/blob/ticket/VEE-NNN-slug/docs/tickets/VEE-NNN-slug.md) (link to the ticket branch, so it opens before merge)
 
 ## Summary
 
@@ -21,4 +21,4 @@ What changed and why, in two to four lines.
 
 Tickets this opens or unblocks.
 
-<!-- Merge with "Create a merge commit". Never squash. -->
+<!-- Pranshu merges with "Create a merge commit". Never squash. -->
