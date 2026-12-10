@@ -402,6 +402,76 @@ async fn lsp_definition(
 }
 
 #[tauri::command]
+async fn lsp_completion(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<LspCompletionList> {
+    engine
+        .lsp_completion(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_signature_help(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Option<LspSignatureHelp>> {
+    engine
+        .lsp_signature_help(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_references(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Vec<LspLocation>> {
+    engine
+        .lsp_references(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_completion_resolve(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    resolve: String,
+) -> Res<LspCompletion> {
+    engine
+        .lsp_completion_resolve(&project_id, &path, &resolve)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_rename(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+    new_name: String,
+) -> Res<LspRenameResult> {
+    engine
+        .lsp_rename(&project_id, &path, line, col, &new_name)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -489,6 +559,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             lsp_close,
             lsp_hover,
             lsp_definition,
+            lsp_completion,
+            lsp_completion_resolve,
+            lsp_signature_help,
+            lsp_references,
+            lsp_rename,
             models_list,
             models_set_key,
             models_keys,
