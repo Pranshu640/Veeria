@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { savedWalks, forgetWalk } from '../walkthrough/saved';
+import type { Walkthrough } from '@veeria/contracts';
+import { listWalks, forgetWalk } from '../walkthrough/saved';
 import { useStore } from '../state/store';
 import { useOwnership, score, levelOf } from './ownership';
 import { LEARN_TAB } from './CodeMap';
@@ -12,13 +13,15 @@ export function LearnPanel() {
   const tree = useStore((s) => s.tree);
   const [open, setOpen] = useState<string | null>(null);
   const root = useStore((s) => s.project?.rootPath);
-  const [walks, setWalks] = useState(() => (root ? savedWalks(root) : []));
+  const projectId = useStore((s) => s.project?.id);
+  const core = useStore((s) => s.core);
+  const [walks, setWalks] = useState<Walkthrough[]>([]);
   useEffect(() => {
-    const on = () => setWalks(root ? savedWalks(root) : []);
+    const on = () => { if (root && projectId) void listWalks(core, projectId, root).then(setWalks); else setWalks([]); };
     on();
     window.addEventListener('veeria:walks-changed', on);
     return () => window.removeEventListener('veeria:walks-changed', on);
-  }, [root]);
+  }, [root, projectId, core]);
   const rows = useMemo(() => Object.entries(own).filter(([p]) => tree.includes(p)).sort((a, b) => score(b[1]) - score(a[1]) || b[1].at - a[1].at), [own, tree]);
   const code = tree.filter((p) => /\.(ts|tsx|js|jsx|mjs|cjs|py)$/.test(p) && !p.includes('node_modules/')).length;
   const avg = code ? Math.round(rows.reduce((a, [, f]) => a + score(f), 0) / code) : 0;
@@ -68,7 +71,7 @@ export function LearnPanel() {
               <span className="vx-learn-name">{w.title}</span>
               <span className="mono muted">{w.stops.length}</span>
             </button>
-            <button className="btn ghost icon xs vx-learn-walk-x" aria-label={`Remove ${w.title}`} title="Remove" onClick={() => root && forgetWalk(root, w.id)}><Icon name="x" size={12} /></button>
+            {!core && <button className="btn ghost icon xs vx-learn-walk-x" aria-label={`Remove ${w.title}`} title="Remove" onClick={() => root && forgetWalk(root, w.id)}><Icon name="x" size={12} /></button>}
           </div>
         ))}
       </div>

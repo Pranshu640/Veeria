@@ -275,7 +275,7 @@ export const useStore = create<State>((set, get) => ({
       try {
         const list = (await call('threads_list', { projectId: p.id })) as ThreadSummary[];
         const last = list[0];
-        if (last && last.title === 'New thread' && last.updatedAt <= last.createdAt && last.status === 'idle') reuse = last.id;
+        if (last && last.status === 'idle' && (last.messageCount === 0 || (last.title === 'New thread' && last.updatedAt <= last.createdAt))) reuse = last.id;
       } catch { /* an older core: make a new one */ }
       const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string }).id;
       set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: get().thread.mode } });
@@ -599,20 +599,22 @@ export const useStore = create<State>((set, get) => ({
     let walk: Walkthrough;
     set((s) => ({ feed: [...s.feed, { kind: 'user', id: nid('u'), text: `Walk me through ${t}` }], thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(`Walk through ${t}`) } : s.thread }));
     try {
-      walk = (await call('walkthrough_start', { projectId: p.id, target: t })) as Walkthrough;
+      // The core answers at once with the stops; notes follow in walkthrough.updated.
+      walk = (await call('walkthrough_create', { projectId: p.id, entry: t, title: null })) as Walkthrough;
     } catch (err) {
-      // A core without walkthroughs yet: lumi explains it in the thread instead.
+      // A core without walkthroughs: veeria explains it in the thread instead.
       const threadId = get().threadId;
       if (/not found|unknown|command/i.test(String(err)) && threadId) {
         void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode });
-      } else set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't build that walkthrough. ${String(err)}`, done: true }] }));
+      } else set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't build that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
       return;
     }
     if (!walk.stops.length) {
-      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: `I found nothing to walk through for "${t}". Try a route like GET /tasks, a file or a function name.`, done: true }] }));
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: `I found nothing to walk through for "${t}". Try a route like GET /tasks, a function name or a file.`, done: true }] }));
       return;
     }
-    saveWalk(p.rootPath, walk);
+    if (!get().core) saveWalk(p.rootPath, walk);
+    window.dispatchEvent(new Event('veeria:walks-changed'));
     get().playWalkthrough(walk);
   },
   playWalkthrough(walk, index = 0) {
@@ -947,6 +949,16 @@ function reduce(ev: ServerEvent) {
     case 'check.result':
       set({ feed: [...s.feed, { kind: 'check', id: nid('k'), result: ev.result }] });
       break;
+    case 'walkthrough.updated': {
+      const w = ev.walkthrough;
+      set({
+        tour: s.tour && s.tour.walk.id === w.id ? { ...s.tour, walk: w } : s.tour,
+        feed: s.feed.map((f) => (f.kind === 'tour' && f.walk.id === w.id ? { ...f, walk: w } : f)),
+      });
+      if (!s.core && s.project) saveWalk(s.project.rootPath, w);
+      if (w.notesReady) window.dispatchEvent(new Event('veeria:walks-changed'));
+      break;
+    }
     case 'usage.updated':
       if (!replaying) set({ usage: ev.usage });
       break;

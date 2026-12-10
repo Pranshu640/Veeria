@@ -210,9 +210,9 @@ function TourLayer({ editor }: { editor: Editor }) {
   const tour = useStore((s) => s.tour)!;
   const stop = tour.walk.stops[tour.index];
   const deco = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
-  const lines = editor.getModel()?.getLineCount() ?? stop.endLine;
-  const start = Math.min(stop.line, lines);
-  const end = Math.max(start, Math.min(stop.endLine, lines));
+  const lines = editor.getModel()?.getLineCount() ?? stop.lines.end;
+  const start = Math.min(stop.lines.start, lines);
+  const end = Math.max(start, Math.min(stop.lines.end, lines));
 
   useEffect(() => {
     deco.current ??= editor.createDecorationsCollection();
