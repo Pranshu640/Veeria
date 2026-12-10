@@ -155,7 +155,12 @@ impl Gate {
         let props = self
             .proposals
             .values()
-            .filter(|p| self.step_plan.get(&p.step.id).map(|x| x == plan_id).unwrap_or(false))
+            .filter(|p| {
+                self.step_plan
+                    .get(&p.step.id)
+                    .map(|x| x == plan_id)
+                    .unwrap_or(false)
+            })
             .map(|p| crate::store::StoredProposal {
                 step: p.step.clone(),
                 before: p.before.clone(),

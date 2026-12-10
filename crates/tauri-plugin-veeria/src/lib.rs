@@ -31,17 +31,31 @@ async fn project_open(engine: State<'_, Engine>, root_path: String) -> Res<Proje
 }
 
 #[tauri::command]
-async fn project_settings_update(engine: State<'_, Engine>, project_id: String, settings: ProjectSettings) -> Res<ProjectSettings> {
+async fn project_settings_update(
+    engine: State<'_, Engine>,
+    project_id: String,
+    settings: ProjectSettings,
+) -> Res<ProjectSettings> {
     engine.update_settings(&project_id, settings).map_err(e)
 }
 
 #[tauri::command]
-async fn thread_create(engine: State<'_, Engine>, project_id: String, title: Option<String>, mode: ThreadMode) -> Res<Thread> {
+async fn thread_create(
+    engine: State<'_, Engine>,
+    project_id: String,
+    title: Option<String>,
+    mode: ThreadMode,
+) -> Res<Thread> {
     engine.create_thread(&project_id, title, mode).map_err(e)
 }
 
 #[tauri::command]
-async fn thread_send(engine: State<'_, Engine>, thread_id: String, text: String, mode: ThreadMode) -> Res<()> {
+async fn thread_send(
+    engine: State<'_, Engine>,
+    thread_id: String,
+    text: String,
+    mode: ThreadMode,
+) -> Res<()> {
     engine.send(&thread_id, &text, mode).await.map_err(e)
 }
 
@@ -51,12 +65,21 @@ async fn thread_cancel(engine: State<'_, Engine>, thread_id: String) -> Res<()> 
 }
 
 #[tauri::command]
-async fn clarify_answer(engine: State<'_, Engine>, thread_id: String, answers: BTreeMap<String, String>) -> Res<()> {
+async fn clarify_answer(
+    engine: State<'_, Engine>,
+    thread_id: String,
+    answers: BTreeMap<String, String>,
+) -> Res<()> {
     engine.clarify_answer(&thread_id, answers).map_err(e)
 }
 
 #[tauri::command]
-async fn plan_update(engine: State<'_, Engine>, plan_id: String, steps: Vec<Step>, comment: Option<String>) -> Res<Plan> {
+async fn plan_update(
+    engine: State<'_, Engine>,
+    plan_id: String,
+    steps: Vec<Step>,
+    comment: Option<String>,
+) -> Res<Plan> {
     engine.plan_update(&plan_id, steps, comment).map_err(e)
 }
 
@@ -66,12 +89,24 @@ async fn plan_approve(engine: State<'_, Engine>, plan_id: String) -> Res<Plan> {
 }
 
 #[tauri::command]
-async fn hunk_decide(engine: State<'_, Engine>, hunk_id: String, decision: HunkDecision, user_text: Option<String>, reason: Option<String>) -> Res<Hunk> {
-    engine.hunk_decide(&hunk_id, decision, user_text, reason).map_err(e)
+async fn hunk_decide(
+    engine: State<'_, Engine>,
+    hunk_id: String,
+    decision: HunkDecision,
+    user_text: Option<String>,
+    reason: Option<String>,
+) -> Res<Hunk> {
+    engine
+        .hunk_decide(&hunk_id, decision, user_text, reason)
+        .map_err(e)
 }
 
 #[tauri::command]
-async fn hunk_confirm_symbol(engine: State<'_, Engine>, step_id: String, symbol: String) -> Res<Vec<Hunk>> {
+async fn hunk_confirm_symbol(
+    engine: State<'_, Engine>,
+    step_id: String,
+    symbol: String,
+) -> Res<Vec<Hunk>> {
     engine.hunk_confirm_symbol(&step_id, &symbol).map_err(e)
 }
 
@@ -101,7 +136,11 @@ async fn step_set_mode(engine: State<'_, Engine>, step_id: String, mode: ThreadM
 }
 
 #[tauri::command]
-async fn coach_submit(engine: State<'_, Engine>, step_id: String, text: String) -> Res<CoachFeedback> {
+async fn coach_submit(
+    engine: State<'_, Engine>,
+    step_id: String,
+    text: String,
+) -> Res<CoachFeedback> {
     engine.coach_submit(&step_id, &text).await.map_err(e)
 }
 
@@ -111,7 +150,11 @@ async fn coach_handoff(engine: State<'_, Engine>, step_id: String) -> Res<()> {
 }
 
 #[tauri::command]
-async fn questions_answer(engine: State<'_, Engine>, set_id: String, answers: BTreeMap<String, String>) -> Res<Vec<AnswerFeedback>> {
+async fn questions_answer(
+    engine: State<'_, Engine>,
+    set_id: String,
+    answers: BTreeMap<String, String>,
+) -> Res<Vec<AnswerFeedback>> {
     engine.questions_answer(&set_id, answers).await.map_err(e)
 }
 
@@ -152,7 +195,9 @@ async fn fs_rename(engine: State<'_, Engine>, from: String, to: String) -> Res<(
 
 #[tauri::command]
 async fn fs_delete(engine: State<'_, Engine>, path: String, permanent: Option<bool>) -> Res<()> {
-    engine.fs_delete(&path, permanent.unwrap_or(false)).map_err(e)
+    engine
+        .fs_delete(&path, permanent.unwrap_or(false))
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -201,7 +246,10 @@ async fn usage_summary(engine: State<'_, Engine>, days: Option<u32>) -> Res<Vec<
 }
 
 #[tauri::command]
-async fn settings_get(engine: State<'_, Engine>, project_id: Option<String>) -> Res<SettingsSnapshot> {
+async fn settings_get(
+    engine: State<'_, Engine>,
+    project_id: Option<String>,
+) -> Res<SettingsSnapshot> {
     engine.settings_get(project_id.as_deref()).map_err(e)
 }
 
@@ -212,7 +260,9 @@ async fn settings_update(
     app: Option<AppSettings>,
     project: Option<ProjectSettings>,
 ) -> Res<SettingsSnapshot> {
-    engine.settings_update(project_id.as_deref(), app, project).map_err(e)
+    engine
+        .settings_update(project_id.as_deref(), app, project)
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -227,7 +277,9 @@ async fn walkthrough_create(
     entry: String,
     title: Option<String>,
 ) -> Res<Walkthrough> {
-    engine.walkthrough_create(&project_id, &entry, title).map_err(e)
+    engine
+        .walkthrough_create(&project_id, &entry, title)
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -241,7 +293,12 @@ async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> R
 }
 
 #[tauri::command]
-async fn command_answer(engine: State<'_, Engine>, run_id: String, approve: bool, note: Option<String>) -> Res<()> {
+async fn command_answer(
+    engine: State<'_, Engine>,
+    run_id: String,
+    approve: bool,
+    note: Option<String>,
+) -> Res<()> {
     engine.command_answer(&run_id, approve, note).map_err(e)
 }
 
@@ -256,7 +313,10 @@ async fn commands_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<
 }
 
 #[tauri::command]
-async fn checkpoints_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<CheckpointInfo>> {
+async fn checkpoints_list(
+    engine: State<'_, Engine>,
+    thread_id: String,
+) -> Res<Vec<CheckpointInfo>> {
     engine.checkpoints_list(&thread_id).map_err(e)
 }
 
@@ -271,7 +331,12 @@ async fn checkpoint_undo_rewind(engine: State<'_, Engine>, step_id: String) -> R
 }
 
 #[tauri::command]
-async fn lsp_sync(engine: State<'_, Engine>, project_id: String, path: String, text: String) -> Res<()> {
+async fn lsp_sync(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    text: String,
+) -> Res<()> {
     engine.lsp_sync(&project_id, &path, &text).await.map_err(e)
 }
 
@@ -281,13 +346,31 @@ async fn lsp_close(engine: State<'_, Engine>, project_id: String, path: String) 
 }
 
 #[tauri::command]
-async fn lsp_hover(engine: State<'_, Engine>, project_id: String, path: String, line: u32, col: u32) -> Res<Option<String>> {
-    engine.lsp_hover(&project_id, &path, line, col).await.map_err(e)
+async fn lsp_hover(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Option<String>> {
+    engine
+        .lsp_hover(&project_id, &path, line, col)
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
-async fn lsp_definition(engine: State<'_, Engine>, project_id: String, path: String, line: u32, col: u32) -> Res<Vec<LspLocation>> {
-    engine.lsp_definition(&project_id, &path, line, col).await.map_err(e)
+async fn lsp_definition(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Vec<LspLocation>> {
+    engine
+        .lsp_definition(&project_id, &path, line, col)
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -301,8 +384,16 @@ async fn models_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<M
 }
 
 #[tauri::command]
-async fn models_set_key(engine: State<'_, Engine>, project_id: String, provider: String, key: String) -> Res<()> {
-    engine.models_set_key(&project_id, &provider, &key).await.map_err(e)
+async fn models_set_key(
+    engine: State<'_, Engine>,
+    project_id: String,
+    provider: String,
+    key: String,
+) -> Res<()> {
+    engine
+        .models_set_key(&project_id, &provider, &key)
+        .await
+        .map_err(e)
 }
 
 /// Initialises the plugin: starts the engine and forwards its events to the webview.
@@ -362,8 +453,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         ])
         .setup(|app, _api| {
             let data_dir = app.path().app_data_dir()?.join("engine");
-            let engine = tauri::async_runtime::block_on(Engine::start(EngineConfig { data_dir, opencode_bin: None }))
-                .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+            let engine = tauri::async_runtime::block_on(Engine::start(EngineConfig {
+                data_dir,
+                opencode_bin: None,
+            }))
+            .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
             let mut rx = engine.subscribe();
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
