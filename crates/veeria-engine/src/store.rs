@@ -700,14 +700,18 @@ mod tests {
         };
         s.upsert_project(&p, 1).unwrap();
         assert_eq!(s.project_settings("proj_1").unwrap(), None);
-        let mut ps = ProjectSettings::default();
-        ps.review_everything = true;
+        let ps = ProjectSettings {
+            review_everything: true,
+            ..Default::default()
+        };
         s.set_project_settings("proj_1", &ps).unwrap();
         s.upsert_project(&p, 2).unwrap();
         assert_eq!(s.project_settings("proj_1").unwrap(), Some(ps));
         assert_eq!(s.app_settings().unwrap(), AppSettings::default());
-        let mut a = AppSettings::default();
-        a.minimap = true;
+        let a = AppSettings {
+            minimap: true,
+            ..Default::default()
+        };
         s.set_app_settings(&a).unwrap();
         assert!(s.app_settings().unwrap().minimap);
         assert_eq!(s.recent_projects(10).unwrap()[0].name, "shop");

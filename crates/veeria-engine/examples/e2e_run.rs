@@ -60,7 +60,18 @@ async fn main() -> anyhow::Result<()> {
             Ok(Ok(ev)) => ev,
             _ => anyhow::bail!("no event for 150 s"),
         };
+        if std::env::var("VEERIA_E2E_VERBOSE").is_ok() {
+            let j = serde_json::to_string(&ev).unwrap_or_default();
+            eprintln!(
+                "[{:>4.0}s] {}",
+                started.elapsed().as_secs_f32(),
+                &j[..j.len().min(200)]
+            );
+        }
         match ev {
+            ServerEvent::AgentTool { activity, .. } if activity.state != ToolState::Run => {
+                println!("  · {} ({:?})", activity.label, activity.state)
+            }
             ServerEvent::CommandRequested { run } => {
                 println!(
                     "COMMAND {:?}: `{}` in '{}' because: {}",
@@ -91,7 +102,10 @@ async fn main() -> anyhow::Result<()> {
                 text.push_str(&t);
                 if done == Some(true) {
                     println!("veeria: {}\n", text.trim());
-                    break;
+                    if !text.trim().is_empty() {
+                        break;
+                    }
+                    text.clear();
                 }
             }
             _ => {}

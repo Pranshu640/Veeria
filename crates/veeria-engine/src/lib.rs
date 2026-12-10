@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod checks;
+pub mod commands;
 pub mod engine;
 pub mod gate;
 pub mod graph;

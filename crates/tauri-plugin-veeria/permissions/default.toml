@@ -48,6 +48,9 @@ permissions = [
   "allow-lsp-close",
   "allow-lsp-hover",
   "allow-lsp-definition",
+  "allow-command-answer",
+  "allow-command-cancel",
+  "allow-commands-list",
   "allow-models-list",
   "allow-models-set-key",
 ]
