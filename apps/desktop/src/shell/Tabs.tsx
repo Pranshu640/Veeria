@@ -55,13 +55,33 @@ export function Tabs({ g = 0 }: { g?: number }) {
 
   const st = () => useStore.getState();
 
+  /** Arrow keys move between tabs, Home/End jump, Delete closes: the usual tablist keys. */
+  function onTabKey(e: React.KeyboardEvent) {
+    const cur = (e.target as HTMLElement).closest<HTMLElement>('[role="tab"]')?.dataset.tab;
+    if (!cur) return;
+    const i = tabs.indexOf(cur);
+    const go = (j: number) => {
+      const t = tabs[(j + tabs.length) % tabs.length];
+      useStore.setState({ active: t });
+      strip.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(t)}"]`)?.focus();
+    };
+    if (e.key === 'ArrowRight') go(i + 1);
+    else if (e.key === 'ArrowLeft') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(tabs.length - 1);
+    else if (e.key === 'Delete') st().closeTab(cur);
+    else return;
+    e.preventDefault();
+  }
+
   return (
     <div
       ref={strip}
       className="vx-tabs"
-      role="tablist"
       onWheel={(e) => { if (e.deltaY && strip.current) strip.current.scrollLeft += e.deltaY; }}
     >
+      {/* Only the tabs are in the tablist; the drop area and split button sit beside it. */}
+      <div role="tablist" aria-label="Open files" className="vx-tablist" onKeyDown={onTabKey}>
       {tabs.map((t) => {
         const isPinned = pinned.includes(t);
         const hint = hintFor(t, tabs);
@@ -72,6 +92,7 @@ export function Tabs({ g = 0 }: { g?: number }) {
             data-tab={t}
             role="tab"
             aria-selected={t === active}
+            tabIndex={t === active ? 0 : -1}
             title={isViewTab(t) ? label(t) : t}
             className={`vx-tab ${t === active ? 'on' : ''} ${t === preview ? 'preview' : ''} ${isPinned ? 'pinned' : ''} ${drop?.path === t ? (drop.after ? 'drop-after' : 'drop-before') : ''}`}
             draggable
@@ -112,17 +133,18 @@ export function Tabs({ g = 0 }: { g?: number }) {
             {hint && <span className="vx-tab-hint">{hint}</span>}
             {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
             {isPinned ? (
-              <button className="vx-tab-x pin" aria-label="Unpin tab" title="Unpin" onClick={(e) => { e.stopPropagation(); st().pinTab(t, false); }}>
+              <span className="vx-tab-x pin" aria-hidden="true" title="Unpin" onClick={(e) => { e.stopPropagation(); st().pinTab(t, false); }}>
                 <Icon name="pin" size={12} />
-              </button>
+              </span>
             ) : (
-              <button className="vx-tab-x" aria-label="Close tab" onClick={(e) => { e.stopPropagation(); st().closeTab(t); }}>
+              <span className="vx-tab-x" aria-hidden="true" title="Close (⌘W, or Delete on a focused tab)" onClick={(e) => { e.stopPropagation(); st().closeTab(t); }}>
                 <Icon name="close" size={12} />
-              </button>
+              </span>
             )}
           </div>
         );
       })}
+      </div>
       <div
         className="vx-tabs-rest"
         onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-veeria-tab')) e.preventDefault(); }}
