@@ -115,15 +115,18 @@ ticket ends in a real pull request.
 
 `git log --first-parent main` reads like a list of merged PRs.
 
-### Commit credit
+### Commit author
 
-GitHub counts a commit on Pranshu's contribution graph only when an email linked to
-their account is the author or a co-author, and only once it is on main. So every
-commit made by a Claude thread ends with this trailer, next to the Claude ones:
+Every commit is authored as Pranshu640 (Pranshu, 2026-12-10), so it counts on their
+GitHub contribution graph once it is on main. Set this in every clone:
 
+```sh
+git config user.name Pranshu640
+git config user.email 178651419+Pranshu640@users.noreply.github.com
 ```
-Co-authored-by: Pranshu <178651419+Pranshu640@users.noreply.github.com>
-```
+
+All history was rewritten to this author on 2026-12-10 in a one-time force-push
+that Pranshu asked for. That was the only exception: never force-push again.
 
 ## 5. Working alongside other threads
 
