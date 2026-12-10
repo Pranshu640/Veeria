@@ -89,6 +89,8 @@ export function useZones(editor: Editor | null, specs: ZoneSpec[], layoutKey: st
         e.gen = modelGen;
       }
     });
+    // Monaco hides view zones from screen readers, but ours hold review cards and notes people act on.
+    editor.getDomNode()?.querySelector('.view-zones')?.removeAttribute('aria-hidden');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, layoutKey, modelGen]);
 
