@@ -6,3 +6,6 @@ target/
 
 # Rust
 target/
+
+# Tickets are tracked locally, outside the repo
+docs/tickets/
