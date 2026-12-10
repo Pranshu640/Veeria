@@ -41,8 +41,8 @@ export function HistoryPanel() {
   const nameOf = (t: ThreadSummary) => (t.id === threadId && t.title === 'New thread' ? title : t.title === 'New thread' ? 'Untitled thread' : t.title);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // A thread nobody wrote in was never touched after it was made: noise, unless it is the open one.
-    const empty = (t: ThreadSummary) => t.id !== threadId && t.title === 'New thread' && t.updatedAt <= t.createdAt;
+    // A thread nobody wrote in is noise, unless it is the open one.
+    const empty = (t: ThreadSummary) => t.id !== threadId && (t.messageCount === 0 || (t.title === 'New thread' && t.updatedAt <= t.createdAt));
     return (list ?? []).filter((t) => !empty(t) && (!needle || nameOf(t).toLowerCase().includes(needle)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, q, threadId, title]);

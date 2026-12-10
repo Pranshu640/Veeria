@@ -53,6 +53,11 @@ wire_enum! {
     pub enum Privacy { Private, Retained, MayTrain }
     pub enum ToolState { Run, Done, Error }
     pub enum ExplanationDepth { Brief, Detailed }
+    pub enum ThemeMode { Light, Dark, System }
+    pub enum LogSource { Engine, Opencode }
+    pub enum LogLevel { Info, Warn, Error }
+    /// Where a project's effective settings came from, strongest first.
+    pub enum SettingsSource { File, Database, Default }
     pub enum Severity { Info, Warning, Error }
 }
 
@@ -303,6 +308,84 @@ wire! {
         pub fallback_models: Vec<String>,
     }
 
+    /// One stop of a walkthrough: a function, method, component or route.
+    pub struct WalkStop {
+        /// Graph node id, `file::Qualified.name`.
+        pub id: Id,
+        pub file: String,
+        pub name: String,
+        pub kind: NodeKind,
+        pub lines: LineRange,
+        pub signature: String,
+        /// Depth in the call chain (the entry is 0).
+        pub depth: u32,
+        /// Ids of later stops this one calls.
+        pub calls: Vec<Id>,
+        /// lumi's short note; empty until the explain model answers.
+        pub note: String,
+    }
+
+    pub struct Walkthrough {
+        pub id: Id,
+        pub project_id: Id,
+        pub title: String,
+        /// What the person asked to walk through (name, node id or file).
+        pub entry: String,
+        pub stops: Vec<WalkStop>,
+        /// True once every stop has its note (or the explain model gave up).
+        pub notes_ready: bool,
+        pub created_at: u64,
+    }
+
+    /// One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
+    pub struct LogLine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_id: Option<Id>,
+        pub source: LogSource,
+        pub level: LogLevel,
+        pub text: String,
+        pub at: u64,
+    }
+
+    /// App-wide preferences, stored in veeria.db. Missing keys take their defaults,
+    /// so older and newer builds can share one database.
+    #[serde(default)]
+    pub struct AppSettings {
+        pub theme_mode: ThemeMode,
+        pub editor_font_size: f32,
+        pub word_wrap: bool,
+        pub minimap: bool,
+        pub terminal_font_size: f32,
+        /// Shell for new terminals; the login shell ($SHELL) when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub terminal_shell: Option<String>,
+        /// New threads start in Coach mode.
+        pub coach_by_default: bool,
+        /// Starting values for projects that have no settings of their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_defaults: Option<ProjectSettings>,
+    }
+
+    /// Settings as the UI shows them. Precedence for a project, strongest first:
+    /// `.veeria/settings.json` in the repo, then veeria.db, then the app's
+    /// projectDefaults, then built-in defaults.
+    pub struct SettingsSnapshot {
+        pub app: AppSettings,
+        /// Effective settings for the requested project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project: Option<ProjectSettings>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_source: Option<SettingsSource>,
+        /// Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
+        /// until the file changes.
+        pub file_keys: Vec<String>,
+    }
+
     pub struct FsEntry {
         pub name: String,
         pub path: String,
@@ -316,6 +399,41 @@ wire! {
         pub thread: Thread,
         pub created_at: u64,
         pub updated_at: u64,
+        /// Chat messages so far (0 for a thread that was opened and never used).
+        pub message_count: u32,
+    }
+
+    /// A step that was applied and can be rewound to (History).
+    pub struct CheckpointInfo {
+        pub step_id: Id,
+        pub plan_id: Id,
+        pub order: u32,
+        pub file: String,
+        pub intent: String,
+        pub at: u64,
+        pub status: StepStatus,
+        /// A rewind to this step can be reversed with `checkpoint_undo_rewind`.
+        pub can_undo_rewind: bool,
+    }
+
+    pub struct RewindFile {
+        pub path: String,
+        /// Text on disk now; None when the file does not exist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub current: Option<String>,
+        /// Text after the rewind; None when the rewind deletes the file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub restored: Option<String>,
+    }
+
+    /// What `checkpoint_rewind` would do, without doing it.
+    pub struct RewindPreview {
+        pub step_id: Id,
+        pub files: Vec<RewindFile>,
+        /// Steps that would be marked undone.
+        pub steps: Vec<Id>,
     }
 
     /// Requests made to one model on one day (days since the Unix epoch, UTC).
@@ -381,6 +499,21 @@ fn default_fallbacks() -> Vec<String> {
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(),
         "openrouter/google/gemma-4-31b-it:free".into(),
     ]
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme_mode: ThemeMode::Light,
+            editor_font_size: 13.0,
+            word_wrap: false,
+            minimap: false,
+            terminal_font_size: 12.5,
+            terminal_shell: None,
+            coach_by_default: false,
+            project_defaults: None,
+        }
+    }
 }
 
 impl Default for ProjectSettings {
@@ -488,6 +621,24 @@ pub enum ServerEvent {
     UsageUpdated { usage: UsageInfo },
     #[serde(rename = "provider.limited")]
     ProviderLimited { provider: String, reset_at: u64 },
+    /// Files or folders changed on disk (by veeria, the terminal or anything
+    /// else). Project-relative paths; batched, .gitignore respected.
+    #[serde(rename = "fs.changed")]
+    FsChanged { project_id: Id, paths: Vec<String> },
+    /// A walkthrough was created or its notes arrived.
+    #[serde(rename = "walkthrough.updated")]
+    WalkthroughUpdated { walkthrough: Walkthrough },
+    /// A line for the Output panel (not stored; `log_recent` returns the last ones).
+    #[serde(rename = "log.line")]
+    LogAdded { line: LogLine },
+    /// App or project settings changed (from any window, or the repo file).
+    #[serde(rename = "settings.changed")]
+    SettingsChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_id: Option<Id>,
+        settings: SettingsSnapshot,
+    },
 }
 
 /// Calls from the UI to the core, invoked as `plugin:veeria|<name>`.
@@ -545,6 +696,27 @@ pub mod calls {
         pub struct ThreadLoad { pub thread_id: Id }
         pub struct ProjectsRecent {}
         pub struct UsageSummary { pub days: Option<u32> }
+        pub struct SettingsGet { pub project_id: Option<Id> }
+        /// Moves to the OS Trash unless `permanent` is true.
+        pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
+        pub struct FsCopy { pub from: String, pub to: String }
+        /// The last lines kept in memory (up to 1000), oldest first.
+        pub struct LogRecent { pub project_id: Option<Id> }
+        /// Builds a tour from a function/route name, a node id or a file path.
+        /// Returns at once; notes follow in `walkthrough.updated`.
+        pub struct WalkthroughCreate { pub project_id: Id, pub entry: String, pub title: Option<String> }
+        pub struct WalkthroughList { pub project_id: Id }
+        pub struct WalkthroughGet { pub walkthrough_id: Id }
+        pub struct CheckpointsList { pub thread_id: Id }
+        pub struct CheckpointPreview { pub step_id: Id }
+        /// Puts back the files and step states from before the latest rewind to this step.
+        pub struct CheckpointUndoRewind { pub step_id: Id }
+        /// Either part may be sent alone. `project` needs `projectId`.
+        pub struct SettingsUpdate {
+            pub project_id: Option<Id>,
+            pub app: Option<AppSettings>,
+            pub project: Option<ProjectSettings>,
+        }
     }
 }
 

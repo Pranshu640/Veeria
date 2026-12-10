@@ -1,6 +1,7 @@
 import type { Walkthrough } from '@veeria/contracts';
+import { call } from '../core/bridge';
 
-// Interim until the core stores walkthroughs in veeria.db (VEE-029 T2): kept per project in localStorage.
+// The core keeps walkthroughs in veeria.db; the browser demo keeps them per project in localStorage.
 const key = (root: string) => `veeria.walks:${root}`;
 
 export function savedWalks(root: string): Walkthrough[] {
@@ -16,4 +17,15 @@ export function saveWalk(root: string, w: Walkthrough) {
 export function forgetWalk(root: string, id: string) {
   localStorage.setItem(key(root), JSON.stringify(savedWalks(root).filter((x) => x.id !== id)));
   window.dispatchEvent(new Event('veeria:walks-changed'));
+}
+
+/** Walkthroughs for the Learn list, newest first: from the core when there is one. */
+export async function listWalks(core: boolean, projectId: string, root: string): Promise<Walkthrough[]> {
+  if (!core) return savedWalks(root);
+  try {
+    const list = (await call('walkthrough_list', { projectId })) as Walkthrough[];
+    return [...list].sort((a, b) => b.createdAt - a.createdAt);
+  } catch {
+    return [];
+  }
 }

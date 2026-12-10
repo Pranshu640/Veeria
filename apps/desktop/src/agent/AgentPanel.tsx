@@ -82,8 +82,8 @@ function TourCard({ walk }: { walk: Walkthrough }) {
           <li key={s.id}>
             <button className={`vx-tour-stop ${playing && tour!.index === i ? 'on' : ''}`} onClick={() => (playing ? st().tourGo(i) : st().playWalkthrough(walk, i))}>
               <span className="mono muted vx-tour-n">{i + 1}</span>
-              <span className="mono vx-tour-stop-sym">{s.symbol}</span>
-              <span className="muted vx-tour-stop-file">{s.file.split('/').pop()}:{s.line}</span>
+              <span className="mono vx-tour-stop-sym">{s.name}</span>
+              <span className="muted vx-tour-stop-file">{s.file.split('/').pop()}:{s.lines.start}</span>
             </button>
           </li>
         ))}

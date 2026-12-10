@@ -8,6 +8,8 @@ import type {
   CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsCreate, FsDelete, FsList, FsRename, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
+  FsCopy, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
+  WalkthroughCreate, WalkthroughList, WalkthroughGet,
 } from './generated/veeria';
 
 export type Id = string;
@@ -47,43 +49,16 @@ export interface ClientCalls {
   thread_load: ThreadLoad;
   projects_recent: ProjectsRecent;
   usage_summary: UsageSummary;
-  walkthrough_start: WalkthroughStart;
-}
-
-/* ---------- Provisional: walkthroughs (VEE-029) ----------
- * Written by the UI so the player can be built before the core command exists.
- * The core's generated types replace these; keep the field names if you can. */
-
-/** One stop of a walkthrough: a function or block, in the order the code runs. */
-export interface TourStop {
-  id: string;
-  /** Project-relative path. */
-  file: string;
-  /** Function or block name shown on the card, e.g. "requireSession" or "GET /tasks handler". */
-  symbol: string;
-  /** 1-based, inclusive. */
-  line: number;
-  endLine: number;
-  /** Short explanation: what it does and why it matters here. */
-  note: string;
-  /** Graph node id of the symbol, when the core has one (Flow view sync). */
-  nodeId?: string;
-}
-
-export interface Walkthrough {
-  id: string;
-  projectId: string;
-  title: string;
-  /** What was asked for: a route, a file, a folder or a question. */
-  target: string;
-  createdAt: number;
-  stops: TourStop[];
-}
-
-/** Build (or reuse) a walkthrough of `target`. Returns it whole. */
-export interface WalkthroughStart {
-  projectId: string;
-  target: string;
+  fs_copy: FsCopy;
+  settings_get: SettingsGet;
+  settings_update: SettingsUpdate;
+  log_recent: LogRecent;
+  checkpoints_list: CheckpointsList;
+  checkpoint_preview: CheckpointPreview;
+  checkpoint_undo_rewind: CheckpointUndoRewind;
+  walkthrough_create: WalkthroughCreate;
+  walkthrough_list: WalkthroughList;
+  walkthrough_get: WalkthroughGet;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';

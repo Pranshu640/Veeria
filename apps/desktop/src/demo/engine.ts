@@ -1,4 +1,4 @@
-import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary } from '@veeria/contracts';
+import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
@@ -21,9 +21,10 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   const now = Date.now();
   let current = { id: T, title: 'New thread', createdAt: now, updatedAt: now };
   let made = 1;
+  const walks: Walkthrough[] = [];
   const PAST: ThreadFeed[] = [
     {
-      thread: { id: 'past-1', projectId: 'demo', title: 'Validate task titles on create', mode: 'review', status: 'done', createdAt: now - 26 * HOUR, updatedAt: now - 25 * HOUR },
+      thread: { id: 'past-1', projectId: 'demo', title: 'Validate task titles on create', mode: 'review', status: 'done', createdAt: now - 26 * HOUR, updatedAt: now - 25 * HOUR, messageCount: 2 },
       items: [
         { kind: 'message', role: 'user', text: 'Reject empty task titles when a task is created', at: now - 26 * HOUR },
         { kind: 'event', at: now - 26 * HOUR + 1000, event: { type: 'agent.tool', threadId: 'past-1', activity: { id: 'x1', label: 'Reading src/controllers/taskController.ts', state: 'done' } } },
@@ -31,7 +32,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       ],
     },
     {
-      thread: { id: 'past-2', projectId: 'demo', title: 'Why does the task list sort by id?', mode: 'review', status: 'idle', createdAt: now - 5 * 24 * HOUR, updatedAt: now - 5 * 24 * HOUR },
+      thread: { id: 'past-2', projectId: 'demo', title: 'Why does the task list sort by id?', mode: 'review', status: 'idle', createdAt: now - 5 * 24 * HOUR, updatedAt: now - 5 * 24 * HOUR, messageCount: 2 },
       items: [
         { kind: 'message', role: 'user', text: 'Why does the task list sort by id?', at: now - 5 * 24 * HOUR },
         { kind: 'message', role: 'assistant', text: 'listTasks reads the in-memory array in insertion order, and ids are increasing numbers, so the order looks like it is by id. Nothing sorts on purpose.', at: now - 5 * 24 * HOUR + 4000 },
@@ -176,14 +177,24 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         for (const k of Object.keys(files)) if (k === path || k.startsWith(path + '/')) delete files[k];
         return;
       }
-      case 'walkthrough_start': {
-        const { projectId, target } = args as ClientCalls['walkthrough_start'];
-        status('working', 'awake', 'reading');
+      case 'walkthrough_create': {
+        const { projectId, entry } = args as ClientCalls['walkthrough_create'];
         await tool('Finding the route for /tasks', 400);
         await tool('Following calls from tasksRouter.get', 500);
-        await tool('Writing a note per stop', 600);
-        status('awaiting-you', 'look', 'your turn');
-        return demoTour(projectId, target);
+        // Like the core: stops at once, notes a moment later in walkthrough.updated.
+        const full = demoTour(projectId, entry);
+        const bare = { ...full, notesReady: false, stops: full.stops.map((x) => ({ ...x, note: '' })) };
+        walks.unshift(full);
+        setTimeout(() => emit({ type: 'walkthrough.updated', walkthrough: full }), 900);
+        return bare;
+      }
+      case 'walkthrough_list':
+        return walks;
+      case 'walkthrough_get': {
+        const { walkthroughId } = args as ClientCalls['walkthrough_get'];
+        const w = walks.find((x) => x.id === walkthroughId);
+        if (!w) throw new Error('unknown walkthrough');
+        return w;
       }
       case 'thread_create': {
         made += 1;
@@ -196,7 +207,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         return { id: current.id };
       }
       case 'threads_list': {
-        const live: ThreadSummary = { ...current, projectId: 'demo', mode: 'review', status: stage === 'done' ? 'done' : stage === 'idle' ? 'idle' : 'awaiting-you' };
+        const live: ThreadSummary = { ...current, projectId: 'demo', mode: 'review', messageCount: stage === 'idle' ? 0 : 2, status: stage === 'done' ? 'done' : stage === 'idle' ? 'idle' : 'awaiting-you' };
         return [live, ...PAST.map((p) => p.thread)];
       }
       case 'thread_load': {

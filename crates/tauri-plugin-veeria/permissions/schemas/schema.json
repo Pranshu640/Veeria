@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the checkpoint_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-checkpoint-preview",
+          "markdownDescription": "Enables the checkpoint_preview command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the checkpoint_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-checkpoint-preview",
+          "markdownDescription": "Denies the checkpoint_preview command without any pre-configured scope."
+        },
+        {
           "description": "Enables the checkpoint_rewind command without any pre-configured scope.",
           "type": "string",
           "const": "allow-checkpoint-rewind",
@@ -305,6 +317,30 @@
           "type": "string",
           "const": "deny-checkpoint-rewind",
           "markdownDescription": "Denies the checkpoint_rewind command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the checkpoint_undo_rewind command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-checkpoint-undo-rewind",
+          "markdownDescription": "Enables the checkpoint_undo_rewind command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the checkpoint_undo_rewind command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-checkpoint-undo-rewind",
+          "markdownDescription": "Denies the checkpoint_undo_rewind command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the checkpoints_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-checkpoints-list",
+          "markdownDescription": "Enables the checkpoints_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the checkpoints_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-checkpoints-list",
+          "markdownDescription": "Denies the checkpoints_list command without any pre-configured scope."
         },
         {
           "description": "Enables the clarify_answer command without any pre-configured scope.",
@@ -341,6 +377,18 @@
           "type": "string",
           "const": "deny-coach-submit",
           "markdownDescription": "Denies the coach_submit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the fs_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-copy",
+          "markdownDescription": "Enables the fs_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-copy",
+          "markdownDescription": "Denies the fs_copy command without any pre-configured scope."
         },
         {
           "description": "Enables the fs_create command without any pre-configured scope.",
@@ -487,6 +535,18 @@
           "markdownDescription": "Denies the hunk_viewed command without any pre-configured scope."
         },
         {
+          "description": "Enables the log_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-log-recent",
+          "markdownDescription": "Enables the log_recent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the log_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-log-recent",
+          "markdownDescription": "Denies the log_recent command without any pre-configured scope."
+        },
+        {
           "description": "Enables the models_list command without any pre-configured scope.",
           "type": "string",
           "const": "allow-models-list",
@@ -595,6 +655,30 @@
           "markdownDescription": "Denies the search_text command without any pre-configured scope."
         },
         {
+          "description": "Enables the settings_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-settings-get",
+          "markdownDescription": "Enables the settings_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the settings_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-settings-get",
+          "markdownDescription": "Denies the settings_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the settings_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-settings-update",
+          "markdownDescription": "Enables the settings_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the settings_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-settings-update",
+          "markdownDescription": "Denies the settings_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the step_apply command without any pre-configured scope.",
           "type": "string",
           "const": "allow-step-apply",
@@ -679,10 +763,58 @@
           "markdownDescription": "Denies the threads_list command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-models-list`\n- `allow-models-set-key`",
+          "description": "Enables the usage_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-usage-summary",
+          "markdownDescription": "Enables the usage_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the usage_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-usage-summary",
+          "markdownDescription": "Denies the usage_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the walkthrough_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-create",
+          "markdownDescription": "Enables the walkthrough_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-create",
+          "markdownDescription": "Denies the walkthrough_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the walkthrough_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-get",
+          "markdownDescription": "Enables the walkthrough_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-get",
+          "markdownDescription": "Denies the walkthrough_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the walkthrough_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-list",
+          "markdownDescription": "Enables the walkthrough_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-list",
+          "markdownDescription": "Denies the walkthrough_list command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-models-list`\n- `allow-models-set-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-models-list`\n- `allow-models-set-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-models-list`\n- `allow-models-set-key`"
         }
       ]
     }

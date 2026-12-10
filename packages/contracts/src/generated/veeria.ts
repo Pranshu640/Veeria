@@ -6,9 +6,45 @@ export type AnswerFeedback = { questionId: string,
  */
 correct: boolean | null, feedback: string, };
 
+/**
+ * App-wide preferences, stored in veeria.db. Missing keys take their defaults,
+ * so older and newer builds can share one database.
+ */
+export type AppSettings = { themeMode: ThemeMode, editorFontSize: number, wordWrap: boolean, minimap: boolean, terminalFontSize: number, 
+/**
+ * Shell for new terminals; the login shell ($SHELL) when unset.
+ */
+terminalShell?: string, 
+/**
+ * New threads start in Coach mode.
+ */
+coachByDefault: boolean, 
+/**
+ * Starting values for projects that have no settings of their own.
+ */
+projectDefaults?: ProjectSettings, };
+
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
+/**
+ * A step that was applied and can be rewound to (History).
+ */
+export type CheckpointInfo = { stepId: string, planId: string, order: number, file: string, intent: string, at: number, status: StepStatus, 
+/**
+ * A rewind to this step can be reversed with `checkpoint_undo_rewind`.
+ */
+canUndoRewind: boolean, };
+
+export type CheckpointPreview = { stepId: string, };
+
 export type CheckpointRewind = { stepId: string, };
+
+/**
+ * Puts back the files and step states from before the latest rewind to this step.
+ */
+export type CheckpointUndoRewind = { stepId: string, };
+
+export type CheckpointsList = { threadId: string, };
 
 export type ClarifyAnswer = { threadId: string, answers: { [key in string]: string }, };
 
@@ -68,9 +104,16 @@ export type ExplanationDepth = "brief" | "detailed";
  */
 export type FeedItem = { "kind": "message", role: string, text: string, at: number, } | { "kind": "event", at: number, event: ServerEvent, };
 
+export type FsCopy = { from: string, to: string, };
+
 export type FsCreate = { path: string, dir: boolean, };
 
 export type FsDelete = { path: string, };
+
+/**
+ * Moves to the OS Trash unless `permanent` is true.
+ */
+export type FsDeleteArgs = { path: string, permanent: boolean | null, };
 
 export type FsEntry = { name: string, path: string, dir: boolean, };
 
@@ -128,6 +171,20 @@ export type HunkViewed = { hunkId: string, };
  * 1-based, inclusive line range in the file as it was before the step.
  */
 export type LineRange = { start: number, end: number, };
+
+export type LogLevel = "info" | "warn" | "error";
+
+/**
+ * One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
+ */
+export type LogLine = { projectId?: string, source: LogSource, level: LogLevel, text: string, at: number, };
+
+/**
+ * The last lines kept in memory (up to 1000), oldest first.
+ */
+export type LogRecent = { projectId: string | null, };
+
+export type LogSource = "engine" | "opencode";
 
 export type LumiMood = "awake" | "look" | "happy" | "sleep";
 
@@ -221,6 +278,25 @@ required: boolean, questions: Array<ComprehensionQuestion>, };
 
 export type QuestionsAnswer = { setId: string, answers: { [key in string]: string }, };
 
+export type RewindFile = { path: string, 
+/**
+ * Text on disk now; None when the file does not exist.
+ */
+current?: string, 
+/**
+ * Text after the rewind; None when the rewind deletes the file.
+ */
+restored?: string, };
+
+/**
+ * What `checkpoint_rewind` would do, without doing it.
+ */
+export type RewindPreview = { stepId: string, files: Array<RewindFile>, 
+/**
+ * Steps that would be marked undone.
+ */
+steps: Array<string>, };
+
 export type SearchHit = { 
 /**
  * Project-relative path.
@@ -246,7 +322,35 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+
+export type SettingsGet = { projectId: string | null, };
+
+/**
+ * Settings as the UI shows them. Precedence for a project, strongest first:
+ * `.veeria/settings.json` in the repo, then veeria.db, then the app's
+ * projectDefaults, then built-in defaults.
+ */
+export type SettingsSnapshot = { app: AppSettings, 
+/**
+ * Effective settings for the requested project.
+ */
+project?: ProjectSettings, projectSource?: SettingsSource, 
+/**
+ * Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
+ * until the file changes.
+ */
+fileKeys: Array<string>, };
+
+/**
+ * Where a project's effective settings came from, strongest first.
+ */
+export type SettingsSource = "file" | "database" | "default";
+
+/**
+ * Either part may be sent alone. `project` needs `projectId`.
+ */
+export type SettingsUpdate = { projectId: string | null, app: AppSettings | null, project: ProjectSettings | null, };
 
 export type Severity = "info" | "warning" | "error";
 
@@ -262,6 +366,8 @@ export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, gra
 export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
+
+export type ThemeMode = "light" | "dark" | "system";
 
 export type Thread = { id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
 
@@ -289,7 +395,11 @@ export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
 /**
  * A thread with timestamps, for the thread list.
  */
-export type ThreadSummary = { createdAt: number, updatedAt: number, id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
+export type ThreadSummary = { createdAt: number, updatedAt: number, 
+/**
+ * Chat messages so far (0 for a thread that was opened and never used).
+ */
+messageCount: number, id: string, projectId: string, title: string, mode: ThreadMode, status: ThreadStatus, };
 
 export type ThreadsList = { projectId: string, };
 
@@ -311,3 +421,44 @@ export type UsageDay = { model: string, day: number, requests: number, };
 export type UsageInfo = { provider: string, model: string, free: boolean, privacy: Privacy, requestsToday: number, limitToday?: number, };
 
 export type UsageSummary = { days: number | null, };
+
+/**
+ * One stop of a walkthrough: a function, method, component or route.
+ */
+export type WalkStop = { 
+/**
+ * Graph node id, `file::Qualified.name`.
+ */
+id: string, file: string, name: string, kind: NodeKind, lines: LineRange, signature: string, 
+/**
+ * Depth in the call chain (the entry is 0).
+ */
+depth: number, 
+/**
+ * Ids of later stops this one calls.
+ */
+calls: Array<string>, 
+/**
+ * lumi's short note; empty until the explain model answers.
+ */
+note: string, };
+
+export type Walkthrough = { id: string, projectId: string, title: string, 
+/**
+ * What the person asked to walk through (name, node id or file).
+ */
+entry: string, stops: Array<WalkStop>, 
+/**
+ * True once every stop has its note (or the explain model gave up).
+ */
+notesReady: boolean, createdAt: number, };
+
+/**
+ * Builds a tour from a function/route name, a node id or a file path.
+ * Returns at once; notes follow in `walkthrough.updated`.
+ */
+export type WalkthroughCreate = { projectId: string, entry: string, title: string | null, };
+
+export type WalkthroughGet = { walkthroughId: string, };
+
+export type WalkthroughList = { projectId: string, };

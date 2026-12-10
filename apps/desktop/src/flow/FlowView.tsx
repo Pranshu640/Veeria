@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
-import type { GraphDelta, GraphNode, NodeStatus, TourStop } from '@veeria/contracts';
+import type { GraphDelta, GraphNode, NodeStatus, WalkStop } from '@veeria/contracts';
 import { useStore, stepHunks } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
@@ -69,14 +69,14 @@ const STATUS_LABEL: Record<NodeStatus, string> = {
 };
 
 /** A walkthrough as a graph: one node per stop's function, edges in the order the tour goes. */
-function tourGraph(stops: TourStop[]): { graph: GraphDelta; nodeOf: string[] } {
+function tourGraph(stops: WalkStop[]): { graph: GraphDelta; nodeOf: string[] } {
   const ids = new Map<string, string>();
   const nodes: GraphNode[] = [];
   const nodeOf = stops.map((s) => {
-    const k = s.nodeId ?? `${s.file}#${s.symbol}`;
+    const k = s.id;
     if (!ids.has(k)) {
       ids.set(k, `n${ids.size}`);
-      nodes.push({ id: ids.get(k)!, name: s.symbol, file: s.file, kind: 'function', status: 'unchanged' });
+      nodes.push({ id: ids.get(k)!, name: s.name, file: s.file, kind: s.kind, status: 'unchanged' });
     }
     return ids.get(k)!;
   });
