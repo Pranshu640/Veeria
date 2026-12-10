@@ -1,6 +1,7 @@
 import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
+import { demoTour } from './tour';
 import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
@@ -174,6 +175,15 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         lockCheck(path);
         for (const k of Object.keys(files)) if (k === path || k.startsWith(path + '/')) delete files[k];
         return;
+      }
+      case 'walkthrough_start': {
+        const { projectId, target } = args as ClientCalls['walkthrough_start'];
+        status('working', 'awake', 'reading');
+        await tool('Finding the route for /tasks', 400);
+        await tool('Following calls from tasksRouter.get', 500);
+        await tool('Writing a note per stop', 600);
+        status('awaiting-you', 'look', 'your turn');
+        return demoTour(projectId, target);
       }
       case 'thread_create': {
         made += 1;

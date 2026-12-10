@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { savedWalks, forgetWalk } from '../walkthrough/saved';
 import { useStore } from '../state/store';
 import { useOwnership, score, levelOf } from './ownership';
 import { LEARN_TAB } from './CodeMap';
@@ -10,6 +11,14 @@ export function LearnPanel() {
   const own = useOwnership((s) => s.files);
   const tree = useStore((s) => s.tree);
   const [open, setOpen] = useState<string | null>(null);
+  const root = useStore((s) => s.project?.rootPath);
+  const [walks, setWalks] = useState(() => (root ? savedWalks(root) : []));
+  useEffect(() => {
+    const on = () => setWalks(root ? savedWalks(root) : []);
+    on();
+    window.addEventListener('veeria:walks-changed', on);
+    return () => window.removeEventListener('veeria:walks-changed', on);
+  }, [root]);
   const rows = useMemo(() => Object.entries(own).filter(([p]) => tree.includes(p)).sort((a, b) => score(b[1]) - score(a[1]) || b[1].at - a[1].at), [own, tree]);
   const code = tree.filter((p) => /\.(ts|tsx|js|jsx|mjs|cjs|py)$/.test(p) && !p.includes('node_modules/')).length;
   const avg = code ? Math.round(rows.reduce((a, [, f]) => a + score(f), 0) / code) : 0;
@@ -51,7 +60,17 @@ export function LearnPanel() {
         })}
 
         <div className="vx-learn-sec">Walkthroughs</div>
-        <p className="muted vx-learn-empty">Saved walkthroughs will be listed here. Until then, ask lumi to walk you through a route, a file or a folder; the code map's Explain buttons do that for a folder.</p>
+        {!walks.length && <p className="muted vx-learn-empty">None yet. Ask lumi to "walk me through" a route, a file or a folder, or use the Explain buttons on the code map.</p>}
+        {walks.map((w) => (
+          <div key={w.id} className="vx-learn-walk">
+            <button className="vx-learn-row" onClick={() => useStore.getState().playWalkthrough(w)} title={`${w.title}: ${w.stops.length} stops`}>
+              <Icon name="play" size={12} />
+              <span className="vx-learn-name">{w.title}</span>
+              <span className="mono muted">{w.stops.length}</span>
+            </button>
+            <button className="btn ghost icon xs vx-learn-walk-x" aria-label={`Remove ${w.title}`} title="Remove" onClick={() => root && forgetWalk(root, w.id)}><Icon name="x" size={12} /></button>
+          </div>
+        ))}
       </div>
     </div>
   );

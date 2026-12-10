@@ -7,6 +7,7 @@ import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
 import { CoachNote } from './CoachNote';
+import { TourNote } from '../walkthrough/TourNote';
 import { useGitGutter } from '../git/gutter';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
@@ -20,6 +21,7 @@ export function CodeEditor({ path }: { path: string }) {
   const coach = useStore((s) => s.coach);
   const reviewing = !!step && step.file === path && step.mode === 'review';
   const coaching = !!coach && coach.file === path;
+  const touring = useStore((s) => !!s.tour && s.tour.walk.stops[s.tour.index]?.file === path);
 
   useEffect(() => {
     const ed = monaco.editor.create(host.current!, {
@@ -113,6 +115,7 @@ export function CodeEditor({ path }: { path: string }) {
       <div ref={host} className="vx-monaco" />
       {editor && reviewing && step && <ReviewLayer editor={editor} stepId={step.id} path={path} />}
       {editor && coaching && boundPath === path && <CoachLayer editor={editor} />}
+      {editor && touring && !reviewing && !coaching && boundPath === path && <TourLayer editor={editor} />}
     </div>
   );
 }
@@ -199,6 +202,32 @@ function ReviewLayer({ editor, stepId, path }: { editor: Editor; stepId: string;
   });
   const layoutKey = text + '|' + zones.map((z) => `${z.id}:${z.afterLine}`).join(',');
   return <>{useZones(editor, zones, layoutKey)}</>;
+}
+
+/* ---------- Walkthrough: one stop at a time, lamp wash on the code, the note above it ---------- */
+
+function TourLayer({ editor }: { editor: Editor }) {
+  const tour = useStore((s) => s.tour)!;
+  const stop = tour.walk.stops[tour.index];
+  const deco = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const lines = editor.getModel()?.getLineCount() ?? stop.endLine;
+  const start = Math.min(stop.line, lines);
+  const end = Math.max(start, Math.min(stop.endLine, lines));
+
+  useEffect(() => {
+    deco.current ??= editor.createDecorationsCollection();
+    deco.current.set([
+      { range: new monaco.Range(start, 1, end, 1), options: { isWholeLine: true, className: 'vx-line-lamp', linesDecorationsClassName: 'vx-gutter-lamp' } },
+      { range: new monaco.Range(start, 1, start, 1), options: { glyphMarginClassName: 'vx-glyph-lumi' } },
+    ]);
+    // The note sits above the code, so keep both in view.
+    editor.revealLinesInCenterIfOutsideViewport(Math.max(1, start - 6), end + 2);
+    editor.setPosition({ lineNumber: start, column: 1 });
+  }, [editor, start, end, stop.id]);
+  useEffect(() => () => deco.current?.clear(), []);
+
+  const zones: ZoneSpec[] = [{ id: `tour-${tour.walk.id}-${stop.id}`, afterLine: start - 1, className: 'vx-zone-card', node: <TourNote stop={stop} index={tour.index} total={tour.walk.stops.length} /> }];
+  return <>{useZones(editor, zones, zones[0].id + start)}</>;
 }
 
 /* ---------- Coach: you type, lumi hints and checks ---------- */

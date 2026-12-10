@@ -2,8 +2,9 @@ import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
-  ThreadFeed,
+  ThreadFeed, Walkthrough,
 } from '@veeria/contracts';
+import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
@@ -16,6 +17,7 @@ export type FeedItem =
   | { kind: 'plan'; id: string }
   | { kind: 'step'; id: string; stepId: string }
   | { kind: 'check'; id: string; result: CheckResult }
+  | { kind: 'tour'; id: string; walk: Walkthrough }
   | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
@@ -151,6 +153,14 @@ export interface State {
   /** Where the current thread came from: started here, or opened from history. */
   threadOrigin: 'new' | 'history';
   loadingThread: boolean;
+  /** The walkthrough being played: which stop is shown. */
+  tour: { walk: Walkthrough; index: number } | null;
+  /** Asks the core for a walkthrough of a route, file, folder or question, then plays it. */
+  startWalkthrough(target: string): Promise<void>;
+  /** Plays a walkthrough already built (from Learn or a card in the thread). */
+  playWalkthrough(walk: Walkthrough, index?: number): void;
+  tourGo(index: number): void;
+  endTour(): void;
   answerClarify(feedId: string, answers: Record<string, string>): void;
   answerQuestions(setId: string, answers: Record<string, string>): void;
   skipQuestions(setId: string): void;
@@ -242,6 +252,7 @@ export const useStore = create<State>((set, get) => ({
   coach: null,
   threadOrigin: 'new',
   loadingThread: false,
+  tour: null,
   usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
@@ -574,6 +585,49 @@ export const useStore = create<State>((set, get) => ({
   detach(id) {
     set((s) => ({ attachments: s.attachments.filter((a) => a.id !== id) }));
   },
+  async startWalkthrough(target) {
+    const p = get().project;
+    const t = target.trim();
+    if (!p || !t) return;
+    let walk: Walkthrough;
+    set((s) => ({ feed: [...s.feed, { kind: 'user', id: nid('u'), text: `Walk me through ${t}` }], thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(`Walk through ${t}`) } : s.thread }));
+    try {
+      walk = (await call('walkthrough_start', { projectId: p.id, target: t })) as Walkthrough;
+    } catch (err) {
+      // A core without walkthroughs yet: lumi explains it in the thread instead.
+      const threadId = get().threadId;
+      if (/not found|unknown|command/i.test(String(err)) && threadId) {
+        void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode });
+      } else set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't build that walkthrough. ${String(err)}`, done: true }] }));
+      return;
+    }
+    if (!walk.stops.length) {
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: `I found nothing to walk through for "${t}". Try a route like GET /tasks, a file or a function name.`, done: true }] }));
+      return;
+    }
+    saveWalk(p.rootPath, walk);
+    get().playWalkthrough(walk);
+  },
+  playWalkthrough(walk, index = 0) {
+    set((s) => ({
+      tour: { walk, index },
+      agentOpen: true,
+      feed: s.feed.some((f) => f.kind === 'tour' && f.walk.id === walk.id) ? s.feed : [...s.feed, { kind: 'tour', id: nid('w'), walk }],
+    }));
+    get().tourGo(index);
+  },
+  tourGo(index) {
+    const tour = get().tour;
+    if (!tour) return;
+    const i = Math.max(0, Math.min(index, tour.walk.stops.length - 1));
+    const stop = tour.walk.stops[i];
+    set({ tour: { ...tour, index: i } });
+    // A preview tab, so a tour of five files does not leave five tabs behind.
+    get().open(stop.file, undefined, true);
+  },
+  endTour() {
+    set({ tour: null });
+  },
   async newThread() {
     const p = get().project;
     if (!p) return;
@@ -614,6 +668,9 @@ export const useStore = create<State>((set, get) => ({
     const typed = text.trim();
     const atts = get().attachments;
     if (!typed && !atts.length) return;
+    // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
+    const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
+    if (walk) { void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
     const t = atts.length ? `${t0}\n\n${atts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
@@ -734,7 +791,7 @@ const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
 };
 
 /** Thread state that a new or loaded thread starts from. */
-const FRESH_THREAD = { feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
+const FRESH_THREAD = { tour: null, feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
 
 /** True while a saved thread is replayed, so replayed events skip side effects such as opening tabs. */
 let replaying = false;

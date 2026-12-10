@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ClarifyQuestion, ToolActivity } from '@veeria/contracts';
+import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
 import { useStore, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
 import { Lumi, DeskLamp } from '../lumi/Lumi';
@@ -65,13 +65,45 @@ function Resizer() {
   return <div className="vx-resizer" onPointerDown={onDown} role="separator" aria-orientation="vertical" aria-label="Resize agent panel" />;
 }
 
+/** A walkthrough in the thread: its stops, the one being shown, and a way back in. */
+function TourCard({ walk }: { walk: Walkthrough }) {
+  const tour = useStore((s) => s.tour);
+  const playing = tour?.walk.id === walk.id;
+  const st = useStore.getState;
+  return (
+    <div className="vx-card vx-tour-card">
+      <div className="vx-tour-card-head">
+        <Icon name="play" size={13} />
+        <span style={{ flex: 1, fontWeight: 500 }}>{walk.title}</span>
+        <span className="mono muted" style={{ fontSize: 11 }}>{walk.stops.length} stops</span>
+      </div>
+      <ol className="vx-tour-stops">
+        {walk.stops.map((s, i) => (
+          <li key={s.id}>
+            <button className={`vx-tour-stop ${playing && tour!.index === i ? 'on' : ''}`} onClick={() => (playing ? st().tourGo(i) : st().playWalkthrough(walk, i))}>
+              <span className="mono muted vx-tour-n">{i + 1}</span>
+              <span className="mono vx-tour-stop-sym">{s.symbol}</span>
+              <span className="muted vx-tour-stop-file">{s.file.split('/').pop()}:{s.line}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="vx-tour-card-foot">
+        {playing
+          ? <button className="btn sm ghost" onClick={() => st().endTour()}>End walkthrough</button>
+          : <button className="btn sm" onClick={() => st().playWalkthrough(walk)}><Icon name="play" size={12} /> Play again</button>}
+      </div>
+    </div>
+  );
+}
+
 function EmptyThread() {
   const send = useStore.getState().send;
   const core = useStore((s) => s.core);
   const sample = useStore((s) => isSample(s.project?.rootPath));
   const ideas = core && !sample
     ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
-    : ['Add login with email and password', 'How does this project start?', 'Why does the task list show 19 tasks?'];
+    : ['Add login with email and password', 'Walk me through GET /tasks', 'Why does the task list show 19 tasks?'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
@@ -115,6 +147,8 @@ function FeedRow({ item }: { item: FeedItem }) {
       return <ClarifyCard id={item.id} questions={item.questions} answers={item.answers} />;
     case 'questions':
       return <QuestionsCard item={item} />;
+    case 'tour':
+      return <TourCard walk={item.walk} />;
     case 'plan':
       return <PlanCard />;
     case 'step':

@@ -587,3 +587,7 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-history-dot.st-awaiting-you { background: var(--lamp); }
 .vx-history-dot.st-working { background: var(--text); }
 .vx-history-banner { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 11.5px; color: var(--text-2); border-bottom: 1px solid var(--line); background: var(--panel); }
+.vx-learn-walk { display: flex; align-items: center; }
+.vx-learn-walk .vx-learn-row { flex: 1; min-width: 0; }
+.vx-learn-walk-x { visibility: hidden; }
+.vx-learn-walk:hover .vx-learn-walk-x { visibility: visible; }
