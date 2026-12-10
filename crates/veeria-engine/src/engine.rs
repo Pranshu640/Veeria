@@ -62,6 +62,8 @@ struct ProjectRt {
     _child: Arc<tokio::sync::Mutex<Child>>,
     /// Dropped after the child: removes OpenCode's run dirs.
     _iso: Arc<opencode::Isolation>,
+    /// Live file watching (fs.changed); None if the OS refused a watcher.
+    _watch: Option<crate::watch::ProjectWatch>,
 }
 
 struct ThreadRt {
@@ -177,6 +179,45 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Watches a project's files: keeps the call graph current for files not in
+    /// review and tells the UI (fs.changed).
+    fn start_watch(&self, project_id: &str, root: &Path) -> Option<crate::watch::ProjectWatch> {
+        let e = self.clone();
+        let pid = project_id.to_string();
+        match crate::watch::watch(root, move |paths| e.on_fs_changed(&pid, paths)) {
+            Ok(w) => Some(w),
+            Err(err) => {
+                tracing::warn!("watching {}: {err}", root.display());
+                None
+            }
+        }
+    }
+
+    fn on_fs_changed(&self, project_id: &str, paths: Vec<String>) {
+        if let Ok(g) = self.gate(project_id) {
+            let mut gg = g.lock().unwrap();
+            for rel in &paths {
+                if crate::graph::lang::Lang::from_path(rel).is_none() || gg.path_in_review(rel).is_some() {
+                    continue;
+                }
+                let full = gg.root.join(rel);
+                match std::fs::metadata(&full) {
+                    Ok(m) if m.is_file() && m.len() <= 1_000_000 => {
+                        if let Ok(text) = std::fs::read_to_string(&full) {
+                            gg.index.set_file(rel, &text);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => gg.index.remove(rel),
+                }
+            }
+        }
+        self.emit(ServerEvent::FsChanged {
+            project_id: project_id.into(),
+            paths,
+        });
+    }
+
     /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
     pub async fn shutdown(&self) {
         let projects: Vec<ProjectRt> = {
@@ -221,7 +262,8 @@ impl Engine {
                 }
                 ServerEvent::AgentStatus { .. }
                 | ServerEvent::UsageUpdated { .. }
-                | ServerEvent::SettingsChanged { .. } => return,
+                | ServerEvent::SettingsChanged { .. }
+                | ServerEvent::FsChanged { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -448,6 +490,7 @@ impl Engine {
                 client,
                 _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
                 _iso: iso,
+                _watch: self.start_watch(&pid, &root),
             },
         );
         Ok(ProjectOpened {
@@ -1925,14 +1968,37 @@ impl Engine {
 
     /// Deletes a file or folder. Files tracked by git stay recoverable from the
     /// last commit or a veeria checkpoint.
-    pub fn fs_delete(&self, path: &str) -> Result<()> {
+    pub fn fs_delete(&self, path: &str, permanent: bool) -> Result<()> {
         let (g, full, rel) = self.gated_path(path, "delete")?;
         let meta = std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
-        if meta.is_dir() {
-            std::fs::remove_dir_all(&full)?;
+        if permanent {
+            if meta.is_dir() {
+                std::fs::remove_dir_all(&full)?;
+            } else {
+                std::fs::remove_file(&full)?;
+            }
         } else {
-            std::fs::remove_file(&full)?;
+            // Never fall back to a permanent delete on its own: say so and let the
+            // person choose.
+            trash::delete(&full).map_err(|err| {
+                anyhow!("could not move {rel} to the Trash ({err}); delete it permanently instead?")
+            })?;
         }
+        g.lock().unwrap().index.refresh();
+        Ok(())
+    }
+
+    /// Copies a file or folder inside the project (Duplicate). Refuses to replace anything.
+    pub fn fs_copy(&self, from: &str, to: &str) -> Result<()> {
+        let src = self.project_path(from)?;
+        let (g, dst, rel_to) = self.gated_path(to, "copy to")?;
+        if dst.exists() {
+            bail!("{rel_to} already exists");
+        }
+        if dst.starts_with(&src) {
+            bail!("cannot copy a folder into itself");
+        }
+        copy_recursive(&src, &dst)?;
         g.lock().unwrap().index.refresh();
         Ok(())
     }
@@ -2874,6 +2940,26 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
     } else {
         Privacy::Retained
     }
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for e in std::fs::read_dir(src)? {
+            let e = e?;
+            if e.file_name() == ".git" {
+                continue;
+            }
+            copy_recursive(&e.path(), &dst.join(e.file_name()))?;
+        }
+    } else {
+        if let Some(p) = dst.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
 }
 
 /// Overlays `top` onto `base`, object key by object key (arrays and scalars replace).

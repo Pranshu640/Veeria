@@ -151,8 +151,13 @@ async fn fs_rename(engine: State<'_, Engine>, from: String, to: String) -> Res<(
 }
 
 #[tauri::command]
-async fn fs_delete(engine: State<'_, Engine>, path: String) -> Res<()> {
-    engine.fs_delete(&path).map_err(e)
+async fn fs_delete(engine: State<'_, Engine>, path: String, permanent: Option<bool>) -> Res<()> {
+    engine.fs_delete(&path, permanent.unwrap_or(false)).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_copy(engine: State<'_, Engine>, from: String, to: String) -> Res<()> {
+    engine.fs_copy(&from, &to).map_err(e)
 }
 
 #[tauri::command]
@@ -255,6 +260,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             fs_create,
             fs_rename,
             fs_delete,
+            fs_copy,
             search_text,
             threads_list,
             thread_load,

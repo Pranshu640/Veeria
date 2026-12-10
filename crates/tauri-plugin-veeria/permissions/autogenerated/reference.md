@@ -30,6 +30,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-fs-create`
 - `allow-fs-rename`
 - `allow-fs-delete`
+- `allow-fs-copy`
 - `allow-search-text`
 - `allow-threads-list`
 - `allow-thread-load`
@@ -149,6 +150,32 @@ Enables the coach_submit command without any pre-configured scope.
 <td>
 
 Denies the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-copy`
+
+</td>
+<td>
+
+Enables the fs_copy command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-copy`
+
+</td>
+<td>
+
+Denies the fs_copy command without any pre-configured scope.
 
 </td>
 </tr>

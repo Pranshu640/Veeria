@@ -1258,6 +1258,25 @@ mod tests {
     }
 
     #[test]
+    fn path_in_review_covers_files_and_their_folders() {
+        let (_d, mut g) = setup(&[("src/auth.ts", "export function login() {}\n")]);
+        let plan = plan2(&mut g);
+        assert!(g.path_in_review("src/auth.ts").is_none());
+        g.propose(ProposeArgs {
+            step_id: plan.steps[0].id.clone(),
+            file: "src/auth.ts".into(),
+            content: Some("export function login() { return 1; }\n".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(g.path_in_review("src/auth.ts").is_some());
+        assert!(g.path_in_review("src").is_some());
+        assert!(g.path_in_review("src/").is_some());
+        assert!(g.path_in_review("src/routes.ts").is_none());
+        assert!(g.path_in_review("sr").is_none());
+    }
+
+    #[test]
     fn refuses_multi_file_steps_and_paths_outside() {
         let (_d, mut g) = setup(&[]);
         let r = g.create_plan(

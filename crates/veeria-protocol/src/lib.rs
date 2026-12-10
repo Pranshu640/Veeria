@@ -544,6 +544,10 @@ pub enum ServerEvent {
     UsageUpdated { usage: UsageInfo },
     #[serde(rename = "provider.limited")]
     ProviderLimited { provider: String, reset_at: u64 },
+    /// Files or folders changed on disk (by veeria, the terminal or anything
+    /// else). Project-relative paths; batched, .gitignore respected.
+    #[serde(rename = "fs.changed")]
+    FsChanged { project_id: Id, paths: Vec<String> },
     /// App or project settings changed (from any window, or the repo file).
     #[serde(rename = "settings.changed")]
     SettingsChanged {
@@ -610,6 +614,9 @@ pub mod calls {
         pub struct ProjectsRecent {}
         pub struct UsageSummary { pub days: Option<u32> }
         pub struct SettingsGet { pub project_id: Option<Id> }
+        /// Moves to the OS Trash unless `permanent` is true.
+        pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
+        pub struct FsCopy { pub from: String, pub to: String }
         /// Either part may be sent alone. `project` needs `projectId`.
         pub struct SettingsUpdate {
             pub project_id: Option<Id>,

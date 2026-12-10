@@ -29,6 +29,7 @@ permissions = [
   "allow-fs-create",
   "allow-fs-rename",
   "allow-fs-delete",
+  "allow-fs-copy",
   "allow-search-text",
   "allow-threads-list",
   "allow-thread-load",

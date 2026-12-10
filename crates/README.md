@@ -86,7 +86,8 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | fs_write | path, text | – (refused while that file is in review) |
 | fs_create | path, dir? | – (refuses to replace anything) |
 | fs_rename | from, to | – (refused while a step touching either path is in review) |
-| fs_delete | path | – (file or folder; same gate) |
+| fs_delete | path, permanent? | – (to the OS Trash unless permanent; same gate; never falls back to a permanent delete) |
+| fs_copy | from, to | – (Duplicate; refuses to replace anything) |
 | search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
 | projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
 | threads_list | projectId | ThreadSummary[] (most recently active first) |
@@ -103,7 +104,9 @@ turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
 `hunk.answered`, `step.applied`, `check.result`, `coach.hints` (coach-mode steps
 arrive as hints instead of `step.proposed`), `coach.feedback`,
 `questions.asked`, `questions.graded`, `usage.updated`, `provider.limited`,
-`settings.changed`.
+`settings.changed`, `fs.changed` {projectId, paths} (files changed on disk by
+anything, batched over 150 ms, .gitignore respected; the call graph updates for
+files not in review).
 
 Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's
