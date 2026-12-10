@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
-  ThreadFeed, Walkthrough,
+  ThreadFeed, ThreadSummary, Walkthrough,
 } from '@veeria/contracts';
 import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
@@ -270,8 +270,15 @@ export const useStore = create<State>((set, get) => ({
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
       set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
-      const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
-      set({ threadId: thread.id });
+      // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
+      let reuse: string | null = null;
+      try {
+        const list = (await call('threads_list', { projectId: p.id })) as ThreadSummary[];
+        const last = list[0];
+        if (last && last.title === 'New thread' && last.updatedAt <= last.createdAt && last.status === 'idle') reuse = last.id;
+      } catch { /* an older core: make a new one */ }
+      const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string }).id;
+      set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: get().thread.mode } });
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
       await get().loadTree();
