@@ -343,6 +343,30 @@
           "markdownDescription": "Denies the coach_submit command without any pre-configured scope."
         },
         {
+          "description": "Enables the fs_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-create",
+          "markdownDescription": "Enables the fs_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-create",
+          "markdownDescription": "Denies the fs_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the fs_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-delete",
+          "markdownDescription": "Enables the fs_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-delete",
+          "markdownDescription": "Denies the fs_delete command without any pre-configured scope."
+        },
+        {
           "description": "Enables the fs_list command without any pre-configured scope.",
           "type": "string",
           "const": "allow-fs-list",
@@ -365,6 +389,18 @@
           "type": "string",
           "const": "deny-fs-read",
           "markdownDescription": "Denies the fs_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the fs_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-fs-rename",
+          "markdownDescription": "Enables the fs_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the fs_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-fs-rename",
+          "markdownDescription": "Denies the fs_rename command without any pre-configured scope."
         },
         {
           "description": "Enables the fs_write command without any pre-configured scope.",
@@ -523,6 +559,18 @@
           "markdownDescription": "Denies the project_settings_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the projects_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-projects-recent",
+          "markdownDescription": "Enables the projects_recent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the projects_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-projects-recent",
+          "markdownDescription": "Denies the projects_recent command without any pre-configured scope."
+        },
+        {
           "description": "Enables the questions_answer command without any pre-configured scope.",
           "type": "string",
           "const": "allow-questions-answer",
@@ -533,6 +581,18 @@
           "type": "string",
           "const": "deny-questions-answer",
           "markdownDescription": "Denies the questions_answer command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the search_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-search-text",
+          "markdownDescription": "Enables the search_text command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the search_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-search-text",
+          "markdownDescription": "Denies the search_text command without any pre-configured scope."
         },
         {
           "description": "Enables the step_apply command without any pre-configured scope.",
@@ -583,6 +643,18 @@
           "markdownDescription": "Denies the thread_create command without any pre-configured scope."
         },
         {
+          "description": "Enables the thread_load command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-load",
+          "markdownDescription": "Enables the thread_load command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_load command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-load",
+          "markdownDescription": "Denies the thread_load command without any pre-configured scope."
+        },
+        {
           "description": "Enables the thread_send command without any pre-configured scope.",
           "type": "string",
           "const": "allow-thread-send",
@@ -595,10 +667,22 @@
           "markdownDescription": "Denies the thread_send command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-models-list`\n- `allow-models-set-key`",
+          "description": "Enables the threads_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-threads-list",
+          "markdownDescription": "Enables the threads_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the threads_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-threads-list",
+          "markdownDescription": "Denies the threads_list command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-models-list`\n- `allow-models-set-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-models-list`\n- `allow-models-set-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-models-list`\n- `allow-models-set-key`"
         }
       ]
     }

@@ -8,6 +8,8 @@ use crate::gate::{Gate, GateError, PlanArgs, ProposeArgs};
 use crate::graph::{self, symbols::TOP_LEVEL};
 use crate::opencode::{self, Client, ModelRef};
 use crate::risk;
+use crate::search;
+use crate::store::Store;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,7 +23,8 @@ use veeria_protocol::*;
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// Where veeria keeps per-project OpenCode config and the event log.
+    /// veeria's own data: the SQLite store (veeria.db), provider keys (keys.json,
+    /// owner-only), per-project OpenCode config and OpenCode's throwaway run dirs.
     pub data_dir: PathBuf,
     /// OpenCode binary; found automatically when None (see opencode::find_binary).
     pub opencode_bin: Option<PathBuf>,
@@ -35,6 +38,21 @@ struct Inner {
     events: broadcast::Sender<ServerEvent>,
     bridge: Bridge,
     st: Mutex<State>,
+    store: Store,
+    /// Id lookups for persisting events, kept apart from `st` so `emit` never
+    /// waits on the state or gate locks.
+    persist: Mutex<Persist>,
+}
+
+#[derive(Default)]
+struct Persist {
+    /// plan, step, hunk or question-set id -> thread id
+    owner: HashMap<Id, Id>,
+    step_plan: HashMap<Id, Id>,
+    hunk_step: HashMap<Id, Id>,
+    thread_project: HashMap<Id, Id>,
+    /// Assistant text so far, per OpenCode message id: (thread, text).
+    drafts: HashMap<Id, (Id, String)>,
 }
 
 struct ProjectRt {
@@ -42,6 +60,8 @@ struct ProjectRt {
     gate: Arc<Mutex<Gate>>,
     client: Client,
     _child: Arc<tokio::sync::Mutex<Child>>,
+    /// Dropped after the child: removes OpenCode's run dirs.
+    _iso: Arc<opencode::Isolation>,
 }
 
 struct ThreadRt {
@@ -76,8 +96,6 @@ struct State {
     waits: HashMap<Wait, String>,
     clarify_ids: HashMap<Id, Vec<(Id, String)>>,
     qsets: HashMap<Id, QSet>,
-    checkpoints: HashMap<Id, (String, String)>,
-    usage: HashMap<String, (u64, u32)>,
     counted_messages: HashSet<String>,
     reasoning_parts: HashSet<String>,
     coach_attempts: HashMap<Id, u32>,
@@ -119,13 +137,29 @@ fn gate_err(e: GateError) -> anyhow::Error {
 impl Engine {
     pub async fn start(cfg: EngineConfig) -> Result<Engine> {
         std::fs::create_dir_all(&cfg.data_dir)?;
+        opencode::Isolation::sweep(&cfg.data_dir);
+        let store = Store::open(&cfg.data_dir.join("veeria.db"))?;
+        match store.import_legacy(&cfg.data_dir) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("imported {n} records from the old JSONL logs"),
+            Err(e) => tracing::warn!("importing old JSONL logs: {e}"),
+        }
+        let mut st = State::default();
+        for (set, project_id, attempts, cleared) in store.question_sets().unwrap_or_default() {
+            st.qsets.insert(
+                set.id.clone(),
+                QSet { set, project_id, attempts, cleared },
+            );
+        }
         let (bridge, mut calls, mut cancels) = Bridge::start().await?;
         let (events, _) = broadcast::channel(1024);
         let engine = Engine(Arc::new(Inner {
             cfg,
             events,
             bridge,
-            st: Mutex::new(State::default()),
+            st: Mutex::new(st),
+            store,
+            persist: Mutex::new(Persist::default()),
         }));
         let e = engine.clone();
         tokio::spawn(async move {
@@ -143,22 +177,168 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
+    pub async fn shutdown(&self) {
+        let projects: Vec<ProjectRt> = {
+            let mut st = self.0.st.lock().unwrap();
+            st.threads.clear();
+            st.session_thread.clear();
+            st.projects.drain().map(|(_, p)| p).collect()
+        };
+        for p in projects {
+            let _ = p._child.lock().await.kill().await;
+            drop(p);
+        }
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
         self.0.events.subscribe()
     }
 
     fn emit(&self, ev: ServerEvent) {
-        if let Ok(line) = serde_json::to_string(&ev) {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.0.cfg.data_dir.join("events.jsonl"))
-            {
-                let _ = writeln!(f, "{line}");
+        self.persist(&ev);
+        let _ = self.0.events.send(ev);
+    }
+
+    /// Saves what the person will want after a restart: the thread feed (events),
+    /// threads, and a snapshot of any plan an event touched. Streaming deltas,
+    /// status pings and usage counters are not kept as events.
+    fn persist(&self, ev: &ServerEvent) {
+        let at = now_ms();
+        let store = &self.0.store;
+        let (thread, plan) = {
+            let mut p = self.0.persist.lock().unwrap();
+            match ev {
+                ServerEvent::AgentDelta { thread_id, message_id, text, .. } => {
+                    if !message_id.is_empty() {
+                        p.drafts
+                            .entry(message_id.clone())
+                            .or_insert_with(|| (thread_id.clone(), String::new()))
+                            .1
+                            .push_str(text);
+                    }
+                    return;
+                }
+                ServerEvent::AgentStatus { .. } | ServerEvent::UsageUpdated { .. } => return,
+                ServerEvent::ThreadUpdated { thread } => {
+                    p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
+                    if let Err(e) = store.upsert_thread(thread, at) {
+                        tracing::warn!("saving thread: {e}");
+                    }
+                    return;
+                }
+                ServerEvent::PlanProposed { plan, .. } | ServerEvent::PlanUpdated { plan } => {
+                    p.owner.insert(plan.id.clone(), plan.thread_id.clone());
+                    for s in &plan.steps {
+                        p.owner.insert(s.id.clone(), plan.thread_id.clone());
+                        p.step_plan.insert(s.id.clone(), plan.id.clone());
+                    }
+                    (Some(plan.thread_id.clone()), Some(plan.id.clone()))
+                }
+                ServerEvent::StepProposed { step, hunks, .. } => {
+                    let t = p.owner.get(&step.plan_id).cloned();
+                    p.step_plan.insert(step.id.clone(), step.plan_id.clone());
+                    for h in hunks {
+                        p.hunk_step.insert(h.id.clone(), step.id.clone());
+                        if let Some(t) = &t {
+                            p.owner.insert(h.id.clone(), t.clone());
+                        }
+                    }
+                    (t, Some(step.plan_id.clone()))
+                }
+                ServerEvent::QuestionsAsked { set } => {
+                    p.owner.insert(set.id.clone(), set.thread_id.clone());
+                    (Some(set.thread_id.clone()), None)
+                }
+                _ => {
+                    let step = match ev {
+                        ServerEvent::HunkUpdated { hunk } => Some(hunk.step_id.clone()),
+                        ServerEvent::HunkAnswered { hunk_id, .. } => p.hunk_step.get(hunk_id).cloned(),
+                        ServerEvent::StepApplied { step_id, .. }
+                        | ServerEvent::CoachHints { step_id, .. } => Some(step_id.clone()),
+                        ServerEvent::CheckResult { result } => Some(result.step_id.clone()),
+                        ServerEvent::CoachFeedback { feedback } => Some(feedback.step_id.clone()),
+                        _ => None,
+                    };
+                    let thread = match ev {
+                        ServerEvent::AgentTool { thread_id, .. }
+                        | ServerEvent::AgentError { thread_id, .. }
+                        | ServerEvent::ClarifyAsked { thread_id, .. } => Some(thread_id.clone()),
+                        ServerEvent::QuestionsGraded { set_id, .. } => p.owner.get(set_id).cloned(),
+                        _ => step.as_ref().and_then(|s| p.owner.get(s).cloned()),
+                    };
+                    let plan = step.and_then(|s| p.step_plan.get(&s).cloned());
+                    (thread, plan)
+                }
+            }
+        };
+        if let Err(e) = store.add_event(thread.as_deref(), at, ev) {
+            tracing::warn!("saving event: {e}");
+        }
+        if let Some(t) = &thread {
+            let _ = store.touch_thread(t, at);
+        }
+        if let (Some(plan_id), Some(t)) = (plan, thread) {
+            // The gate may be locked by our caller: snapshot it from a task.
+            if let Ok(h) = tokio::runtime::Handle::try_current() {
+                let e = self.clone();
+                h.spawn(async move { e.save_plan(&t, &plan_id) });
             }
         }
-        let _ = self.0.events.send(ev);
+    }
+
+    fn save_plan(&self, thread_id: &str, plan_id: &str) {
+        let pid = self.0.persist.lock().unwrap().thread_project.get(thread_id).cloned();
+        let pid = match pid {
+            Some(p) => p,
+            None => match self.0.store.thread(thread_id) {
+                Ok(Some(t)) => t.thread.project_id,
+                _ => return,
+            },
+        };
+        let Ok(g) = self.gate(&pid) else { return };
+        let snap = g.lock().unwrap().snapshot(plan_id);
+        if let Some((plan, props)) = snap {
+            let at = now_ms();
+            let _ = self.0.store.save_plan(&pid, &plan, at);
+            for p in &props {
+                let _ = self.0.store.save_proposal(plan_id, p, at);
+            }
+        }
+    }
+
+    /// Provider keys veeria keeps for OpenCode, as OPENCODE_AUTH_CONTENT JSON.
+    /// Stored in veeria's data dir, readable by the owner only.
+    fn keys_path(&self) -> PathBuf {
+        self.0.cfg.data_dir.join("keys.json")
+    }
+
+    fn load_keys(&self) -> serde_json::Map<String, Value> {
+        std::fs::read_to_string(self.keys_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_key(&self, provider: &str, key: &str) -> Result<()> {
+        let mut keys = self.load_keys();
+        keys.insert(provider.into(), serde_json::json!({ "type": "api", "key": key }));
+        let path = self.keys_path();
+        let tmp = path.with_extension("tmp");
+        {
+            use std::io::Write;
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600);
+            }
+            let mut f = o.open(&tmp)?;
+            f.write_all(serde_json::to_string(&keys)?.as_bytes())?;
+        }
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
     }
 
     fn status(&self, thread_id: &str, status: ThreadStatus, mood: LumiMood, line: &str) {
@@ -197,8 +377,36 @@ impl Engine {
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
-        let settings = load_settings(&root);
-        let gate = Gate::new(&root, settings.clone());
+        let settings = match self.0.store.project_settings(&pid)? {
+            Some(s) => s,
+            // First open: import an older .veeria/settings.json if there is one.
+            None => load_settings(&root),
+        };
+        let mut gate = Gate::new(&root, settings.clone());
+        // Plans and proposals from earlier runs.
+        {
+            let plans = self.0.store.plans(&pid).unwrap_or_default();
+            let ids: Vec<String> = plans.iter().map(|p| p.id.clone()).collect();
+            let props = self.0.store.proposals(&ids).unwrap_or_default();
+            let mut p = self.0.persist.lock().unwrap();
+            for plan in &plans {
+                p.owner.insert(plan.id.clone(), plan.thread_id.clone());
+                for s in &plan.steps {
+                    p.owner.insert(s.id.clone(), plan.thread_id.clone());
+                    p.step_plan.insert(s.id.clone(), plan.id.clone());
+                }
+            }
+            for pr in &props {
+                for h in &pr.hunks {
+                    p.hunk_step.insert(h.id.clone(), pr.step.id.clone());
+                    if let Some(t) = p.owner.get(&pr.step.id).cloned() {
+                        p.owner.insert(h.id.clone(), t);
+                    }
+                }
+            }
+            drop(p);
+            gate.restore(plans, props);
+        }
         let mut languages: Vec<String> = gate
             .index
             .files()
@@ -217,6 +425,7 @@ impl Engine {
             languages,
             branch: checks::current_branch(&root).await,
         };
+        self.0.store.upsert_project(&project, &settings, now_ms())?;
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
             anyhow!(
                 "OpenCode was not found. Set VEERIA_OPENCODE_BIN or bundle the opencode sidecar"
@@ -231,18 +440,47 @@ impl Engine {
             .join("opencode");
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
+        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        let client = spawned.client.clone();
+        self.0.st.lock().unwrap().projects.insert(
+            pid.clone(),
+            ProjectRt {
+                project: project.clone(),
+                gate: Arc::new(Mutex::new(gate)),
+                client,
+                _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
+                _iso: iso,
+            },
+        );
+        Ok(ProjectOpened {
+            project,
+            settings,
+            git_initialised,
+        })
+    }
+
+    /// Starts an isolated OpenCode for a project with veeria's current keys and
+    /// follows its event stream (reconnecting while it is alive).
+    async fn start_sidecar(
+        &self,
+        bin: &Path,
+        root: &Path,
+        config_dir: &Path,
+    ) -> Result<(opencode::Spawned, Arc<opencode::Isolation>)> {
+        let iso = Arc::new(opencode::Isolation::new(&self.0.cfg.data_dir)?);
+        let auth = Value::Object(self.load_keys()).to_string();
         let spawned = opencode::spawn(
-            &bin,
-            &root,
-            &config_dir,
+            bin,
+            root,
+            config_dir,
             &self.0.bridge.url,
             &self.0.bridge.token,
+            &iso,
+            &auth,
         )
         .await?;
-        let client = spawned.client.clone();
-        // Follow OpenCode's event stream for this project (reconnects if it drops).
         let e = self.clone();
-        let c = client.clone();
+        let c = spawned.client.clone();
         tokio::spawn(async move {
             loop {
                 let (tx, mut rx) = mpsc::unbounded_channel();
@@ -258,20 +496,71 @@ impl Engine {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
-        self.0.st.lock().unwrap().projects.insert(
-            pid.clone(),
-            ProjectRt {
-                project: project.clone(),
-                gate: Arc::new(Mutex::new(gate)),
-                client,
-                _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
-            },
+        Ok((spawned, iso))
+    }
+
+    /// Restarts a project's OpenCode so it picks up new keys. Its sessions are
+    /// thrown away; each thread continues in a fresh session rebuilt from
+    /// veeria's store on its next message.
+    // Boxed: restarting is reachable from the event loop that start_sidecar spawns.
+    fn restart_sidecar<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.restart_sidecar_inner(project_id))
+    }
+
+    async fn restart_sidecar_inner(&self, project_id: &str) -> Result<()> {
+        let root = PathBuf::from(
+            &self
+                .0
+                .st
+                .lock()
+                .unwrap()
+                .projects
+                .get(project_id)
+                .ok_or_else(|| anyhow!("project {project_id} is not open"))?
+                .project
+                .root_path,
         );
-        Ok(ProjectOpened {
-            project,
-            settings,
-            git_initialised,
-        })
+        let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref())
+            .ok_or_else(|| anyhow!("OpenCode was not found"))?;
+        let config_dir = self
+            .0
+            .cfg
+            .data_dir
+            .join("projects")
+            .join(project_id)
+            .join("opencode");
+        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        let old = {
+            let mut st = self.0.st.lock().unwrap();
+            let thread_ids: Vec<Id> = st
+                .threads
+                .values()
+                .filter(|t| t.thread.project_id == project_id)
+                .map(|t| t.thread.id.clone())
+                .collect();
+            for id in &thread_ids {
+                if let Some(t) = st.threads.get_mut(id) {
+                    if let Some(s) = t.session.take() {
+                        st.session_thread.remove(&s);
+                    }
+                }
+            }
+            let p = st
+                .projects
+                .get_mut(project_id)
+                .ok_or_else(|| anyhow!("project {project_id} is not open"))?;
+            p.client = spawned.client.clone();
+            (
+                std::mem::replace(&mut p._child, Arc::new(tokio::sync::Mutex::new(spawned.child))),
+                std::mem::replace(&mut p._iso, iso),
+            )
+        };
+        let _ = old.0.lock().await.kill().await;
+        drop(old);
+        Ok(())
     }
 
     pub fn update_settings(
@@ -280,14 +569,8 @@ impl Engine {
         settings: ProjectSettings,
     ) -> Result<ProjectSettings> {
         let gate = self.gate(project_id)?;
-        let mut g = gate.lock().unwrap();
-        let dir = g.root.join(".veeria");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(
-            dir.join("settings.json"),
-            serde_json::to_string_pretty(&settings)?,
-        )?;
-        g.settings = settings.clone();
+        self.0.store.set_project_settings(project_id, &settings)?;
+        gate.lock().unwrap().settings = settings.clone();
         Ok(settings)
     }
 
@@ -314,14 +597,42 @@ impl Engine {
     }
 
     fn thread_project(&self, thread_id: &str) -> Result<Id> {
-        self.0
+        if let Some(p) = self
+            .0
             .st
             .lock()
             .unwrap()
             .threads
             .get(thread_id)
             .map(|t| t.thread.project_id.clone())
-            .ok_or_else(|| anyhow!("unknown thread {thread_id}"))
+        {
+            return Ok(p);
+        }
+        // A thread from an earlier run: bring it back without an OpenCode session.
+        let saved = self
+            .0
+            .store
+            .thread(thread_id)?
+            .ok_or_else(|| anyhow!("unknown thread {thread_id}"))?;
+        let mut thread = saved.thread;
+        if thread.status == ThreadStatus::Working {
+            thread.status = ThreadStatus::Idle;
+        }
+        let pid = thread.project_id.clone();
+        self.0
+            .persist
+            .lock()
+            .unwrap()
+            .thread_project
+            .insert(thread.id.clone(), pid.clone());
+        self.0.st.lock().unwrap().threads.entry(thread_id.into()).or_insert(ThreadRt {
+            thread,
+            session: None,
+            model_idx: 0,
+            last_prompt: None,
+            note: None,
+        });
+        Ok(pid)
     }
 
     /// Finds the project and gate that own a plan, step or hunk id.
@@ -432,6 +743,11 @@ impl Engine {
 
     pub async fn send(&self, thread_id: &str, text: &str, mode: ThreadMode) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
+        let history = self.0.store.messages(thread_id).unwrap_or_default();
+        self.0
+            .store
+            .add_message(&new_id("msg"), thread_id, "user", text, None, now_ms())?;
+        let _ = self.0.store.touch_thread(thread_id, now_ms());
         // A message while a plan or clarify card is open is an answer to it.
         let (plan_wait, clarify_wait) = {
             let st = self.0.st.lock().unwrap();
@@ -473,6 +789,7 @@ impl Engine {
             bail!("Answers required is on: answer lumi's questions first (question set {set})");
         }
         let client = self.client(&pid)?;
+        let mut fresh = false;
         let session = {
             let existing = self
                 .0
@@ -495,6 +812,7 @@ impl Engine {
                         .map(|t| t.thread.title.clone())
                         .unwrap_or_default();
                     let s = client.create_session(&format!("veeria: {title}")).await?;
+                    fresh = true;
                     let mut st = self.0.st.lock().unwrap();
                     st.session_thread.insert(s.clone(), thread_id.into());
                     if let Some(t) = st.threads.get_mut(thread_id) {
@@ -503,6 +821,11 @@ impl Engine {
                     s
                 }
             }
+        };
+        let plan_now = if fresh {
+            self.gate(&pid)?.lock().unwrap().latest_plan(thread_id)
+        } else {
+            None
         };
         let (prompt, model) = {
             let chain = self.model_chain(&pid);
@@ -513,6 +836,9 @@ impl Engine {
                 .ok_or_else(|| anyhow!("unknown thread"))?;
             t.thread.mode = mode;
             let mut prompt = String::new();
+            if fresh && !history.is_empty() {
+                prompt.push_str(&rehydrate(&history, plan_now.as_ref()));
+            }
             if let Some(n) = t.note.take() {
                 prompt.push_str(&format!("[veeria note] {n}\n\n"));
             }
@@ -566,9 +892,27 @@ impl Engine {
         }
         let e = self.clone();
         let tid = thread_id.to_string();
+        let iso = self
+            .thread_project(thread_id)
+            .ok()
+            .and_then(|p| self.0.st.lock().unwrap().projects.get(&p).map(|p| p._iso.clone()));
+        let mut log_at = iso.as_ref().map(|i| i.log_offset()).unwrap_or(0);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                // A provider error OpenCode only logged (it keeps retrying quietly).
+                let session = e.0.st.lock().unwrap().threads.get(&tid).and_then(|t| t.session.clone());
+                if let (Some(iso), Some(s)) = (&iso, &session) {
+                    let errs = iso.stream_errors(s, &mut log_at);
+                    if let Some(msg) = errs.into_iter().rev().find(|m| opencode::is_limit_error(m)) {
+                        if let Ok(c) = e.thread_project(&tid).and_then(|p| e.client(&p)) {
+                            let _ = c.abort(s).await;
+                        }
+                        e.0.st.lock().unwrap().last_activity.insert(tid.clone(), now_ms());
+                        e.on_agent_error(&tid, &msg).await;
+                        continue;
+                    }
+                }
                 let (status, waiting, idle_for) = {
                     let mut st = e.0.st.lock().unwrap();
                     let Some(status) = st.threads.get(&tid).map(|t| t.thread.status) else {
@@ -808,14 +1152,9 @@ impl Engine {
     }
 
     fn log_tuning(&self, kind: &str, h: &Hunk) {
-        use std::io::Write;
-        let line = serde_json::json!({ "kind": kind, "at": now_ms(), "guidelines": risk::GUIDELINES_VERSION, "symbol": h.symbol, "tierReason": h.tier_reason, "newText": h.new_text });
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.0.cfg.data_dir.join("tier-corrections.jsonl"))
-        {
-            let _ = writeln!(f, "{line}");
+        let body = serde_json::json!({ "guidelines": risk::GUIDELINES_VERSION, "symbol": h.symbol, "tierReason": h.tier_reason, "newText": h.new_text });
+        if let Err(e) = self.0.store.log_tuning(now_ms(), kind, &body) {
+            tracing::warn!("saving tier correction: {e}");
         }
     }
 
@@ -889,7 +1228,7 @@ impl Engine {
                 for h in hunks {
                     self.emit(ServerEvent::HunkUpdated { hunk: h });
                 }
-                if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).map(|p| p.clone()) {
+                if let Ok(plan) = g.lock().unwrap().plan_of_step(step_id).cloned() {
                     self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so lumi is re-proposing this step.".into() });
                 }
                 if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
@@ -949,12 +1288,9 @@ impl Engine {
         .await
         .ok();
         if let (Some(b), Some(a)) = (before, after) {
-            self.0
-                .st
-                .lock()
-                .unwrap()
-                .checkpoints
-                .insert(step_id.into(), (b, a));
+            if let Err(e) = self.0.store.save_checkpoint(_pid, step_id, &b, &a, now_ms()) {
+                tracing::warn!("saving checkpoint: {e}");
+            }
         }
         let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.passed).collect();
         let mut report = match &coach_note {
@@ -1002,6 +1338,13 @@ impl Engine {
         }
         if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
             self.0.bridge.resolve(&call, report);
+        } else if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(&plan.thread_id) {
+            // No agent turn is waiting (e.g. applied after a restart): tell it next time.
+            let n = t.note.get_or_insert_with(String::new);
+            if !n.is_empty() {
+                n.push_str("\n\n");
+            }
+            n.push_str(&format!("Step {} ({}) was applied while you were away.\n{report}", step.order, step.file));
         }
         let (mood, line) = if failed.is_empty() {
             (LumiMood::Happy, "got it")
@@ -1239,6 +1582,10 @@ impl Engine {
                 tries > 0 && (g.map(|g| g.correct != Some(false)).unwrap_or(false) || tries >= 2)
             });
             q.cleared = q.cleared || ok;
+            let _ = self
+                .0
+                .store
+                .save_question_set(&q.project_id, &q.set, &q.attempts, q.cleared);
             q.cleared
         };
         self.emit(ServerEvent::QuestionsGraded {
@@ -1255,12 +1602,9 @@ impl Engine {
         let (_, g) = self.gate_for_step(step_id)?;
         let before = self
             .0
-            .st
-            .lock()
-            .unwrap()
-            .checkpoints
-            .get(step_id)
-            .map(|c| c.0.clone())
+            .store
+            .checkpoint(step_id)?
+            .map(|c| c.0)
             .ok_or_else(|| anyhow!("no checkpoint for {step_id}"))?;
         let (root, plan) = {
             let gg = g.lock().unwrap();
@@ -1398,6 +1742,194 @@ impl Engine {
         Ok(parent.join(name))
     }
 
+    /// The project gate and project-relative path for a path the person is
+    /// changing; refused while a step touching it is under review.
+    fn gated_path(&self, path: &str, verb: &str) -> Result<(Arc<Mutex<Gate>>, PathBuf, String)> {
+        let full = self.project_path_for_write(path)?;
+        let (_, g) = self
+            .gate_for(|g| full.starts_with(&g.root))
+            .map_err(|_| anyhow!("{path} is outside the open projects"))?;
+        let rel = {
+            let gg = g.lock().unwrap();
+            if full == gg.root {
+                bail!("veeria does not {verb} the project folder itself");
+            }
+            let rel = full
+                .strip_prefix(&gg.root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if let Some(step) = gg.path_in_review(&rel) {
+                bail!(
+                    "{} has step {} under review; finish or cancel that step first",
+                    step.file,
+                    step.order
+                );
+            }
+            rel
+        };
+        Ok((g, full, rel))
+    }
+
+    /// Creates an empty file or a folder. Refuses to replace anything.
+    pub fn fs_create(&self, path: &str, dir: bool) -> Result<()> {
+        let (g, full, rel) = self.gated_path(path, "create")?;
+        if full.exists() {
+            bail!("{rel} already exists");
+        }
+        if dir {
+            std::fs::create_dir_all(&full)?;
+        } else {
+            if let Some(p) = full.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&full)?;
+            g.lock().unwrap().index.set_file(&rel, "");
+        }
+        Ok(())
+    }
+
+    /// Renames or moves a file or folder inside the project.
+    pub fn fs_rename(&self, from: &str, to: &str) -> Result<()> {
+        let (g, src, _) = self.gated_path(from, "rename")?;
+        let (g2, dst, rel_to) = self.gated_path(to, "rename")?;
+        if !Arc::ptr_eq(&g, &g2) {
+            bail!("moving between projects is not supported");
+        }
+        if !src.exists() {
+            bail!("{from} does not exist");
+        }
+        if dst.exists() {
+            bail!("{rel_to} already exists");
+        }
+        if let Some(p) = dst.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::rename(&src, &dst)?;
+        g.lock().unwrap().index.refresh();
+        Ok(())
+    }
+
+    /// Deletes a file or folder. Files tracked by git stay recoverable from the
+    /// last commit or a veeria checkpoint.
+    pub fn fs_delete(&self, path: &str) -> Result<()> {
+        let (g, full, rel) = self.gated_path(path, "delete")?;
+        let meta = std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
+        if meta.is_dir() {
+            std::fs::remove_dir_all(&full)?;
+        } else {
+            std::fs::remove_file(&full)?;
+        }
+        g.lock().unwrap().index.refresh();
+        Ok(())
+    }
+
+    /// Text search across the project, honouring .gitignore. At most SEARCH_CAP hits.
+    pub fn search_text(
+        &self,
+        project_id: &str,
+        query: &str,
+        regex: bool,
+        case_sensitive: bool,
+        glob: Option<&str>,
+    ) -> Result<SearchResult> {
+        let root = self.gate(project_id)?.lock().unwrap().root.clone();
+        let q = query.to_string();
+        let glob = glob.map(String::from);
+        search::run(&root, &q, regex, case_sensitive, glob.as_deref(), search::SEARCH_CAP)
+    }
+
+    /// Requests per model per day for the last `days` days (default 30).
+    pub fn usage_summary(&self, days: Option<u32>) -> Result<Vec<UsageDay>> {
+        let today = now_ms() / 86_400_000;
+        self.0
+            .store
+            .usage_since(today.saturating_sub(days.unwrap_or(30) as u64))
+    }
+
+    /// Recently opened projects, newest first.
+    pub fn projects_recent(&self) -> Result<Vec<ProjectSummary>> {
+        Ok(self
+            .0
+            .store
+            .recent_projects(30)?
+            .into_iter()
+            .map(|p| ProjectSummary {
+                exists: Path::new(&p.root_path).is_dir(),
+                id: p.id,
+                name: p.name,
+                root_path: p.root_path,
+                opened_at: p.opened_at,
+            })
+            .collect())
+    }
+
+    /// A project's threads, most recently active first.
+    pub fn threads_list(&self, project_id: &str) -> Result<Vec<ThreadSummary>> {
+        let mut list = self.0.store.threads(project_id)?;
+        let st = self.0.st.lock().unwrap();
+        for t in list.iter_mut() {
+            if let Some(rt) = st.threads.get(&t.thread.id) {
+                t.thread = rt.thread.clone();
+            } else if t.thread.status == ThreadStatus::Working {
+                // Saved mid-turn by an earlier run that ended.
+                t.thread.status = ThreadStatus::Idle;
+            }
+        }
+        list.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        Ok(list)
+    }
+
+    /// Everything needed to redraw a thread: messages and events in order, plus
+    /// its latest plan as it stands now.
+    pub fn thread_load(&self, thread_id: &str) -> Result<ThreadFeed> {
+        let mut summary = self
+            .0
+            .store
+            .thread(thread_id)?
+            .ok_or_else(|| anyhow!("unknown thread {thread_id}"))?;
+        if let Some(rt) = self.0.st.lock().unwrap().threads.get(thread_id) {
+            summary.thread = rt.thread.clone();
+        } else if summary.thread.status == ThreadStatus::Working {
+            summary.thread.status = ThreadStatus::Idle;
+        }
+        let mut items: Vec<FeedItem> = self
+            .0
+            .store
+            .messages(thread_id)?
+            .into_iter()
+            .map(|(role, text, at)| FeedItem::Message { role, text, at })
+            .collect();
+        items.extend(
+            self.0
+                .store
+                .events(thread_id)?
+                .into_iter()
+                .map(|(at, event)| FeedItem::Event { at, event }),
+        );
+        items.sort_by_key(|i| match i {
+            FeedItem::Message { at, .. } | FeedItem::Event { at, .. } => *at,
+        });
+        let pid = summary.thread.project_id.clone();
+        let plan = match self.gate(&pid) {
+            Ok(g) => g.lock().unwrap().latest_plan(thread_id),
+            Err(_) => self
+                .0
+                .store
+                .plans(&pid)?
+                .into_iter()
+                .rfind(|p| p.thread_id == thread_id),
+        };
+        Ok(ThreadFeed {
+            thread: summary,
+            items,
+            plan,
+        })
+    }
+
     pub fn fs_list(&self, path: &str) -> Result<Vec<FsEntry>> {
         let dir = self.project_path(path)?;
         let mut out: Vec<FsEntry> = std::fs::read_dir(&dir)?
@@ -1475,8 +2007,19 @@ impl Engine {
         Ok(out)
     }
 
+    /// Saves the key in veeria (used for every later OpenCode run) and hands it
+    /// to the running OpenCode for this run.
     pub async fn models_set_key(&self, project_id: &str, provider: &str, key: &str) -> Result<()> {
-        self.client(project_id)?.set_key(provider, key).await
+        self.save_key(provider, key)?;
+        // OpenCode reads keys at start (OPENCODE_AUTH_CONTENT); nothing goes to its auth store.
+        let busy = self.0.st.lock().unwrap().threads.values().any(|t| {
+            t.thread.project_id == project_id && t.thread.status == ThreadStatus::Working
+        });
+        if busy {
+            // Don't cut a running turn: the key is used from the next OpenCode start.
+            return Ok(());
+        }
+        self.restart_sidecar(project_id).await
     }
 
     /// One question to a fast model in a fresh read-only session; falls back along the free chain.
@@ -1765,6 +2308,7 @@ impl Engine {
                 .collect(),
         };
         let n = set.questions.len();
+        let _ = self.0.store.save_question_set(&pid, &set, &HashMap::new(), false);
         self.0.st.lock().unwrap().qsets.insert(
             set.id.clone(),
             QSet {
@@ -1872,21 +2416,26 @@ impl Engine {
                     info["modelID"].as_str().unwrap_or("").to_string(),
                 );
                 let day = now_ms() / 86_400_000;
-                let count = {
-                    let mut st = self.0.st.lock().unwrap();
-                    if !st.counted_messages.insert(mid) {
-                        return;
-                    }
-                    let e = st
-                        .usage
-                        .entry(format!("{provider}/{model}"))
-                        .or_insert((day, 0));
-                    if e.0 != day {
-                        *e = (day, 0);
-                    }
-                    e.1 += 1;
-                    e.1
-                };
+                if !self.0.st.lock().unwrap().counted_messages.insert(mid.clone()) {
+                    return;
+                }
+                let count = self
+                    .0
+                    .store
+                    .bump_usage(&format!("{provider}/{model}"), day)
+                    .unwrap_or(0);
+                // The finished assistant text becomes part of veeria's transcript.
+                let draft = self.0.persist.lock().unwrap().drafts.remove(&mid);
+                if let Some((t, text)) = draft.filter(|d| !d.1.trim().is_empty()) {
+                    let _ = self.0.store.add_message(
+                        &mid,
+                        &t,
+                        "assistant",
+                        &text,
+                        Some(&format!("{provider}/{model}")),
+                        now_ms(),
+                    );
+                }
                 let free = info["cost"].as_f64().unwrap_or(0.0) == 0.0;
                 let full = format!("{provider}/{model}");
                 self.emit(ServerEvent::UsageUpdated {
@@ -1921,6 +2470,7 @@ impl Engine {
                         .as_str()
                         .unwrap_or("")
                         .to_string();
+                    tracing::info!(thread_id = %thread_id, message = %m, "opencode retrying");
                     if opencode::is_limit_error(&m) {
                         let session = session.to_string();
                         if let Ok(c) = self
@@ -1972,6 +2522,12 @@ impl Engine {
 
     /// Rate limits and unavailable models: mark limited and retry on the next free model.
     async fn on_agent_error(&self, thread_id: &str, msg: &str) {
+        // veeria aborts turns itself (watchdog, limits, cancel); the resulting
+        // "Aborted" message error is not news for the person.
+        tracing::info!(thread_id, msg, "agent error");
+        if msg.trim() == "Aborted" {
+            return;
+        }
         if !opencode::is_limit_error(msg) {
             self.emit(ServerEvent::AgentError {
                 thread_id: thread_id.into(),
@@ -2042,11 +2598,86 @@ impl Engine {
             reset_at: now_ms() + 3_600_000,
         });
         match retry {
-            Some((model, session)) => {
-                let text = format!("[veeria] The previous model ({failed}) stopped responding or hit its limit. Continue the task from where it left off.");
+            Some((model, old_session)) => {
+                // A turn cancelled while OpenCode was still stuck before streaming
+                // leaves that OpenCode process cancelling every later turn, so after a
+                // stall veeria restarts it (when no other thread of the project is
+                // mid-turn). Either way the next model gets a fresh session with the
+                // thread's context from veeria's store.
+                let mut client = client;
+                let stalled = msg.contains("no response for");
+                let others_busy = self.0.st.lock().unwrap().threads.values().any(|t| {
+                    t.thread.id != thread_id
+                        && t.thread.project_id == pid
+                        && t.thread.status == ThreadStatus::Working
+                });
+                if stalled && !others_busy {
+                    match self.restart_sidecar(&pid).await {
+                        Ok(()) => {
+                            if let Ok(c) = self.client(&pid) {
+                                client = c;
+                            }
+                        }
+                        Err(err) => tracing::warn!("restarting OpenCode: {err}"),
+                    }
+                }
+                let session = match client.create_session("veeria: continued").await {
+                    Ok(s) => s,
+                    Err(err) => {
+                        self.emit(ServerEvent::AgentError {
+                            thread_id: thread_id.into(),
+                            message: format!("could not continue on {model}: {err}"),
+                        });
+                        return;
+                    }
+                };
+                {
+                    let mut st = self.0.st.lock().unwrap();
+                    st.session_thread.remove(&old_session);
+                    st.session_thread.insert(session.clone(), thread_id.into());
+                    if let Some(t) = st.threads.get_mut(thread_id) {
+                        t.session = Some(session.clone());
+                    }
+                }
+                let history = self.0.store.messages(thread_id).unwrap_or_default();
+                let plan = self
+                    .gate(&pid)
+                    .ok()
+                    .and_then(|g| g.lock().unwrap().latest_plan(thread_id));
+                let last = self
+                    .0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .threads
+                    .get(thread_id)
+                    .and_then(|t| t.last_prompt.clone());
+                let mut text = rehydrate(&history, plan.as_ref());
+                text.push_str(&format!(
+                    "[veeria] The previous model ({failed}) stopped responding or hit its limit, so you are taking over. "
+                ));
+                match (&plan, last) {
+                    (Some(p), _) if p.status != PlanStatus::Done => text.push_str(
+                        "Continue the task from where it left off: check the plan state above and carry on with the next step.",
+                    ),
+                    (_, Some(prompt)) => {
+                        text.push_str("Handle the person's latest request:\n\n");
+                        text.push_str(&prompt);
+                    }
+                    _ => text.push_str("Continue the task from where it left off."),
+                }
+                self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+                self.0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .last_activity
+                    .insert(thread_id.into(), now_ms());
                 let _ = client
                     .prompt_async(&session, "veeria", &ModelRef::parse(&model), &text)
                     .await;
+                let _ = client.delete_session(&old_session).await;
+                self.spawn_watchdog(thread_id);
             }
             None => {
                 self.emit(ServerEvent::AgentError {
@@ -2059,6 +2690,33 @@ impl Engine {
             }
         }
     }
+}
+
+/// The start of a new OpenCode session for a thread with history: OpenCode
+/// keeps nothing between runs, so veeria hands back the recent transcript.
+fn rehydrate(history: &[(String, String, u64)], plan: Option<&Plan>) -> String {
+    const MAX_MESSAGES: usize = 16;
+    const MAX_CHARS: usize = 1200;
+    let mut out = String::from(
+        "[veeria] This thread started earlier. Recent conversation, restored by veeria:\n",
+    );
+    let start = history.len().saturating_sub(MAX_MESSAGES);
+    for (role, text, _) in &history[start..] {
+        let t: String = text.chars().take(MAX_CHARS).collect();
+        let cut = if text.chars().count() > MAX_CHARS { " [...]" } else { "" };
+        out.push_str(&format!("\n{role}: {t}{cut}\n"));
+    }
+    if let Some(p) = plan {
+        out.push_str(&format!(
+            "\nCurrent plan (id {}, {:?}): {}\n{}",
+            p.id,
+            p.status,
+            p.goal,
+            describe_steps(p)
+        ));
+    }
+    out.push_str("\nRe-read any file before changing it. The person's new message follows.\n\n");
+    out
 }
 
 fn describe_steps(plan: &Plan) -> String {
@@ -2101,9 +2759,7 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
         || model.starts_with("lmstudio/")
     {
         Privacy::Private
-    } else if free && model.starts_with("opencode/") {
-        Privacy::MayTrain
-    } else if model.ends_with(":free") {
+    } else if (free && model.starts_with("opencode/")) || model.ends_with(":free") {
         Privacy::MayTrain
     } else {
         Privacy::Retained
