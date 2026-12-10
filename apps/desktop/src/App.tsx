@@ -12,6 +12,8 @@ import { useGlobalKeys } from './state/keys';
 import { TitleBar, ActivityBar, SidePanel, StatusBar } from './shell/Shell';
 import { Tabs } from './shell/Tabs';
 import { CodeEditor } from './editor/CodeEditor';
+import { ImageView, BinaryView, MarkdownView } from './preview/Preview';
+import { MD_PREFIX, isImage, isMarkdown } from './preview/kinds';
 import { FlowView } from './flow/FlowView';
 import { AgentPanel } from './agent/AgentPanel';
 import { CommandPalette } from './palette/CommandPalette';
@@ -87,6 +89,7 @@ function Groups() {
 
 function Center({ g }: { g: number }) {
   const active = useStore((s) => groupView(s, g).active);
+  const binary = useStore((s) => (active ? s.binary[active] : undefined));
   if (!active) {
     return (
       <div className="vx-flow-empty">
@@ -99,6 +102,9 @@ function Center({ g }: { g: number }) {
   if (active === SHORTCUTS_TAB) return <ShortcutsView />;
   if (active === LEARN_TAB) return <CodeMap />;
   if (active.startsWith(DIFF_PREFIX)) return <DiffView key={active} path={active.slice(DIFF_PREFIX.length)} />;
+  if (active.startsWith(MD_PREFIX)) return <MarkdownView key={active} path={active.slice(MD_PREFIX.length)} />;
+  if (isImage(active)) return <ImageView key={active} path={active} />;
+  if (binary != null) return <BinaryView path={active} size={binary} />;
   return <CodeEditor path={active} />;
 }
 
@@ -116,6 +122,11 @@ function EditorHeader({ g }: { g: number }) {
     <div className={`vx-crumbs ${here ? 'step' : ''}`}>
       <span className="muted vx-crumbs-path">{crumbs.join(' › ')}</span>
       <span style={{ flex: 1 }} />
+      {isMarkdown(active) && !here && (
+        <button className="btn ghost sm" title="Open preview to the side (⌘⇧V)" onClick={() => useStore.getState().splitRight(MD_PREFIX + active)}>
+          Preview
+        </button>
+      )}
       {here && step.mode === 'review' && (
         <>
           <span className="muted vx-crumbs-step" title={step.intent}>Step {step.order} of {total} · {step.intent}</span>
