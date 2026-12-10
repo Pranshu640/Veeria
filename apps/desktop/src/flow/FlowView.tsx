@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
-import type { GraphDelta, GraphNode, NodeStatus } from '@veeria/contracts';
+import type { GraphDelta, GraphNode, NodeStatus, TourStop } from '@veeria/contracts';
 import { useStore, stepHunks } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
@@ -68,7 +68,80 @@ const STATUS_LABEL: Record<NodeStatus, string> = {
   unchanged: 'unchanged caller',
 };
 
+/** A walkthrough as a graph: one node per stop's function, edges in the order the tour goes. */
+function tourGraph(stops: TourStop[]): { graph: GraphDelta; nodeOf: string[] } {
+  const ids = new Map<string, string>();
+  const nodes: GraphNode[] = [];
+  const nodeOf = stops.map((s) => {
+    const k = s.nodeId ?? `${s.file}#${s.symbol}`;
+    if (!ids.has(k)) {
+      ids.set(k, `n${ids.size}`);
+      nodes.push({ id: ids.get(k)!, name: s.symbol, file: s.file, kind: 'function', status: 'unchanged' });
+    }
+    return ids.get(k)!;
+  });
+  const edges = nodeOf.slice(1).map((to, i) => ({ id: `e${i}`, from: nodeOf[i], to, status: 'existing' as const })).filter((e) => e.from !== e.to);
+  return { graph: { scope: 'symbol', rootId: nodeOf[0] ?? '', nodes, edges }, nodeOf };
+}
+
+function TourFlow() {
+  const tour = useStore((s) => s.tour)!;
+  const theme = useStore((s) => s.theme);
+  const { graph, nodeOf } = useMemo(() => tourGraph(tour.walk.stops), [tour.walk]);
+  const [laid, setLaid] = useState<Laid | null>(null);
+  useEffect(() => { void layout(graph, 'file').then(setLaid); }, [graph]);
+  const here = nodeOf[tour.index];
+  const seen = new Set(nodeOf.slice(0, tour.index));
+  return (
+    <div className="vx-flow">
+      <div className="vx-flow-bar">
+        <span className="display" style={{ fontSize: 15 }}>{tour.walk.title}</span>
+        <span className="mono muted" style={{ fontSize: 11.5 }}>walkthrough · stop {tour.index + 1} of {tour.walk.stops.length}</span>
+        <span style={{ flex: 1 }} />
+        <button className="btn sm ghost" onClick={() => useStore.getState().endTour()}>End walkthrough</button>
+      </div>
+      <div className="vx-flow-canvas">
+        {laid && (
+          <div className="vx-flow-stage" style={{ width: laid.w, height: laid.h }}>
+            {laid.groups.map((g) => (
+              <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}><span className="mono">{g.id}</span></div>
+            ))}
+            <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
+              <defs>
+                <marker id="arr-tour" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="vx-arrow existing" /></marker>
+              </defs>
+              {graph.edges.map((e) => {
+                const p = laid.edges[e.id];
+                if (!p) return null;
+                const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
+                return <path key={e.id} d={d} className={`vx-edge existing ${e.to === here ? 'hot' : ''}`} markerEnd="url(#arr-tour)" />;
+              })}
+            </svg>
+            {graph.nodes.map((n) => {
+              const pos = laid.nodes[n.id];
+              if (!pos) return null;
+              const st = n.id === here ? 'review' : seen.has(n.id) ? 'added' : 'planned';
+              return (
+                <button key={n.id} className={`vx-node st-${st}`} style={{ left: pos.x, top: pos.y, width: NW, height: NH }} onClick={() => useStore.getState().tourGo(nodeOf.indexOf(n.id))} title={`${n.file}\nclick to go to this stop`}>
+                  <span className="vx-node-name mono">{n.name}</span>
+                  <span className="vx-node-sub"><span className="vx-ellipsis">{n.file.split('/').pop()}</span>{n.id === here && <Icon name="dot" size={10} color="var(--lamp-edge)" />}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div className="vx-flow-foot muted">Yellow is the stop on screen, green the ones you have read. Click a function to jump there.</div>
+    </div>
+  );
+}
+
 export function FlowView() {
+  const touring = useStore((s) => !!s.tour);
+  return touring ? <TourFlow /> : <PlanFlow />;
+}
+
+function PlanFlow() {
   const graph = useStore((s) => s.graph);
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);

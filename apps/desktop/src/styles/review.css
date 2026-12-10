@@ -98,4 +98,4 @@
 .vx-tour-n { width: 14px; text-align: right; font-size: 11px; }
 .vx-tour-stop-sym { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vx-tour-stop-file { font-size: 11px; }
-.vx-tour-card-foot { display: flex; justify-content: flex-end; }
+.vx-tour-card-foot { display: flex; justify-content: flex-end; gap: 4px; }

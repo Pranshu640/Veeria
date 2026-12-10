@@ -89,6 +89,7 @@ function TourCard({ walk }: { walk: Walkthrough }) {
         ))}
       </ol>
       <div className="vx-tour-card-foot">
+        {playing && <button className="btn sm ghost" onClick={() => st().open(FLOW_TAB)}><Icon name="flow" size={12} /> Flow view</button>}
         {playing
           ? <button className="btn sm ghost" onClick={() => st().endTour()}>End walkthrough</button>
           : <button className="btn sm" onClick={() => st().playWalkthrough(walk)}><Icon name="play" size={12} /> Play again</button>}
