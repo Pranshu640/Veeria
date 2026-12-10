@@ -239,7 +239,7 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
       void (async () => {
         await listenPty();
         try { f.fit(); } catch { /* hidden */ }
-        const id = await invoke<number>('pty_open', { cwd: root ?? '.', cols: t.cols, rows: t.rows });
+        const id = await invoke<number>('pty_open', { cwd: root ?? '.', cols: t.cols, rows: t.rows, shell: usePrefs.getState().terminalShell || null });
         if (disposed) { void invoke('pty_close', { id }); return; }
         pty.current = id;
         sinks.set(id, (ev) => {
