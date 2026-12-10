@@ -42,7 +42,11 @@ struct Inner {
     /// Id lookups for persisting events, kept apart from `st` so `emit` never
     /// waits on the state or gate locks.
     persist: Mutex<Persist>,
+    /// Recent Output panel lines (not stored in veeria.db).
+    logs: Mutex<std::collections::VecDeque<LogLine>>,
 }
+
+const LOG_KEEP: usize = 1000;
 
 #[derive(Default)]
 struct Persist {
@@ -62,6 +66,8 @@ struct ProjectRt {
     _child: Arc<tokio::sync::Mutex<Child>>,
     /// Dropped after the child: removes OpenCode's run dirs.
     _iso: Arc<opencode::Isolation>,
+    /// Live file watching (fs.changed); None if the OS refused a watcher.
+    _watch: Option<crate::watch::ProjectWatch>,
 }
 
 struct ThreadRt {
@@ -160,6 +166,7 @@ impl Engine {
             st: Mutex::new(st),
             store,
             persist: Mutex::new(Persist::default()),
+            logs: Mutex::new(Default::default()),
         }));
         let e = engine.clone();
         tokio::spawn(async move {
@@ -175,6 +182,210 @@ impl Engine {
             }
         });
         Ok(engine)
+    }
+
+    /// Adds a line to the Output panel.
+    fn log(&self, project_id: Option<&str>, source: LogSource, level: LogLevel, text: impl Into<String>) {
+        let line = LogLine {
+            project_id: project_id.map(String::from),
+            source,
+            level,
+            text: text.into(),
+            at: now_ms(),
+        };
+        {
+            let mut q = self.0.logs.lock().unwrap();
+            if q.len() >= LOG_KEEP {
+                q.pop_front();
+            }
+            q.push_back(line.clone());
+        }
+        self.emit(ServerEvent::LogAdded { line });
+    }
+
+    // ---------------------------------------------------------------- walkthroughs
+
+    /// Builds a tour over the call graph and saves it; lumi's notes are added in
+    /// the background and arrive as `walkthrough.updated`.
+    pub fn walkthrough_create(
+        &self,
+        project_id: &str,
+        entry: &str,
+        title: Option<String>,
+    ) -> Result<Walkthrough> {
+        let g = self.gate(project_id)?;
+        let stops = {
+            let mut gg = g.lock().unwrap();
+            gg.index.refresh();
+            graph::walk::path(&gg.index, entry)
+        };
+        if stops.is_empty() {
+            bail!("nothing to walk through for \"{entry}\": name a function, a route or a file in this project");
+        }
+        let texts: Vec<String> = stops.iter().map(|s| s.symbol.text.clone()).collect();
+        let w = Walkthrough {
+            id: new_id("wt"),
+            project_id: project_id.into(),
+            title: title.unwrap_or_else(|| format!("How {} works", stops[0].symbol.short)),
+            entry: entry.into(),
+            stops: stops
+                .into_iter()
+                .map(|s| WalkStop {
+                    id: s.id,
+                    file: s.file,
+                    name: s.symbol.qualified.clone(),
+                    kind: s.symbol.kind,
+                    lines: LineRange { start: s.symbol.start_line, end: s.symbol.end_line },
+                    signature: s.symbol.signature.clone(),
+                    depth: s.depth,
+                    calls: s.calls,
+                    note: String::new(),
+                })
+                .collect(),
+            notes_ready: false,
+            created_at: now_ms(),
+        };
+        self.0.store.save_walkthrough(&w)?;
+        self.emit(ServerEvent::WalkthroughUpdated { walkthrough: w.clone() });
+        let e = self.clone();
+        let mut wt = w.clone();
+        tokio::spawn(async move {
+            match e.walkthrough_notes(&wt, &texts).await {
+                Ok(notes) => {
+                    for s in wt.stops.iter_mut() {
+                        if let Some(n) = notes.get(&s.id) {
+                            s.note = n.clone();
+                        }
+                    }
+                }
+                Err(err) => e.log(
+                    Some(&wt.project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("walkthrough notes: {err:#}"),
+                ),
+            }
+            wt.notes_ready = true;
+            let _ = e.0.store.save_walkthrough(&wt);
+            e.emit(ServerEvent::WalkthroughUpdated { walkthrough: wt });
+        });
+        Ok(w)
+    }
+
+    async fn walkthrough_notes(
+        &self,
+        w: &Walkthrough,
+        texts: &[String],
+    ) -> Result<HashMap<Id, String>> {
+        const PER_STOP_LINES: usize = 60;
+        let mut body = String::new();
+        for (s, t) in w.stops.iter().zip(texts) {
+            let code: Vec<&str> = t.lines().take(PER_STOP_LINES).collect();
+            let cut = if t.lines().count() > PER_STOP_LINES { "\n    ... (cut)" } else { "" };
+            body.push_str(&format!(
+                "id: {}\nfile: {} lines {}-{}\ncalls next: {}\n```\n{}{}\n```\n\n",
+                s.id,
+                s.file,
+                s.lines.start,
+                s.lines.end,
+                if s.calls.is_empty() { "nothing in this tour".to_string() } else { s.calls.join(", ") },
+                code.join("\n"),
+                cut
+            ));
+        }
+        let prompt = format!(
+            "You are lumi, guiding a developer through code they need to understand. Below are the stops of a walkthrough, in the order the code runs. For each stop write a note of one to three short sentences: why this function exists in the flow first, then what it does, and what to watch for (edge cases, side effects, data it touches). Plain words, no hype, no emoji, no exclamation marks. Do not restate the code line by line.\n\n{body}Reply with JSON only: [{{\"id\": \"...\", \"note\": \"...\"}}]"
+        );
+        let answer = self.oneshot(&w.project_id, &prompt).await?;
+        let Some(Value::Array(items)) = extract_json(&answer) else {
+            bail!("the explain model did not return notes");
+        };
+        Ok(items
+            .iter()
+            .filter_map(|i| Some((i["id"].as_str()?.to_string(), i["note"].as_str()?.trim().to_string())))
+            .collect())
+    }
+
+    /// Saved walkthroughs for Learn, newest first.
+    pub fn walkthrough_list(&self, project_id: &str) -> Result<Vec<Walkthrough>> {
+        self.0.store.walkthroughs(project_id)
+    }
+
+    pub fn walkthrough_get(&self, walkthrough_id: &str) -> Result<Walkthrough> {
+        self.0
+            .store
+            .walkthrough(walkthrough_id)?
+            .ok_or_else(|| anyhow!("unknown walkthrough {walkthrough_id}"))
+    }
+
+    /// Output panel history, oldest first; all projects when none is named.
+    pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
+        self.0
+            .logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| project_id.is_none() || l.project_id.is_none() || l.project_id.as_deref() == project_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Copies OpenCode's log for this run into the Output panel until the run ends.
+    fn tail_sidecar_log(&self, project_id: &str, iso: &Arc<opencode::Isolation>) {
+        let weak = Arc::downgrade(iso);
+        let e = self.clone();
+        let pid = project_id.to_string();
+        tokio::spawn(async move {
+            let mut offset = 0u64;
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let Some(iso) = weak.upgrade() else { return };
+                for raw in iso.read_log(&mut offset) {
+                    if let Some((level, text)) = parse_opencode_log(&raw) {
+                        e.log(Some(&pid), LogSource::Opencode, level, text);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Watches a project's files: keeps the call graph current for files not in
+    /// review and tells the UI (fs.changed).
+    fn start_watch(&self, project_id: &str, root: &Path) -> Option<crate::watch::ProjectWatch> {
+        let e = self.clone();
+        let pid = project_id.to_string();
+        match crate::watch::watch(root, move |paths| e.on_fs_changed(&pid, paths)) {
+            Ok(w) => Some(w),
+            Err(err) => {
+                tracing::warn!("watching {}: {err}", root.display());
+                None
+            }
+        }
+    }
+
+    fn on_fs_changed(&self, project_id: &str, paths: Vec<String>) {
+        if let Ok(g) = self.gate(project_id) {
+            let mut gg = g.lock().unwrap();
+            for rel in &paths {
+                if crate::graph::lang::Lang::from_path(rel).is_none() || gg.path_in_review(rel).is_some() {
+                    continue;
+                }
+                let full = gg.root.join(rel);
+                match std::fs::metadata(&full) {
+                    Ok(m) if m.is_file() && m.len() <= 1_000_000 => {
+                        if let Ok(text) = std::fs::read_to_string(&full) {
+                            gg.index.set_file(rel, &text);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => gg.index.remove(rel),
+                }
+            }
+        }
+        self.emit(ServerEvent::FsChanged {
+            project_id: project_id.into(),
+            paths,
+        });
     }
 
     /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
@@ -219,7 +430,12 @@ impl Engine {
                     }
                     return;
                 }
-                ServerEvent::AgentStatus { .. } | ServerEvent::UsageUpdated { .. } => return,
+                ServerEvent::AgentStatus { .. }
+                | ServerEvent::UsageUpdated { .. }
+                | ServerEvent::SettingsChanged { .. }
+                | ServerEvent::FsChanged { .. }
+                | ServerEvent::LogAdded { .. }
+                | ServerEvent::WalkthroughUpdated { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -377,11 +593,7 @@ impl Engine {
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
-        let settings = match self.0.store.project_settings(&pid)? {
-            Some(s) => s,
-            // First open: import an older .veeria/settings.json if there is one.
-            None => load_settings(&root),
-        };
+        let (settings, _, _) = self.project_layers(&root, &pid)?;
         let mut gate = Gate::new(&root, settings.clone());
         // Plans and proposals from earlier runs.
         {
@@ -425,7 +637,7 @@ impl Engine {
             languages,
             branch: checks::current_branch(&root).await,
         };
-        self.0.store.upsert_project(&project, &settings, now_ms())?;
+        self.0.store.upsert_project(&project, now_ms())?;
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
             anyhow!(
                 "OpenCode was not found. Set VEERIA_OPENCODE_BIN or bundle the opencode sidecar"
@@ -440,7 +652,13 @@ impl Engine {
             .join("opencode");
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
-        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        let (spawned, iso) = match self.start_sidecar(&pid, &bin, &root, &config_dir).await {
+            Ok(r) => r,
+            Err(err) => {
+                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, format!("OpenCode did not start: {err:#}"));
+                return Err(err);
+            }
+        };
         let client = spawned.client.clone();
         self.0.st.lock().unwrap().projects.insert(
             pid.clone(),
@@ -450,6 +668,7 @@ impl Engine {
                 client,
                 _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
                 _iso: iso,
+                _watch: self.start_watch(&pid, &root),
             },
         );
         Ok(ProjectOpened {
@@ -463,11 +682,19 @@ impl Engine {
     /// follows its event stream (reconnecting while it is alive).
     async fn start_sidecar(
         &self,
+        project_id: &str,
         bin: &Path,
         root: &Path,
         config_dir: &Path,
     ) -> Result<(opencode::Spawned, Arc<opencode::Isolation>)> {
         let iso = Arc::new(opencode::Isolation::new(&self.0.cfg.data_dir)?);
+        self.log(
+            Some(project_id),
+            LogSource::Engine,
+            LogLevel::Info,
+            format!("starting OpenCode {} for {} (sandbox {})", opencode::PINNED_VERSION, root.display(), iso.runtime.display()),
+        );
+        self.tail_sidecar_log(project_id, &iso);
         let auth = Value::Object(self.load_keys()).to_string();
         let spawned = opencode::spawn(
             bin,
@@ -532,7 +759,8 @@ impl Engine {
             .join("projects")
             .join(project_id)
             .join("opencode");
-        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        self.log(Some(project_id), LogSource::Engine, LogLevel::Info, "restarting OpenCode");
+        let (spawned, iso) = self.start_sidecar(project_id, &bin, &root, &config_dir).await?;
         let old = {
             let mut st = self.0.st.lock().unwrap();
             let thread_ids: Vec<Id> = st
@@ -563,15 +791,127 @@ impl Engine {
         Ok(())
     }
 
+    /// Saves a project's own settings in veeria.db and returns the effective ones
+    /// (the repo's `.veeria/settings.json` still wins for the keys it sets).
     pub fn update_settings(
         &self,
         project_id: &str,
         settings: ProjectSettings,
     ) -> Result<ProjectSettings> {
-        let gate = self.gate(project_id)?;
-        self.0.store.set_project_settings(project_id, &settings)?;
-        gate.lock().unwrap().settings = settings.clone();
-        Ok(settings)
+        self.settings_update(Some(project_id), None, Some(settings))?
+            .project
+            .ok_or_else(|| anyhow!("project {project_id} is unknown"))
+    }
+
+    /// Effective settings for a project, strongest first: `.veeria/settings.json`,
+    /// veeria.db, the app's projectDefaults, built-in defaults. Merged key by key.
+    fn project_layers(
+        &self,
+        root: &Path,
+        project_id: &str,
+    ) -> Result<(ProjectSettings, SettingsSource, Vec<String>)> {
+        let app = self.0.store.app_settings()?;
+        let mut merged = serde_json::to_value(
+            app.project_defaults.clone().unwrap_or_default(),
+        )?;
+        let mut source = SettingsSource::Default;
+        if let Some(db) = self.0.store.project_settings(project_id)? {
+            merge_json(&mut merged, serde_json::to_value(db)?);
+            source = SettingsSource::Database;
+        }
+        let mut file_keys = vec![];
+        let file = root.join(".veeria/settings.json");
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(m)) => {
+                    file_keys = m.keys().cloned().collect();
+                    file_keys.sort();
+                    if !file_keys.is_empty() {
+                        source = SettingsSource::File;
+                    }
+                    merge_json(&mut merged, Value::Object(m));
+                }
+                _ => tracing::warn!("ignoring {}: not a JSON object", file.display()),
+            }
+        }
+        let settings = match serde_json::from_value::<ProjectSettings>(merged) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("project settings for {project_id} are invalid ({e}); using defaults");
+                ProjectSettings::default()
+            }
+        };
+        Ok((settings, source, file_keys))
+    }
+
+    /// App settings, plus a project's effective settings when one is named.
+    pub fn settings_get(&self, project_id: Option<&str>) -> Result<SettingsSnapshot> {
+        let app = self.0.store.app_settings()?;
+        let mut snap = SettingsSnapshot {
+            app,
+            project: None,
+            project_source: None,
+            file_keys: vec![],
+        };
+        if let Some(pid) = project_id {
+            let root = match self.gate(pid) {
+                Ok(g) => g.lock().unwrap().root.clone(),
+                Err(_) => PathBuf::from(
+                    self.0
+                        .store
+                        .project_root(pid)?
+                        .ok_or_else(|| anyhow!("project {pid} is unknown"))?,
+                ),
+            };
+            let (settings, source, keys) = self.project_layers(&root, pid)?;
+            snap.project = Some(settings);
+            snap.project_source = Some(source);
+            snap.file_keys = keys;
+        }
+        Ok(snap)
+    }
+
+    /// Saves app and/or project settings, applies them live and emits
+    /// `settings.changed`.
+    pub fn settings_update(
+        &self,
+        project_id: Option<&str>,
+        app: Option<AppSettings>,
+        project: Option<ProjectSettings>,
+    ) -> Result<SettingsSnapshot> {
+        if let Some(a) = &app {
+            self.0.store.set_app_settings(a)?;
+        }
+        if let Some(p) = &project {
+            let pid = project_id.ok_or_else(|| anyhow!("projectId is needed to save project settings"))?;
+            if self.0.store.project_root(pid)?.is_none() {
+                bail!("project {pid} is unknown");
+            }
+            self.0.store.set_project_settings(pid, p)?;
+        }
+        // App changes (projectDefaults) can change every open project.
+        let open: Vec<Id> = self.0.st.lock().unwrap().projects.keys().cloned().collect();
+        for pid in &open {
+            if app.is_some() || Some(pid.as_str()) == project_id {
+                if let Ok(snap) = self.settings_get(Some(pid)) {
+                    if let (Some(eff), Ok(g)) = (snap.project.clone(), self.gate(pid)) {
+                        g.lock().unwrap().settings = eff;
+                    }
+                    if Some(pid.as_str()) != project_id {
+                        self.emit(ServerEvent::SettingsChanged {
+                            project_id: Some(pid.clone()),
+                            settings: snap,
+                        });
+                    }
+                }
+            }
+        }
+        let snap = self.settings_get(project_id)?;
+        self.emit(ServerEvent::SettingsChanged {
+            project_id: project_id.map(String::from),
+            settings: snap.clone(),
+        });
+        Ok(snap)
     }
 
     fn gate(&self, project_id: &str) -> Result<Arc<Mutex<Gate>>> {
@@ -744,6 +1084,20 @@ impl Engine {
     pub async fn send(&self, thread_id: &str, text: &str, mode: ThreadMode) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
         let history = self.0.store.messages(thread_id).unwrap_or_default();
+        if history.is_empty() {
+            let titled = {
+                let mut st = self.0.st.lock().unwrap();
+                st.threads.get_mut(thread_id).and_then(|t| {
+                    (t.thread.title == "New thread").then(|| {
+                        t.thread.title = title_from(text);
+                        t.thread.clone()
+                    })
+                })
+            };
+            if let Some(thread) = titled {
+                self.emit(ServerEvent::ThreadUpdated { thread });
+            }
+        }
         self.0
             .store
             .add_message(&new_id("msg"), thread_id, "user", text, None, now_ms())?;
@@ -1613,6 +1967,25 @@ impl Engine {
                 gg.plan_of_step(step_id).map_err(gate_err)?.clone(),
             )
         };
+        // Keep what is on disk now so the rewind can be undone.
+        let (scope_files, _) = g.lock().unwrap().rewind_scope(step_id).map_err(gate_err)?;
+        let at = now_ms();
+        let snapshot = checks::snapshot(
+            &root,
+            &format!("rewind-{step_id}-{at}"),
+            &format!("veeria: before rewinding to {step_id}"),
+        )
+        .await?;
+        let (pid, _) = self.gate_for_step(step_id)?;
+        self.0.store.save_rewind(&crate::store::Rewind {
+            id: new_id("rw"),
+            project_id: pid,
+            step_id: step_id.into(),
+            snapshot_ref: snapshot,
+            files: scope_files,
+            plan: plan.clone(),
+            at,
+        })?;
         let (files, steps) = g
             .lock()
             .unwrap()
@@ -1632,6 +2005,95 @@ impl Engine {
             t.note = Some(note);
         }
         Ok(files)
+    }
+
+    /// What a rewind to `step_id` would change: each file now and after.
+    pub async fn checkpoint_preview(&self, step_id: &str) -> Result<RewindPreview> {
+        let (_, g) = self.gate_for_step(step_id)?;
+        let before = self
+            .0
+            .store
+            .checkpoint(step_id)?
+            .map(|c| c.0)
+            .ok_or_else(|| anyhow!("no checkpoint for {step_id}"))?;
+        let (root, (files, steps)) = {
+            let gg = g.lock().unwrap();
+            (gg.root.clone(), gg.rewind_scope(step_id).map_err(gate_err)?)
+        };
+        let mut out = vec![];
+        for f in files {
+            out.push(RewindFile {
+                current: std::fs::read_to_string(root.join(&f)).ok(),
+                restored: checks::file_at(&root, &before, &f).await,
+                path: f,
+            });
+        }
+        Ok(RewindPreview {
+            step_id: step_id.into(),
+            files: out,
+            steps,
+        })
+    }
+
+    /// Reverses the latest rewind to `step_id`: files back as they were, steps
+    /// back to applied. Returns the restored files.
+    pub async fn checkpoint_undo_rewind(&self, step_id: &str) -> Result<Vec<String>> {
+        let rw = self
+            .0
+            .store
+            .open_rewind(step_id)?
+            .ok_or_else(|| anyhow!("no rewind to undo for {step_id}"))?;
+        let g = self.gate(&rw.project_id)?;
+        let root = g.lock().unwrap().root.clone();
+        checks::restore_files(&root, &rw.snapshot_ref, &rw.files).await?;
+        {
+            let mut gg = g.lock().unwrap();
+            gg.restore(vec![rw.plan.clone()], vec![]);
+            gg.index.refresh();
+        }
+        self.0.store.mark_rewind_undone(&rw.id)?;
+        self.emit(ServerEvent::PlanUpdated { plan: rw.plan.clone() });
+        if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(&rw.plan.thread_id) {
+            t.note = Some(format!(
+                "The person undid their rewind: {} are back as they were before it, and the plan's steps are applied again. Re-read files before changing them.",
+                rw.files.join(", ")
+            ));
+        }
+        Ok(rw.files)
+    }
+
+    /// Applied steps of a thread that can be rewound to, newest first.
+    pub fn checkpoints_list(&self, thread_id: &str) -> Result<Vec<CheckpointInfo>> {
+        let pid = self.thread_project(thread_id)?;
+        let plans = match self.gate(&pid) {
+            Ok(g) => g.lock().unwrap().thread_plans(thread_id),
+            Err(_) => self
+                .0
+                .store
+                .plans(&pid)?
+                .into_iter()
+                .filter(|p| p.thread_id == thread_id)
+                .collect(),
+        };
+        let mut out = vec![];
+        for plan in &plans {
+            let ids: Vec<String> = plan.steps.iter().map(|s| s.id.clone()).collect();
+            for (sid, at) in self.0.store.checkpoint_times(&ids)? {
+                let Some(step) = plan.steps.iter().find(|s| s.id == sid) else { continue };
+                out.push(CheckpointInfo {
+                    step_id: sid.clone(),
+                    plan_id: plan.id.clone(),
+                    order: step.order,
+                    file: step.file.clone(),
+                    intent: step.intent.clone(),
+                    at,
+                    status: step.status,
+                    can_undo_rewind: self.0.store.open_rewind(&sid)?.is_some(),
+                });
+            }
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.at));
+        Ok(out)
     }
 
     pub fn graph_get(&self, scope: GraphScope, id: &str) -> Result<GraphDelta> {
@@ -1815,14 +2277,37 @@ impl Engine {
 
     /// Deletes a file or folder. Files tracked by git stay recoverable from the
     /// last commit or a veeria checkpoint.
-    pub fn fs_delete(&self, path: &str) -> Result<()> {
+    pub fn fs_delete(&self, path: &str, permanent: bool) -> Result<()> {
         let (g, full, rel) = self.gated_path(path, "delete")?;
         let meta = std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
-        if meta.is_dir() {
-            std::fs::remove_dir_all(&full)?;
+        if permanent {
+            if meta.is_dir() {
+                std::fs::remove_dir_all(&full)?;
+            } else {
+                std::fs::remove_file(&full)?;
+            }
         } else {
-            std::fs::remove_file(&full)?;
+            // Never fall back to a permanent delete on its own: say so and let the
+            // person choose.
+            trash::delete(&full).map_err(|err| {
+                anyhow!("could not move {rel} to the Trash ({err}); delete it permanently instead?")
+            })?;
         }
+        g.lock().unwrap().index.refresh();
+        Ok(())
+    }
+
+    /// Copies a file or folder inside the project (Duplicate). Refuses to replace anything.
+    pub fn fs_copy(&self, from: &str, to: &str) -> Result<()> {
+        let src = self.project_path(from)?;
+        let (g, dst, rel_to) = self.gated_path(to, "copy to")?;
+        if dst.exists() {
+            bail!("{rel_to} already exists");
+        }
+        if dst.starts_with(&src) {
+            bail!("cannot copy a folder into itself");
+        }
+        copy_recursive(&src, &dst)?;
         g.lock().unwrap().index.refresh();
         Ok(())
     }
@@ -2525,6 +3010,8 @@ impl Engine {
         // veeria aborts turns itself (watchdog, limits, cancel); the resulting
         // "Aborted" message error is not news for the person.
         tracing::info!(thread_id, msg, "agent error");
+        let pid_for_log = self.thread_project(thread_id).ok();
+        self.log(pid_for_log.as_deref(), LogSource::Engine, LogLevel::Warn, format!("thread {thread_id}: {msg}"));
         if msg.trim() == "Aborted" {
             return;
         }
@@ -2593,6 +3080,15 @@ impl Engine {
         } else {
             failed.clone()
         };
+        self.log(
+            Some(&pid),
+            LogSource::Engine,
+            LogLevel::Warn,
+            match &retry {
+                Some((m, _)) => format!("{provider} is limited for an hour; continuing on {m}"),
+                None => format!("{provider} is limited for an hour; no other model is available"),
+            },
+        );
         self.emit(ServerEvent::ProviderLimited {
             provider: provider.clone(),
             reset_at: now_ms() + 3_600_000,
@@ -2766,11 +3262,78 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
     }
 }
 
-fn load_settings(root: &Path) -> ProjectSettings {
-    std::fs::read_to_string(root.join(".veeria/settings.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for e in std::fs::read_dir(src)? {
+            let e = e?;
+            if e.file_name() == ".git" {
+                continue;
+            }
+            copy_recursive(&e.path(), &dst.join(e.file_name()))?;
+        }
+    } else {
+        if let Some(p) = dst.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
+/// A thread title from the person's first message: its first line, cut at a
+/// word near 60 characters.
+fn title_from(text: &str) -> String {
+    const MAX: usize = 60;
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("New thread");
+    if line.chars().count() <= MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(MAX).collect();
+    let at = cut.rfind(' ').filter(|i| *i > MAX / 2).unwrap_or(cut.len());
+    format!("{}…", cut[..at].trim_end_matches([',', '.', ':', ';', ' ']))
+}
+
+/// One OpenCode log line for the Output panel: drops debug noise and the
+/// timestamp/run fields (the panel has its own time).
+fn parse_opencode_log(raw: &str) -> Option<(LogLevel, String)> {
+    let level = if raw.contains("level=ERROR") {
+        LogLevel::Error
+    } else if raw.contains("level=WARN") {
+        LogLevel::Warn
+    } else if raw.contains("level=INFO") {
+        LogLevel::Info
+    } else if raw.contains("level=DEBUG") {
+        return None;
+    } else {
+        LogLevel::Info
+    };
+    let text = raw
+        .split(' ')
+        .filter(|f| !f.starts_with("timestamp=") && !f.starts_with("level=") && !f.starts_with("run="))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = text.strip_prefix("message=").unwrap_or(&text).trim().to_string();
+    (!text.is_empty()).then_some((level, text))
+}
+
+/// Overlays `top` onto `base`, object key by object key (arrays and scalars replace).
+fn merge_json(base: &mut Value, top: Value) {
+    match (base, top) {
+        (Value::Object(b), Value::Object(t)) => {
+            for (k, v) in t {
+                match b.get_mut(&k) {
+                    Some(slot) if slot.is_object() && v.is_object() => merge_json(slot, v),
+                    _ => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (b, t) if !t.is_null() => *b = t,
+        _ => {}
+    }
 }
 
 /// Pulls the first JSON object or array out of a model reply (tolerates code fences).
@@ -2785,6 +3348,70 @@ pub fn extract_json(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn settings_layers_file_over_db_over_app() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(root.join(".veeria")).unwrap();
+        let e = Engine::start(EngineConfig { data_dir: d.path().join("data"), opencode_bin: None })
+            .await
+            .unwrap();
+        let p = Project { id: "proj_x".into(), name: "proj".into(), root_path: root.to_string_lossy().into(), languages: vec![], branch: "main".into() };
+        e.0.store.upsert_project(&p, 1).unwrap();
+        let mut rx = e.subscribe();
+
+        // Built-in defaults, then the app's projectDefaults.
+        let snap = e.settings_get(Some("proj_x")).unwrap();
+        assert_eq!(snap.project_source, Some(SettingsSource::Default));
+        let mut app = AppSettings::default();
+        let mut pd = ProjectSettings::default();
+        pd.review_everything = true;
+        app.project_defaults = Some(pd);
+        app.theme_mode = ThemeMode::Dark;
+        let snap = e.settings_update(None, Some(app), None).unwrap();
+        assert_eq!(snap.app.theme_mode, ThemeMode::Dark);
+        assert!(matches!(rx.try_recv(), Ok(ServerEvent::SettingsChanged { project_id: None, .. })));
+        assert!(e.settings_get(Some("proj_x")).unwrap().project.unwrap().review_everything);
+
+        // The project's own settings in veeria.db win over the app's defaults.
+        let mut own = ProjectSettings::default();
+        own.check_command = Some("pytest -q".into());
+        let snap = e.settings_update(Some("proj_x"), None, Some(own)).unwrap();
+        assert_eq!(snap.project_source, Some(SettingsSource::Database));
+        assert!(!snap.project.as_ref().unwrap().review_everything);
+
+        // The repo file wins for the keys it sets, and only those.
+        std::fs::write(root.join(".veeria/settings.json"), r#"{"answersRequired": true}"#).unwrap();
+        let snap = e.settings_get(Some("proj_x")).unwrap();
+        let eff = snap.project.unwrap();
+        assert!(eff.answers_required);
+        assert_eq!(eff.check_command.as_deref(), Some("pytest -q"));
+        assert_eq!(snap.file_keys, vec!["answersRequired".to_string()]);
+        assert_eq!(snap.project_source, Some(SettingsSource::File));
+
+        // A broken file is ignored rather than breaking the project.
+        std::fs::write(root.join(".veeria/settings.json"), "not json").unwrap();
+        assert!(!e.settings_get(Some("proj_x")).unwrap().project.unwrap().answers_required);
+        assert!(e.settings_update(Some("nope"), None, Some(ProjectSettings::default())).is_err());
+    }
+
+    #[test]
+    fn opencode_log_lines_for_the_output_panel() {
+        let (l, t) = parse_opencode_log(r#"timestamp=2026-12-09T23:21:26.019Z level=ERROR run=8c6d7418 message="stream error" providerID=opencode"#).unwrap();
+        assert_eq!(l, LogLevel::Error);
+        assert_eq!(t, r#""stream error" providerID=opencode"#);
+        assert_eq!(parse_opencode_log("timestamp=x level=INFO run=y message=init").unwrap().1, "init");
+        assert!(parse_opencode_log("timestamp=x level=DEBUG run=y message=bus").is_none());
+    }
+
+    #[test]
+    fn thread_titles_from_the_first_message() {
+        assert_eq!(title_from("\n  Fix the login bug\nmore detail"), "Fix the login bug");
+        let t = title_from("Add discount codes: a new function apply_discount(total, code) in a new file app/discounts.py");
+        assert!(t.ends_with('…') && t.chars().count() <= 61, "{t}");
+        assert!(t.starts_with("Add discount codes"));
+    }
 
     #[test]
     fn json_extraction() {

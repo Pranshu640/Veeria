@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-walkthrough-list"
+description = "Enables the walkthrough_list command without any pre-configured scope."
+commands.allow = ["walkthrough_list"]
+
+[[permission]]
+identifier = "deny-walkthrough-list"
+description = "Denies the walkthrough_list command without any pre-configured scope."
+commands.deny = ["walkthrough_list"]

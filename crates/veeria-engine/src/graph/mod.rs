@@ -3,6 +3,7 @@
 
 pub mod lang;
 pub mod symbols;
+pub mod walk;
 
 use lang::Lang;
 use similar::TextDiff;
@@ -128,6 +129,10 @@ impl ProjectIndex {
                 self.files.remove(rel);
             }
         }
+    }
+
+    pub fn remove(&mut self, rel: &str) {
+        self.files.remove(rel);
     }
 
     pub fn file(&self, rel: &str) -> Option<&FileSymbols> {

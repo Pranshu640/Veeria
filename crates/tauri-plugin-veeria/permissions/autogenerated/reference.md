@@ -30,10 +30,21 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-fs-create`
 - `allow-fs-rename`
 - `allow-fs-delete`
+- `allow-fs-copy`
 - `allow-search-text`
 - `allow-threads-list`
 - `allow-thread-load`
 - `allow-projects-recent`
+- `allow-usage-summary`
+- `allow-settings-get`
+- `allow-settings-update`
+- `allow-log-recent`
+- `allow-walkthrough-create`
+- `allow-walkthrough-list`
+- `allow-walkthrough-get`
+- `allow-checkpoints-list`
+- `allow-checkpoint-preview`
+- `allow-checkpoint-undo-rewind`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -45,6 +56,32 @@ Everything the veeria desktop UI needs: all veeria commands.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`veeria:allow-checkpoint-preview`
+
+</td>
+<td>
+
+Enables the checkpoint_preview command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoint-preview`
+
+</td>
+<td>
+
+Denies the checkpoint_preview command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -68,6 +105,58 @@ Enables the checkpoint_rewind command without any pre-configured scope.
 <td>
 
 Denies the checkpoint_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-checkpoint-undo-rewind`
+
+</td>
+<td>
+
+Enables the checkpoint_undo_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoint-undo-rewind`
+
+</td>
+<td>
+
+Denies the checkpoint_undo_rewind command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-checkpoints-list`
+
+</td>
+<td>
+
+Enables the checkpoints_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-checkpoints-list`
+
+</td>
+<td>
+
+Denies the checkpoints_list command without any pre-configured scope.
 
 </td>
 </tr>
@@ -146,6 +235,32 @@ Enables the coach_submit command without any pre-configured scope.
 <td>
 
 Denies the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-copy`
+
+</td>
+<td>
+
+Enables the fs_copy command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-copy`
+
+</td>
+<td>
+
+Denies the fs_copy command without any pre-configured scope.
 
 </td>
 </tr>
@@ -465,6 +580,32 @@ Denies the hunk_viewed command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-log-recent`
+
+</td>
+<td>
+
+Enables the log_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-log-recent`
+
+</td>
+<td>
+
+Denies the log_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-models-list`
 
 </td>
@@ -699,6 +840,58 @@ Denies the search_text command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-settings-get`
+
+</td>
+<td>
+
+Enables the settings_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-settings-get`
+
+</td>
+<td>
+
+Denies the settings_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-settings-update`
+
+</td>
+<td>
+
+Enables the settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-settings-update`
+
+</td>
+<td>
+
+Denies the settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-step-apply`
 
 </td>
@@ -874,6 +1067,110 @@ Enables the threads_list command without any pre-configured scope.
 <td>
 
 Denies the threads_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-usage-summary`
+
+</td>
+<td>
+
+Enables the usage_summary command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-usage-summary`
+
+</td>
+<td>
+
+Denies the usage_summary command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-create`
+
+</td>
+<td>
+
+Enables the walkthrough_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-create`
+
+</td>
+<td>
+
+Denies the walkthrough_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-get`
+
+</td>
+<td>
+
+Enables the walkthrough_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-get`
+
+</td>
+<td>
+
+Denies the walkthrough_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-list`
+
+</td>
+<td>
+
+Enables the walkthrough_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-list`
+
+</td>
+<td>
+
+Denies the walkthrough_list command without any pre-configured scope.
 
 </td>
 </tr>

@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS tier_corrections (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
 "#,
+    // v2, 2026-12-10: walkthroughs (VEE-029)
+    r#"
+CREATE TABLE walkthroughs (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX walkthroughs_project ON walkthroughs(project_id, created_at);
+"#,
+    // v3, 2026-12-10: rewinds can be undone (VEE-027)
+    r#"
+CREATE TABLE rewinds (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, step_id TEXT NOT NULL,
+    snapshot_ref TEXT NOT NULL, files TEXT NOT NULL, plan TEXT NOT NULL,
+    at INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX rewinds_step ON rewinds(step_id, at);
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -147,12 +161,39 @@ impl Store {
 
     // ---- projects
 
-    pub fn upsert_project(&self, p: &Project, settings: &ProjectSettings, at: u64) -> Result<()> {
+    /// Records that a project was opened. Its own settings are left as they are
+    /// (a new project has none: "null").
+    pub fn upsert_project(&self, p: &Project, at: u64) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(id) DO UPDATE SET name = ?3, settings = ?4, opened_at = ?5",
-                params![p.id, p.root_path, p.name, j(settings), at as i64],
+                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES (?1, ?2, ?3, 'null', ?4)
+                 ON CONFLICT(id) DO UPDATE SET name = ?3, root_path = ?2, opened_at = ?4",
+                params![p.id, p.root_path, p.name, at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn project_root(&self, project_id: &str) -> Result<Option<String>> {
+        self.with(|db| {
+            db.query_row("SELECT root_path FROM projects WHERE id = ?1", params![project_id], |r| r.get(0))
+                .optional()
+        })
+    }
+
+    pub fn app_settings(&self) -> Result<AppSettings> {
+        let s: Option<String> = self.with(|db| {
+            db.query_row("SELECT value FROM meta WHERE key = 'app_settings'", [], |r| r.get(0)).optional()
+        })?;
+        Ok(s.and_then(|s| uj(&s)).unwrap_or_default())
+    }
+
+    pub fn set_app_settings(&self, settings: &AppSettings) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO meta(key, value) VALUES ('app_settings', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = ?1",
+                params![j(settings)],
             )
         })?;
         Ok(())
@@ -202,7 +243,7 @@ impl Store {
     pub fn thread(&self, id: &str) -> Result<Option<ThreadSummary>> {
         self.with(|db| {
             db.query_row(
-                "SELECT id, project_id, title, mode, status, created_at, updated_at FROM threads WHERE id = ?1",
+                "SELECT id, project_id, title, mode, status, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = threads.id) FROM threads WHERE id = ?1",
                 params![id],
                 row_thread,
             )
@@ -213,7 +254,7 @@ impl Store {
     pub fn threads(&self, project_id: &str) -> Result<Vec<ThreadSummary>> {
         self.with(|db| {
             let mut st = db.prepare(
-                "SELECT id, project_id, title, mode, status, created_at, updated_at FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC",
+                "SELECT id, project_id, title, mode, status, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = threads.id) FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC",
             )?;
             let rows = st.query_map(params![project_id], row_thread)?;
             rows.collect()
@@ -358,6 +399,87 @@ impl Store {
         })
     }
 
+    /// When each step's checkpoint was taken.
+    pub fn checkpoint_times(&self, step_ids: &[String]) -> Result<Vec<(String, u64)>> {
+        let mut out = vec![];
+        for id in step_ids {
+            let at: Option<i64> = self.with(|db| {
+                db.query_row("SELECT at FROM checkpoints WHERE step_id = ?1", params![id], |r| r.get(0)).optional()
+            })?;
+            if let Some(at) = at {
+                out.push((id.clone(), at as u64));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remembers what a rewind replaced, so it can be undone.
+    pub fn save_rewind(&self, r: &Rewind) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO rewinds(id, project_id, step_id, snapshot_ref, files, plan, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![r.id, r.project_id, r.step_id, r.snapshot_ref, j(&r.files), j(&r.plan), r.at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The latest rewind to this step that has not been undone.
+    pub fn open_rewind(&self, step_id: &str) -> Result<Option<Rewind>> {
+        let row: Option<(String, String, String, String, String, i64)> = self.with(|db| {
+            db.query_row(
+                "SELECT id, project_id, snapshot_ref, files, plan, at FROM rewinds WHERE step_id = ?1 AND undone = 0 ORDER BY at DESC LIMIT 1",
+                params![step_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .optional()
+        })?;
+        Ok(row.and_then(|(id, project_id, snapshot_ref, files, plan, at)| {
+            Some(Rewind {
+                id,
+                project_id,
+                step_id: step_id.into(),
+                snapshot_ref,
+                files: uj(&files)?,
+                plan: uj(&plan)?,
+                at: at as u64,
+            })
+        }))
+    }
+
+    pub fn mark_rewind_undone(&self, id: &str) -> Result<()> {
+        self.with(|db| db.execute("UPDATE rewinds SET undone = 1 WHERE id = ?1", params![id]))?;
+        Ok(())
+    }
+
+    pub fn save_walkthrough(&self, w: &Walkthrough) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO walkthroughs(id, project_id, body, created_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET body = ?3",
+                params![w.id, w.project_id, j(w), w.created_at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn walkthrough(&self, id: &str) -> Result<Option<Walkthrough>> {
+        let s: Option<String> = self.with(|db| {
+            db.query_row("SELECT body FROM walkthroughs WHERE id = ?1", params![id], |r| r.get(0)).optional()
+        })?;
+        Ok(s.and_then(|s| uj(&s)))
+    }
+
+    /// Newest first.
+    pub fn walkthroughs(&self, project_id: &str) -> Result<Vec<Walkthrough>> {
+        let rows: Vec<String> = self.with(|db| {
+            let mut st = db.prepare("SELECT body FROM walkthroughs WHERE project_id = ?1 ORDER BY created_at DESC")?;
+            let rows = st.query_map(params![project_id], |r| r.get(0))?;
+            rows.collect()
+        })?;
+        Ok(rows.iter().filter_map(|s| uj(s)).collect())
+    }
+
     /// Requests per model per day since `from_day` (days since the Unix epoch).
     pub fn usage_since(&self, from_day: u64) -> Result<Vec<UsageDay>> {
         self.with(|db| {
@@ -415,6 +537,19 @@ impl Store {
     }
 }
 
+/// A rewind veeria can reverse: the working tree before it (a git ref) and the
+/// plan as it was.
+#[derive(Debug, Clone)]
+pub struct Rewind {
+    pub id: String,
+    pub project_id: String,
+    pub step_id: String,
+    pub snapshot_ref: String,
+    pub files: Vec<String>,
+    pub plan: Plan,
+    pub at: u64,
+}
+
 /// A thread row with timestamps (for threads_list).
 pub type ThreadSummary = veeria_protocol::ThreadSummary;
 
@@ -429,6 +564,7 @@ fn row_thread(r: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         },
         created_at: r.get::<_, i64>(5)? as u64,
         updated_at: r.get::<_, i64>(6)? as u64,
+        message_count: r.get::<_, i64>(7)? as u32,
     })
 }
 
@@ -450,7 +586,18 @@ mod tests {
     fn roundtrip() {
         let s = Store::memory().unwrap();
         let p = Project { id: "proj_1".into(), name: "shop".into(), root_path: "/x/shop".into(), languages: vec![], branch: "main".into() };
-        s.upsert_project(&p, &ProjectSettings::default(), 1).unwrap();
+        s.upsert_project(&p, 1).unwrap();
+        assert_eq!(s.project_settings("proj_1").unwrap(), None);
+        let mut ps = ProjectSettings::default();
+        ps.review_everything = true;
+        s.set_project_settings("proj_1", &ps).unwrap();
+        s.upsert_project(&p, 2).unwrap();
+        assert_eq!(s.project_settings("proj_1").unwrap(), Some(ps));
+        assert_eq!(s.app_settings().unwrap(), AppSettings::default());
+        let mut a = AppSettings::default();
+        a.minimap = true;
+        s.set_app_settings(&a).unwrap();
+        assert!(s.app_settings().unwrap().minimap);
         assert_eq!(s.recent_projects(10).unwrap()[0].name, "shop");
         let t = Thread { id: "thr_1".into(), project_id: "proj_1".into(), title: "login".into(), mode: ThreadMode::Review, status: ThreadStatus::Idle };
         s.upsert_thread(&t, 2).unwrap();
@@ -459,11 +606,17 @@ mod tests {
         assert_eq!(s.messages("thr_1").unwrap().len(), 2);
         let th = s.threads("proj_1").unwrap();
         assert_eq!(th[0].updated_at, 4);
+        assert_eq!(th[0].message_count, 2);
         s.add_event(Some("thr_1"), 5, &ServerEvent::AgentError { thread_id: "thr_1".into(), message: "x".into() }).unwrap();
         assert_eq!(s.events("thr_1").unwrap().len(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 2);
         assert_eq!(s.usage_since(0).unwrap()[0].requests, 2);
+        let w = Walkthrough { id: "wt_1".into(), project_id: "proj_1".into(), title: "t".into(), entry: "f".into(), stops: vec![], notes_ready: false, created_at: 9 };
+        s.save_walkthrough(&w).unwrap();
+        s.save_walkthrough(&Walkthrough { notes_ready: true, ..w.clone() }).unwrap();
+        assert!(s.walkthrough("wt_1").unwrap().unwrap().notes_ready);
+        assert_eq!(s.walkthroughs("proj_1").unwrap().len(), 1);
     }
 
     #[test]

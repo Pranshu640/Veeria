@@ -151,8 +151,13 @@ async fn fs_rename(engine: State<'_, Engine>, from: String, to: String) -> Res<(
 }
 
 #[tauri::command]
-async fn fs_delete(engine: State<'_, Engine>, path: String) -> Res<()> {
-    engine.fs_delete(&path).map_err(e)
+async fn fs_delete(engine: State<'_, Engine>, path: String, permanent: Option<bool>) -> Res<()> {
+    engine.fs_delete(&path, permanent.unwrap_or(false)).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_copy(engine: State<'_, Engine>, from: String, to: String) -> Res<()> {
+    engine.fs_copy(&from, &to).map_err(e)
 }
 
 #[tauri::command]
@@ -193,6 +198,61 @@ async fn thread_load(engine: State<'_, Engine>, thread_id: String) -> Res<Thread
 #[tauri::command]
 async fn usage_summary(engine: State<'_, Engine>, days: Option<u32>) -> Res<Vec<UsageDay>> {
     engine.usage_summary(days).map_err(e)
+}
+
+#[tauri::command]
+async fn settings_get(engine: State<'_, Engine>, project_id: Option<String>) -> Res<SettingsSnapshot> {
+    engine.settings_get(project_id.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+async fn settings_update(
+    engine: State<'_, Engine>,
+    project_id: Option<String>,
+    app: Option<AppSettings>,
+    project: Option<ProjectSettings>,
+) -> Res<SettingsSnapshot> {
+    engine.settings_update(project_id.as_deref(), app, project).map_err(e)
+}
+
+#[tauri::command]
+async fn log_recent(engine: State<'_, Engine>, project_id: Option<String>) -> Res<Vec<LogLine>> {
+    Ok(engine.log_recent(project_id.as_deref()))
+}
+
+#[tauri::command]
+async fn walkthrough_create(
+    engine: State<'_, Engine>,
+    project_id: String,
+    entry: String,
+    title: Option<String>,
+) -> Res<Walkthrough> {
+    engine.walkthrough_create(&project_id, &entry, title).map_err(e)
+}
+
+#[tauri::command]
+async fn walkthrough_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<Walkthrough>> {
+    engine.walkthrough_list(&project_id).map_err(e)
+}
+
+#[tauri::command]
+async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> Res<Walkthrough> {
+    engine.walkthrough_get(&walkthrough_id).map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoints_list(engine: State<'_, Engine>, thread_id: String) -> Res<Vec<CheckpointInfo>> {
+    engine.checkpoints_list(&thread_id).map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoint_preview(engine: State<'_, Engine>, step_id: String) -> Res<RewindPreview> {
+    engine.checkpoint_preview(&step_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn checkpoint_undo_rewind(engine: State<'_, Engine>, step_id: String) -> Res<Vec<String>> {
+    engine.checkpoint_undo_rewind(&step_id).await.map_err(e)
 }
 
 #[tauri::command]
@@ -240,11 +300,21 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             fs_create,
             fs_rename,
             fs_delete,
+            fs_copy,
             search_text,
             threads_list,
             thread_load,
             projects_recent,
             usage_summary,
+            settings_get,
+            settings_update,
+            log_recent,
+            walkthrough_create,
+            walkthrough_list,
+            walkthrough_get,
+            checkpoints_list,
+            checkpoint_preview,
+            checkpoint_undo_rewind,
             models_list,
             models_set_key,
         ])

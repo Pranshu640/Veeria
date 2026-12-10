@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-checkpoint-undo-rewind"
+description = "Enables the checkpoint_undo_rewind command without any pre-configured scope."
+commands.allow = ["checkpoint_undo_rewind"]
+
+[[permission]]
+identifier = "deny-checkpoint-undo-rewind"
+description = "Denies the checkpoint_undo_rewind command without any pre-configured scope."
+commands.deny = ["checkpoint_undo_rewind"]
