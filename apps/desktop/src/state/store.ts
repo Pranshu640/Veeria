@@ -81,6 +81,8 @@ export interface State {
   revealLine: { path: string; line: number; end?: number; n: number } | null;
 
   thread: { title: string; status: ThreadStatus; mood: LumiMood; line: string; mode: ThreadMode };
+  /** Mode for new threads (Settings: Start threads in Coach mode); prefs.ts keeps it in step. */
+  defaultMode: ThreadMode;
   feed: FeedItem[];
   plan: Plan | null;
   graph: GraphDelta | null;
@@ -242,6 +244,7 @@ export const useStore = create<State>((set, get) => ({
   revealLine: null,
 
   thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: 'review' },
+  defaultMode: 'review',
   feed: [],
   plan: null,
   graph: null,
@@ -279,8 +282,9 @@ export const useStore = create<State>((set, get) => ({
         const last = list[0];
         if (last && last.status === 'idle' && (last.messageCount === 0 || (last.title === 'New thread' && last.updatedAt <= last.createdAt))) reuse = last.id;
       } catch { /* an older core: make a new one */ }
-      const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string }).id;
-      set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: get().thread.mode } });
+      const mode = get().defaultMode;
+      const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id;
+      set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
       await get().loadTree();
@@ -651,8 +655,9 @@ export const useStore = create<State>((set, get) => ({
   async newThread() {
     const p = get().project;
     if (!p) return;
-    const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
-    set({ ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: get().thread.mode } });
+    const mode = get().defaultMode;
+    const thread = (await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string };
+    set({ ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
   },
   async loadThread(id) {
     if (id === get().threadId) return;
