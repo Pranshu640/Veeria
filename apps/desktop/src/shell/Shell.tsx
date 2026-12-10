@@ -50,7 +50,7 @@ export function TitleBar() {
       <button className="btn ghost icon sm" aria-label="Switch theme" onClick={toggleTheme}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
-      <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label="Open command palette">
+      <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label="⌘K, open command palette" title="Command palette">
         ⌘K
       </button>
     </header>
@@ -77,7 +77,7 @@ export function ActivityBar() {
   return (
     <nav className="vx-activity" aria-label="Views">
       {ACTS.map(([k, ic, label]) => (
-        <button key={k} className={`vx-act ${panel === k ? 'on' : ''}`} aria-label={label} title={label} onClick={() => useStore.getState().setPanel(k)}>
+        <button key={k} className={`vx-act ${panel === k ? 'on' : ''}`} aria-label={k === 'changes' && open > 0 ? `${label}, ${open} waiting for review` : label} title={label} onClick={() => useStore.getState().setPanel(k)}>
           <Icon name={ic} size={20} />
           {k === 'changes' && open > 0 && <span className="vx-act-badge px">{open}</span>}
         </button>

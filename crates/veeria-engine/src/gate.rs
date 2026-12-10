@@ -11,7 +11,7 @@ use crate::graph::{self, symbols::TOP_LEVEL, FileChange, NodeReview, ProjectInde
 use crate::hunks::{self, Decided, RawHunk};
 use crate::risk::{self, Annotation, HunkFacts};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use veeria_protocol::*;
 
@@ -529,6 +529,7 @@ impl Gate {
                 reject_reason: None,
                 viewed_at: None,
                 stale: None,
+                depends_on: None,
             });
         }
         // Drop the previous proposal for this step, if any (re-proposal).
@@ -554,6 +555,19 @@ impl Gate {
         }
         if let Some(p) = self.plans.get_mut(&plan.id) {
             p.status = PlanStatus::InProgress;
+        }
+        let triples: Vec<(String, String, String)> = out
+            .iter()
+            .map(|h| (h.id.clone(), h.old_text.clone(), h.new_text.clone()))
+            .collect();
+        for (h, deps) in out.iter_mut().zip(hunks::dependencies(&before, &triples)) {
+            if !deps.is_empty() {
+                h.depends_on = Some(
+                    deps.into_iter()
+                        .map(|(hunk_id, names)| HunkDependency { hunk_id, names })
+                        .collect(),
+                );
+            }
         }
         let step = self.step(&step.id)?;
         let proposal = Proposal {
@@ -873,6 +887,49 @@ impl Gate {
 
     /// What the agent hears back after a step: per function, what was accepted,
     /// rejected (with reason) or rewritten by the person (with their text).
+    /// Rejects a hunk and, transitively, every hunk of the step that uses names
+    /// it defines (VEE-031). Returns all hunks that changed, the given one first.
+    pub fn reject_with_dependents(
+        &mut self,
+        hunk_id: &str,
+        reason: Option<String>,
+    ) -> R<Vec<Hunk>> {
+        let first = self.decide(hunk_id, HunkDecision::Rejected, None, reason)?;
+        let sid = first.step_id.clone();
+        let mut rejected: HashSet<String> = HashSet::from([first.id.clone()]);
+        let mut changed = vec![first];
+        loop {
+            let p = self.proposal(&sid)?;
+            let next: Vec<(String, String)> = p
+                .hunks
+                .iter()
+                .filter(|h| h.decision != HunkDecision::Rejected && h.stale != Some(true))
+                .filter_map(|h| {
+                    let d = h
+                        .depends_on
+                        .as_ref()?
+                        .iter()
+                        .find(|d| rejected.contains(&d.hunk_id))?;
+                    Some((h.id.clone(), d.names.join(", ")))
+                })
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            for (id, names) in next {
+                let h = self.decide(
+                    &id,
+                    HunkDecision::Rejected,
+                    None,
+                    Some(format!("uses {names} from a rejected change")),
+                )?;
+                rejected.insert(id);
+                changed.push(h);
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn report(&self, step_id: &str, applied_text: &str) -> R<String> {
         let p = self.proposal(step_id)?;
         let mut lines = vec![format!(
@@ -908,6 +965,12 @@ impl Gate {
                 "Accepted {acc}, rejected {rej}, edited by the person {edi}, mechanical {auto}."
             ),
         );
+        for (h, from, names) in broken_dependencies(&p.hunks) {
+            lines.push(format!(
+                "- KEPT BUT DEPENDS ON A REJECTED CHANGE: \"{}\" in {} uses {} from the rejected \"{}\". Unless the checks below pass, make the kept code work without it (the person chose to keep it).",
+                h.title, h.symbol, names.join(", "), from.title
+            ));
+        }
         lines.push(format!(
             "The file now reads:\n```\n{}\n```",
             truncate(applied_text, 6000)
@@ -1239,6 +1302,26 @@ fn match_annotation<'a>(anns: &'a [Annotation], symbol: &str) -> Option<&'a Anno
         .or_else(|| (anns.len() == 1).then(|| &anns[0]))
 }
 
+/// Kept hunks that use names from a rejected hunk of the same step:
+/// (kept hunk, rejected hunk, names).
+pub fn broken_dependencies(hunks: &[Hunk]) -> Vec<(&Hunk, &Hunk, Vec<String>)> {
+    let mut out = vec![];
+    for h in hunks
+        .iter()
+        .filter(|h| h.decision != HunkDecision::Rejected)
+    {
+        for d in h.depends_on.iter().flatten() {
+            if let Some(from) = hunks
+                .iter()
+                .find(|o| o.id == d.hunk_id && o.decision == HunkDecision::Rejected)
+            {
+                out.push((h, from, d.names.clone()));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,6 +1544,70 @@ mod tests {
         assert_eq!(
             clean_reason("it new SQL query on users"),
             "new SQL query on users"
+        );
+    }
+
+    #[test]
+    fn rejecting_a_definition_rejects_its_users() {
+        let before = "def total(items):\n    return sum(items)\n";
+        let (_d, mut g) = setup(&[("cart.py", before)]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Review,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "cart.py".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let after = "TAX = 0.2\n\n\ndef total(items):\n    return sum(items) * (1 + TAX)\n\n\ndef shipping():\n    return 5\n";
+        let p = g
+            .propose(ProposeArgs {
+                step_id: plan.steps[0].id.clone(),
+                file: "cart.py".into(),
+                content: Some(after.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let tax = p
+            .hunks
+            .iter()
+            .find(|h| h.new_text.contains("TAX = 0.2"))
+            .unwrap();
+        let user = p
+            .hunks
+            .iter()
+            .find(|h| h.new_text.contains("(1 + TAX)"))
+            .unwrap();
+        let dep = user.depends_on.as_ref().expect("total depends on TAX");
+        assert_eq!(dep[0].hunk_id, tax.id);
+        assert_eq!(dep[0].names, vec!["TAX".to_string()]);
+
+        // Keeping the user while rejecting TAX is reported to the agent.
+        g.decide(&user.id, HunkDecision::Accepted, None, None)
+            .unwrap();
+        g.decide(&tax.id, HunkDecision::Rejected, None, None)
+            .unwrap();
+        let hs = g.proposal(&plan.steps[0].id).unwrap().hunks.clone();
+        assert_eq!(broken_dependencies(&hs).len(), 1);
+
+        // Rejecting with dependents takes the user along, and nothing else.
+        let changed = g.reject_with_dependents(&tax.id, None).unwrap();
+        let ids: Vec<_> = changed.iter().map(|h| h.id.clone()).collect();
+        assert_eq!(ids, vec![tax.id.clone(), user.id.clone()]);
+        assert!(changed[1].reject_reason.as_deref().unwrap().contains("TAX"));
+        let hs = g.proposal(&plan.steps[0].id).unwrap().hunks.clone();
+        assert!(broken_dependencies(&hs).is_empty());
+        assert!(
+            hs.iter()
+                .filter(|h| h.decision == HunkDecision::Rejected)
+                .count()
+                == 2
         );
     }
 

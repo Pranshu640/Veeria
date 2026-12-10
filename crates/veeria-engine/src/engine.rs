@@ -1837,6 +1837,24 @@ impl Engine {
         Ok(h)
     }
 
+    /// Rejects a hunk and the hunks that use what it defines (VEE-031).
+    pub fn hunk_reject_with_dependents(
+        &self,
+        hunk_id: &str,
+        reason: Option<String>,
+    ) -> Result<Vec<Hunk>> {
+        let (_, g) = self.gate_for_hunk(hunk_id)?;
+        let hs = g
+            .lock()
+            .unwrap()
+            .reject_with_dependents(hunk_id, reason)
+            .map_err(gate_err)?;
+        for h in &hs {
+            self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
+        }
+        Ok(hs)
+    }
+
     pub fn hunk_confirm_symbol(&self, step_id: &str, symbol: &str) -> Result<Vec<Hunk>> {
         let (_, g) = self.gate_for_step(step_id)?;
         let hs = g
@@ -1985,8 +2003,19 @@ impl Engine {
             after: text.into(),
         });
         let mut results = vec![];
-        if let Some(r) = checks::syntax(step_id, &step.file, text) {
-            results.push(r);
+        let syntax_ok = match checks::syntax(step_id, &step.file, text) {
+            Some(r) => {
+                let ok = r.passed;
+                results.push(r);
+                ok
+            }
+            None => true,
+        };
+        // Undefined names (e.g. a rejected constant another change still uses).
+        if syntax_ok {
+            if let Some(r) = checks::names(step_id, &root, &step.file, text).await {
+                results.push(r);
+            }
         }
         if let Some(cmd) = settings
             .check_command
