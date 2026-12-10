@@ -101,6 +101,10 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | log_recent | projectId? | LogLine[] (last 1000 Output panel lines, oldest first) |
 | settings_get | projectId? | SettingsSnapshot {app, project? (effective), projectSource?, fileKeys} |
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
+| lsp_sync | projectId, path, text | – (opens or updates a .py file in the Python language server; diagnostics follow as `lsp.diagnostics`) |
+| lsp_close | projectId, path | – |
+| lsp_hover | projectId, path, pos {line, col} (1-based) | string? (markdown) |
+| lsp_definition | projectId, path, pos | LspLocation[] {path, start, end} |
 | models_list | projectId | ModelInfo[] |
 | models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
 
@@ -114,7 +118,11 @@ arrive as hints instead of `step.proposed`), `coach.feedback`,
 anything, batched over 150 ms, .gitignore respected; the call graph updates for
 files not in review), `log.line` {line: LogLine} (Output panel: the core's notes on
 OpenCode starts, restarts, limits and agent errors, plus OpenCode's own run log
-without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}.
+without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}, `lsp.diagnostics` {projectId, path,
+diagnostics: LspDiagnostic[]} (Python only, from Astral's `ty server`; found via
+`VEERIA_PY_LSP`, a `ty` bundled next to the app, then PATH: ty,
+basedpyright-langserver, pyright-langserver. With no server installed the lsp
+calls fail with "no Python language server found").
 
 Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's

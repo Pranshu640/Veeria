@@ -337,6 +337,30 @@ wire! {
         pub created_at: u64,
     }
 
+    /// A position in a file: 1-based line and column (UTF-16 units, as Monaco counts).
+    pub struct TextPos { pub line: u32, pub col: u32 }
+
+    /// A problem reported by the language server.
+    pub struct LspDiagnostic {
+        pub start: TextPos,
+        pub end: TextPos,
+        pub severity: Severity,
+        pub message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub source: Option<String>,
+    }
+
+    pub struct LspLocation {
+        /// Project-relative, or absolute for files outside the project (stdlib, site-packages).
+        pub path: String,
+        pub start: TextPos,
+        pub end: TextPos,
+    }
+
     /// One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
     pub struct LogLine {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -625,6 +649,9 @@ pub enum ServerEvent {
     /// else). Project-relative paths; batched, .gitignore respected.
     #[serde(rename = "fs.changed")]
     FsChanged { project_id: Id, paths: Vec<String> },
+    /// The language server's problems for one file (replaces the previous list).
+    #[serde(rename = "lsp.diagnostics")]
+    LspDiagnostics { project_id: Id, path: String, diagnostics: Vec<LspDiagnostic> },
     /// A walkthrough was created or its notes arrived.
     #[serde(rename = "walkthrough.updated")]
     WalkthroughUpdated { walkthrough: Walkthrough },
@@ -708,6 +735,12 @@ pub mod calls {
         pub struct WalkthroughList { pub project_id: Id }
         pub struct WalkthroughGet { pub walkthrough_id: Id }
         pub struct CheckpointsList { pub thread_id: Id }
+        /// Python files only for now. Send the whole text on open and on each change.
+        pub struct LspSync { pub project_id: Id, pub path: String, pub text: String }
+        pub struct LspClose { pub project_id: Id, pub path: String }
+        /// `line`/`col` are 1-based.
+        pub struct LspHover { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
+        pub struct LspDefinition { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
         pub struct CheckpointPreview { pub step_id: Id }
         /// Puts back the files and step states from before the latest rewind to this step.
         pub struct CheckpointUndoRewind { pub step_id: Id }

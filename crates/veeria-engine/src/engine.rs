@@ -42,6 +42,8 @@ struct Inner {
     /// Id lookups for persisting events, kept apart from `st` so `emit` never
     /// waits on the state or gate locks.
     persist: Mutex<Persist>,
+    /// Python language servers, one per project, started on first use.
+    lsp: tokio::sync::Mutex<HashMap<Id, Arc<crate::lsp::LspClient>>>,
     /// Recent Output panel lines (not stored in veeria.db).
     logs: Mutex<std::collections::VecDeque<LogLine>>,
 }
@@ -167,6 +169,7 @@ impl Engine {
             store,
             persist: Mutex::new(Persist::default()),
             logs: Mutex::new(Default::default()),
+            lsp: Default::default(),
         }));
         let e = engine.clone();
         tokio::spawn(async move {
@@ -201,6 +204,76 @@ impl Engine {
             q.push_back(line.clone());
         }
         self.emit(ServerEvent::LogAdded { line });
+    }
+
+    // ---------------------------------------------------------------- language server
+
+    /// The project's Python language server, started on first use.
+    async fn python_lsp(&self, project_id: &str) -> Result<Arc<crate::lsp::LspClient>> {
+        let mut map = self.0.lsp.lock().await;
+        if let Some(c) = map.get(project_id) {
+            return Ok(c.clone());
+        }
+        let root = self.gate(project_id)?.lock().unwrap().root.clone();
+        let cmd = crate::lsp::find_python_server().ok_or_else(|| {
+            anyhow!("no Python language server found (install ty, or set VEERIA_PY_LSP)")
+        })?;
+        self.log(
+            Some(project_id),
+            LogSource::Engine,
+            LogLevel::Info,
+            format!("starting the Python language server ({})", cmd.program.display()),
+        );
+        let e = self.clone();
+        let pid = project_id.to_string();
+        let client = crate::lsp::LspClient::start(&cmd, &root, move |path, diagnostics| {
+            e.emit(ServerEvent::LspDiagnostics {
+                project_id: pid.clone(),
+                path,
+                diagnostics,
+            })
+        })
+        .await
+        .map_err(|err| {
+            self.log(Some(project_id), LogSource::Engine, LogLevel::Error, format!("Python language server: {err:#}"));
+            err
+        })?;
+        map.insert(project_id.into(), client.clone());
+        Ok(client)
+    }
+
+    fn lsp_rel(&self, project_id: &str, path: &str) -> Result<String> {
+        let root = self.gate(project_id)?.lock().unwrap().root.clone();
+        let rel = crate::gate::rel_in(&root, path).map_err(gate_err)?;
+        if !rel.ends_with(".py") && !rel.ends_with(".pyi") {
+            bail!("language server support is for Python files; {rel} is handled in the editor");
+        }
+        Ok(rel)
+    }
+
+    /// Sends a Python file's current text (on open and on every change).
+    pub async fn lsp_sync(&self, project_id: &str, path: &str, text: &str) -> Result<()> {
+        let rel = self.lsp_rel(project_id, path)?;
+        self.python_lsp(project_id).await?.set_text(&rel, text).await
+    }
+
+    pub async fn lsp_close(&self, project_id: &str, path: &str) -> Result<()> {
+        let rel = self.lsp_rel(project_id, path)?;
+        let c = self.0.lsp.lock().await.get(project_id).cloned();
+        match c {
+            Some(c) => c.close(&rel).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn lsp_hover(&self, project_id: &str, path: &str, line: u32, col: u32) -> Result<Option<String>> {
+        let rel = self.lsp_rel(project_id, path)?;
+        self.python_lsp(project_id).await?.hover(&rel, line, col).await
+    }
+
+    pub async fn lsp_definition(&self, project_id: &str, path: &str, line: u32, col: u32) -> Result<Vec<LspLocation>> {
+        let rel = self.lsp_rel(project_id, path)?;
+        self.python_lsp(project_id).await?.definition(&rel, line, col).await
     }
 
     // ---------------------------------------------------------------- walkthroughs
@@ -390,6 +463,7 @@ impl Engine {
 
     /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
     pub async fn shutdown(&self) {
+        self.0.lsp.lock().await.clear();
         let projects: Vec<ProjectRt> = {
             let mut st = self.0.st.lock().unwrap();
             st.threads.clear();
@@ -435,7 +509,8 @@ impl Engine {
                 | ServerEvent::SettingsChanged { .. }
                 | ServerEvent::FsChanged { .. }
                 | ServerEvent::LogAdded { .. }
-                | ServerEvent::WalkthroughUpdated { .. } => return,
+                | ServerEvent::WalkthroughUpdated { .. }
+                | ServerEvent::LspDiagnostics { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {

@@ -186,6 +186,31 @@ export type LogRecent = { projectId: string | null, };
 
 export type LogSource = "engine" | "opencode";
 
+export type LspClose = { projectId: string, path: string, };
+
+export type LspDefinition = { projectId: string, path: string, line: number, col: number, };
+
+/**
+ * A problem reported by the language server.
+ */
+export type LspDiagnostic = { start: TextPos, end: TextPos, severity: Severity, message: string, code?: string, source?: string, };
+
+/**
+ * `line`/`col` are 1-based.
+ */
+export type LspHover = { projectId: string, path: string, line: number, col: number, };
+
+export type LspLocation = { 
+/**
+ * Project-relative, or absolute for files outside the project (stdlib, site-packages).
+ */
+path: string, start: TextPos, end: TextPos, };
+
+/**
+ * Python files only for now. Send the whole text on open and on each change.
+ */
+export type LspSync = { projectId: string, path: string, text: string, };
+
 export type LumiMood = "awake" | "look" | "happy" | "sleep";
 
 export type ModelInfo = { provider: string, model: string, name: string, free: boolean, privacy: Privacy, 
@@ -322,7 +347,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 
@@ -366,6 +391,11 @@ export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, gra
 export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
+
+/**
+ * A position in a file: 1-based line and column (UTF-16 units, as Monaco counts).
+ */
+export type TextPos = { line: number, col: number, };
 
 export type ThemeMode = "light" | "dark" | "system";
 
