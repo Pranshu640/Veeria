@@ -57,6 +57,18 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     emit({ type: 'agent.tool', threadId: T, activity: { id, label, state: 'done' } });
   }
 
+  /** Same rule and wording as the core's gated_path. */
+  function inReview(path: string): Step | undefined {
+    const p = path.replace(/\/+$/, '');
+    return plan.steps.find((s) => s.status === 'reviewing' && (s.file === p || s.file.startsWith(p + '/')));
+  }
+  function lockCheck(path: string) {
+    const s = inReview(path);
+    if (s) throw new Error(`${s.file} has step ${s.order} under review; finish or cancel that step first`);
+  }
+  // Exposed for the dev console and scripted checks.
+  if (typeof window !== 'undefined') (window as unknown as { __demoInReview?: typeof inReview }).__demoInReview = inReview;
+
   function setStep(s: Step, patch: Partial<Step>) {
     Object.assign(s, patch);
   }
@@ -138,6 +150,30 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         // A question answered right earlier stays right.
         emit({ type: 'questions.graded', setId: QS.id, feedback, cleared });
         return feedback;
+      }
+      // Files, with the core's review lock: a file (or folder holding one) with a step in review is refused.
+      case 'fs_create': {
+        const { path, dir } = args as ClientCalls['fs_create'];
+        lockCheck(path);
+        if (path in files) throw new Error(`${path} already exists`);
+        if (!dir) files[path] = '';
+        return;
+      }
+      case 'fs_rename': {
+        const { from, to } = args as ClientCalls['fs_rename'];
+        lockCheck(from);
+        lockCheck(to);
+        if (to in files) throw new Error(`${to} already exists`);
+        for (const k of Object.keys(files)) {
+          if (k === from || k.startsWith(from + '/')) { files[to + k.slice(from.length)] = files[k]; delete files[k]; }
+        }
+        return;
+      }
+      case 'fs_delete': {
+        const { path } = args as ClientCalls['fs_delete'];
+        lockCheck(path);
+        for (const k of Object.keys(files)) if (k === path || k.startsWith(path + '/')) delete files[k];
+        return;
       }
       case 'thread_create': {
         made += 1;
