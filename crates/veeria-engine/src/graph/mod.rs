@@ -3,6 +3,7 @@
 
 pub mod lang;
 pub mod symbols;
+pub mod walk;
 
 use lang::Lang;
 use similar::TextDiff;
