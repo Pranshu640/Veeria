@@ -194,12 +194,6 @@ const savedTheme = (typeof localStorage !== 'undefined' && localStorage.getItem(
 const DEMO_PROJECT: OpenProject = { id: 'demo', name: 'taskly', rootPath: '/demo/taskly' };
 
 /** Calls the core and reports failures in the thread instead of dropping them. */
-/** Commands the generated contracts do not list yet. */
-async function rawCall(cmd: string, args: Record<string, unknown>) {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke(`plugin:veeria|${cmd}`, args);
-}
-
 function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
   return call(name, args).catch((err: unknown) => {
     const s = useStore.getState();
@@ -298,14 +292,13 @@ export const useStore = create<State>((set, get) => ({
   },
   async createPath(path, dir) {
     const { core } = get();
-    if (core) await rawCall('fs_create', { path, dir });
-    else if (!dir) get().setDisk(path, '');
+    await call('fs_create', { path, dir });
+    if (!core && !dir) get().setDisk(path, '');
     set((s) => (dir ? { dirs: [...new Set([...s.dirs, path])].sort() } : { tree: [...new Set([...s.tree, path])].sort() }));
     if (!dir) get().open(path);
   },
   async renamePath(from, to) {
-    const { core } = get();
-    if (core) await rawCall('fs_rename', { from, to });
+    await call('fs_rename', { from, to });
     const move = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
     const remap = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [move(k), v]));
     set((s) => ({
@@ -345,8 +338,7 @@ export const useStore = create<State>((set, get) => ({
     else set((s) => ({ saved: { ...s.saved, [path]: disk } }));
   },
   async deletePath(path) {
-    const { core } = get();
-    if (core) await rawCall('fs_delete', { path });
+    await call('fs_delete', { path });
     const gone = (p: string) => p === path || p.startsWith(path + '/');
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
