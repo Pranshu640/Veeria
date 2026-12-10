@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../state/store';
 import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from './Icon';
-import { recentProjects, forgetProject, openFolder } from '../state/workspace';
+import { recentProjects, forgetProject, openFolder, loadCoreRecent } from '../state/workspace';
 
 /** First screen with the real core: pick a project folder. veeria runs git init if it is not a repository. */
 export function Welcome() {
@@ -11,6 +11,7 @@ export function Welcome() {
   const storeError = useStore((s) => s.openError);
   const error = localError ?? storeError;
   const [recent, setRecent] = useState(recentProjects);
+  useEffect(() => { void loadCoreRecent().then(setRecent); }, []);
 
   const open = (path?: string | null) => { setError(null); void openFolder(path); };
 

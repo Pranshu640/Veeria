@@ -1,5 +1,7 @@
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useStore, isViewTab, type EditorGroup, type Panel } from './store';
+import { call } from '../core/bridge';
+import type { ProjectSummary } from '@veeria/contracts';
 
 const DIFF_PREFIX = 'diff://';
 
@@ -29,7 +31,11 @@ const wsKey = (root: string) => `veeria.ws:${root}`;
 /** Cursor and scroll per file, shared by the editors. */
 export const viewStates = new Map<string, MonacoEditor.ICodeEditorViewState>();
 
-export function recentProjects(): RecentProject[] {
+const HIDDEN = 'veeria.recentHidden';
+/** Projects the core remembers (veeria.db), loaded by loadCoreRecent. */
+let coreRecent: RecentProject[] = [];
+
+function local(): RecentProject[] {
   try {
     const list = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as RecentProject[];
     if (list.length) return list;
@@ -38,13 +44,41 @@ export function recentProjects(): RecentProject[] {
   return last ? [{ path: last, name: last.split(/[\\/]/).pop() ?? last, at: 0 }] : [];
 }
 
-export function rememberProject(path: string, name: string) {
-  const list = [{ path, name, at: Date.now() }, ...recentProjects().filter((p) => p.path !== path)].slice(0, 10);
-  localStorage.setItem(RECENT, JSON.stringify(list));
+function hidden(): string[] {
+  try { return JSON.parse(localStorage.getItem(HIDDEN) ?? '[]') as string[]; } catch { return []; }
 }
 
+/** Recent projects, newest first: the core's list merged with the local one, minus those removed by hand. */
+export function recentProjects(): RecentProject[] {
+  const byPath = new Map<string, RecentProject>();
+  for (const p of [...coreRecent, ...local()]) {
+    const had = byPath.get(p.path);
+    if (!had || p.at > had.at) byPath.set(p.path, p);
+  }
+  const hide = new Set(hidden());
+  return [...byPath.values()].filter((p) => !hide.has(p.path)).sort((a, b) => b.at - a.at).slice(0, 10);
+}
+
+/** Reads projects_recent from the core. Older cores without it keep the local list. */
+export async function loadCoreRecent(): Promise<RecentProject[]> {
+  if (!useStore.getState().core) return recentProjects();
+  try {
+    const list = (await call('projects_recent', {})) as ProjectSummary[];
+    coreRecent = list.filter((p) => p.exists).map((p) => ({ path: p.rootPath, name: p.name, at: p.openedAt }));
+  } catch { /* keep the local list */ }
+  return recentProjects();
+}
+
+export function rememberProject(path: string, name: string) {
+  const list = [{ path, name, at: Date.now() }, ...local().filter((p) => p.path !== path)].slice(0, 10);
+  localStorage.setItem(RECENT, JSON.stringify(list));
+  localStorage.setItem(HIDDEN, JSON.stringify(hidden().filter((p) => p !== path)));
+}
+
+/** Removes a project from the list. The core keeps its row, so the path is also hidden here. */
 export function forgetProject(path: string) {
-  localStorage.setItem(RECENT, JSON.stringify(recentProjects().filter((p) => p.path !== path)));
+  localStorage.setItem(RECENT, JSON.stringify(local().filter((p) => p.path !== path)));
+  localStorage.setItem(HIDDEN, JSON.stringify([...new Set([...hidden(), path])]));
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -113,6 +147,9 @@ export function restoreWorkspace() {
 
 /** Saves on every layout change while a project is open. */
 export function wireWorkspace() {
+  // The palette reads the list synchronously, so fetch the core's copy up front and after each open.
+  void loadCoreRecent();
+  window.addEventListener('veeria:project-opened', () => void loadCoreRecent());
   let prev = useStore.getState();
   useStore.subscribe((s) => {
     if (s.opening && !prev.opening) { clearTimeout(timer); ready = null; }
