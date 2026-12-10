@@ -447,6 +447,14 @@ impl LspClient {
 
     /// Opens or replaces a document's whole text (full sync).
     pub async fn set_text(self: &Arc<Self>, rel: &str, text: &str) -> Result<()> {
+        let version = self.send_text(rel, text).await?;
+        if self.pull.load(Ordering::Relaxed) {
+            self.schedule_pull(rel, version);
+        }
+        Ok(())
+    }
+
+    async fn send_text(&self, rel: &str, text: &str) -> Result<i64> {
         let uri = self.doc_uri(rel);
         let version = {
             let mut v = self.versions.lock().unwrap();
@@ -467,10 +475,42 @@ impl LspClient {
             )
             .await?;
         }
-        if self.pull.load(Ordering::Relaxed) {
-            self.schedule_pull(rel, version);
+        Ok(version)
+    }
+
+    /// True when the server answers `textDocument/diagnostic` (ty and TypeScript 7 do).
+    pub fn can_pull(&self) -> bool {
+        self.pull.load(Ordering::Relaxed)
+    }
+
+    /// Diagnostics for `before` and then `after` as the text of `rel`, without
+    /// telling the UI about the `before` pass. The document is left holding
+    /// `after`, and the UI gets its diagnostics as usual. If veeria opened the
+    /// document only for this check, it closes it again. Pull servers only.
+    pub async fn diagnose_change(
+        self: &Arc<Self>,
+        rel: &str,
+        before: Option<&str>,
+        after: &str,
+    ) -> Result<(Vec<LspDiagnostic>, Vec<LspDiagnostic>)> {
+        if !self.can_pull() {
+            bail!("{} does not answer diagnostic requests", self.server);
         }
-        Ok(())
+        let was_open = self.versions.lock().unwrap().contains_key(rel);
+        let base = match before {
+            Some(b) => {
+                self.send_text(rel, b).await?;
+                self.pull_diagnostics(rel).await?
+            }
+            None => vec![],
+        };
+        self.send_text(rel, after).await?;
+        let now = self.pull_diagnostics(rel).await?;
+        (self.on_diagnostics)(rel.to_string(), now.clone());
+        if !was_open {
+            self.close(rel).await?;
+        }
+        Ok((base, now))
     }
 
     /// Pull mode: asks for the file's diagnostics a moment after the change (dropped if
@@ -1167,6 +1207,36 @@ mod tests {
             Ok(r) => assert!(r.files.iter().any(|f| f.path == "lib.py"), "{r:?}"),
             Err(e) => eprintln!("rename not supported by this server: {e:#}"),
         }
+    }
+
+    #[tokio::test]
+    async fn diagnose_change_compares_before_and_after() {
+        let Some((d, c)) = ts_fixture().await else {
+            eprintln!("no TypeScript 7 language server found; skipping");
+            return;
+        };
+        let before =
+            "import { total } from \"./lib.js\";\nexport const a: number = total(1, \"a\");\n";
+        let after =
+            "import { total } from \"./lib.js\";\nexport const a: string = total(1, \"a\");\n";
+        std::fs::write(d.path().join("use.ts"), after).unwrap();
+        let (base, now) = c
+            .diagnose_change("use.ts", Some(before), after)
+            .await
+            .unwrap();
+        assert!(
+            base.iter().all(|d| d.severity != Severity::Error),
+            "{base:?}"
+        );
+        assert!(
+            now.iter()
+                .any(|d| d.severity == Severity::Error && d.start.line == 2),
+            "{now:?}"
+        );
+        assert!(
+            !c.versions.lock().unwrap().contains_key("use.ts"),
+            "opened only for the check, so closed again"
+        );
     }
 
     /// Runs against a real server when one is installed (ty or basedpyright).
