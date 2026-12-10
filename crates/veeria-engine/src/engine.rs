@@ -1867,8 +1867,19 @@ impl Engine {
             after: text.into(),
         });
         let mut results = vec![];
-        if let Some(r) = checks::syntax(step_id, &step.file, text) {
-            results.push(r);
+        let syntax_ok = match checks::syntax(step_id, &step.file, text) {
+            Some(r) => {
+                let ok = r.passed;
+                results.push(r);
+                ok
+            }
+            None => true,
+        };
+        // Undefined names (e.g. a rejected constant another change still uses).
+        if syntax_ok {
+            if let Some(r) = checks::names(step_id, &root, &step.file, text).await {
+                results.push(r);
+            }
         }
         if let Some(cmd) = settings
             .check_command
