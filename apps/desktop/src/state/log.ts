@@ -4,7 +4,8 @@ import { create } from 'zustand';
 export interface LogLine {
   n: number;
   at: number;
-  channel: 'core' | 'app';
+  /** core: calls and events between UI and core; engine/opencode: their own logs (log.line); app: the UI's warnings. */
+  channel: 'core' | 'engine' | 'opencode' | 'app';
   level: 'info' | 'warn' | 'error';
   text: string;
 }
@@ -17,8 +18,8 @@ export const useLog = create<{ lines: LogLine[] }>(() => ({ lines: [] }));
 let queue: LogLine[] = [];
 let scheduled = false;
 
-export function log(channel: LogLine['channel'], level: LogLine['level'], text: string) {
-  queue.push({ n: ++n, at: Date.now(), channel, level, text: text.length > 2000 ? text.slice(0, 2000) + ' …' : text });
+export function log(channel: LogLine['channel'], level: LogLine['level'], text: string, at = Date.now()) {
+  queue.push({ n: ++n, at, channel, level, text: text.length > 2000 ? text.slice(0, 2000) + ' …' : text });
   if (scheduled) return;
   scheduled = true;
   // Batched, so a burst of events is one render.
@@ -31,6 +32,17 @@ export function log(channel: LogLine['channel'], level: LogLine['level'], text: 
       return { lines: lines.length > MAX ? lines.slice(lines.length - MAX) : lines };
     });
   }, 50);
+}
+
+/** Lines the core kept from before the window opened go in front, in time order. */
+export function backfill(old: Omit<LogLine, 'n'>[]) {
+  if (!old.length) return;
+  useLog.setState((s) => {
+    const first = s.lines[0]?.at ?? Infinity;
+    const add = old.filter((l) => l.at < first).sort((a, b) => a.at - b.at).map((l) => ({ ...l, n: -(++n) }));
+    const lines = add.concat(s.lines);
+    return { lines: lines.length > MAX ? lines.slice(lines.length - MAX) : lines };
+  });
 }
 
 export function clearLog() {
