@@ -10,6 +10,9 @@ import type {
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
   FsCopy, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
   WalkthroughCreate, WalkthroughList, WalkthroughGet,
+  CommandAnswer, CommandCancel, CommandsList,
+  HunkRejectWithDependents,
+  LspSync, LspClose, LspHover, LspDefinition,
 } from './generated/veeria';
 
 export type Id = string;
@@ -59,6 +62,14 @@ export interface ClientCalls {
   walkthrough_create: WalkthroughCreate;
   walkthrough_list: WalkthroughList;
   walkthrough_get: WalkthroughGet;
+  command_answer: CommandAnswer;
+  command_cancel: CommandCancel;
+  commands_list: CommandsList;
+  hunk_reject_with_dependents: HunkRejectWithDependents;
+  lsp_sync: LspSync;
+  lsp_close: LspClose;
+  lsp_hover: LspHover;
+  lsp_definition: LspDefinition;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';
