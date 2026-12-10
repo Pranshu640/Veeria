@@ -6,3 +6,10 @@ target/
 
 # Rust
 target/
+
+# Packaged OpenCode (VEE-033; scripts/fetch-opencode.mjs)
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/resources/opencode-deps/
+
+# Tickets are tracked locally, outside the repo
+docs/tickets/

@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "plan_update",
     "plan_approve",
     "hunk_decide",
+    "hunk_reject_with_dependents",
     "hunk_confirm_symbol",
     "hunk_ask",
     "hunk_raise",
@@ -39,6 +40,9 @@ const COMMANDS: &[&str] = &[
     "walkthrough_list",
     "walkthrough_get",
     "checkpoints_list",
+    "command_answer",
+    "command_cancel",
+    "commands_list",
     "checkpoint_preview",
     "checkpoint_undo_rewind",
     "lsp_sync",
@@ -47,6 +51,8 @@ const COMMANDS: &[&str] = &[
     "lsp_definition",
     "models_list",
     "models_set_key",
+    "models_keys",
+    "models_remove_key",
 ];
 
 fn main() {

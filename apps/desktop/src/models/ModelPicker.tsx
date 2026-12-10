@@ -39,8 +39,7 @@ export function ModelChip({ compact }: { compact?: boolean }) {
     <button
       className={`vx-model-chip mono ${compact ? 'compact' : ''}`}
       onClick={() => useStore.getState().setPicker(true)}
-      title={fellBack ? `Last reply came from ${usage.provider}/${usage.model} because ${shortModel(model)} was busy or limited` : undefined}
-      aria-label="Change model"
+      title={fellBack ? `Last reply came from ${usage.provider}/${usage.model} because ${shortModel(model)} was busy or limited` : 'Change model'}
     >
       {compact && <Icon name="models" size={12} />}
       <span className="muted">{providerName(provider)}</span>

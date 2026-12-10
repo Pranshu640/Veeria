@@ -79,6 +79,51 @@ export type CoachNote = { line: number, text: string, severity: Severity, };
 export type CoachSubmit = { stepId: string, text: string, };
 
 /**
+ * Python files only for now. Send the whole text on open and on each change.
+ * Approve (runs it now) or reject a pending command. `note` goes to the agent.
+ */
+export type CommandAnswer = { runId: string, approve: boolean, note: string | null, };
+
+/**
+ * Stops a running command (or rejects a pending one).
+ */
+export type CommandCancel = { runId: string, };
+
+/**
+ * One command the agent asked to run, and what became of it.
+ */
+export type CommandRun = { id: string, threadId: string, projectId: string, 
+/**
+ * Exactly what runs, through `sh -c` (`cmd /C` on Windows).
+ */
+command: string, 
+/**
+ * Folder relative to the project root; "" is the root.
+ */
+cwd: string, 
+/**
+ * The agent's one-line reason.
+ */
+reason: string, status: CommandStatus, blockedReason?: string, exitCode?: number, 
+/**
+ * The end of the output (up to 16 KB), set when the command ends.
+ */
+outputTail?: string, durationMs?: number, at: number, };
+
+/**
+ * A command the agent asked to run. `pending` waits for the person;
+ * `blocked` is never run (see `blockedReason`).
+ */
+export type CommandStatus = "pending" | "blocked" | "rejected" | "running" | "done" | "failed" | "cancelled" | "timed-out";
+
+export type CommandStream = "stdout" | "stderr";
+
+/**
+ * Commands in a thread, oldest first.
+ */
+export type CommandsList = { threadId: string, };
+
+/**
  * A comprehension question asked after a plan (or a risky step).
  */
 export type ComprehensionQuestion = { id: string, question: string, 
@@ -150,7 +195,12 @@ focusLine?: number, tags: Array<string>, concepts: Array<string>, tier: Tier,
 /**
  * One-line justification for the tier, from the risk guidelines.
  */
-tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: number, stale?: boolean, };
+tierReason: string, decision: HunkDecision, auto?: boolean, userText?: string, rejectReason?: string, viewedAt?: number, stale?: boolean, 
+/**
+ * Other hunks of this step whose new definitions this one uses. Rejecting
+ * one of those while keeping this one would leave an undefined name.
+ */
+dependsOn?: Array<HunkDependency>, };
 
 export type HunkAsk = { hunkId: string, question: string, };
 
@@ -163,7 +213,18 @@ export type HunkDecide = { hunkId: string, decision: HunkDecision, userText: str
 
 export type HunkDecision = "pending" | "accepted" | "rejected" | "edited";
 
+export type HunkDependency = { hunkId: string, 
+/**
+ * The names this hunk uses from that one.
+ */
+names: Array<string>, };
+
 export type HunkRaise = { hunkId: string, };
+
+/**
+ * Rejects a hunk and every pending or accepted hunk that uses what it defines.
+ */
+export type HunkRejectWithDependents = { hunkId: string, reason: string | null, };
 
 export type HunkViewed = { hunkId: string, };
 
@@ -206,9 +267,6 @@ export type LspLocation = {
  */
 path: string, start: TextPos, end: TextPos, };
 
-/**
- * Python files only for now. Send the whole text on open and on each change.
- */
 export type LspSync = { projectId: string, path: string, text: string, };
 
 export type LumiMood = "awake" | "look" | "happy" | "sleep";
@@ -220,6 +278,11 @@ export type ModelInfo = { provider: string, model: string, name: string, free: b
 role: string, };
 
 export type ModelsList = { projectId: string, };
+
+/**
+ * Deletes a saved key from the keychain.
+ */
+export type ModelsRemoveKey = { provider: string, };
 
 export type ModelsSetKey = { projectId: string, provider: string, key: string, };
 
@@ -295,6 +358,15 @@ exists: boolean, };
 
 export type ProjectsRecent = Record<symbol, never>;
 
+/**
+ * A provider that has a saved key (the key itself never leaves the core).
+ */
+export type ProviderKey = { provider: string, 
+/**
+ * "keychain", or "file" on a system without one.
+ */
+storedIn: string, };
+
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
 /**
  * True when the project setting "Answers required" is on: the next task waits.
@@ -347,7 +419,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 

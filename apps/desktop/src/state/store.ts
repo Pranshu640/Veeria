@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
-  ThreadFeed, ThreadSummary, Walkthrough,
+  ThreadFeed, ThreadSummary, Walkthrough, CommandRun,
 } from '@veeria/contracts';
 import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
@@ -18,6 +18,8 @@ export type FeedItem =
   | { kind: 'step'; id: string; stepId: string }
   | { kind: 'check'; id: string; result: CheckResult }
   | { kind: 'tour'; id: string; walk: Walkthrough }
+  /** A command the agent asked to run (VEE-032); `out` is the live output, newest last. */
+  | { kind: 'command'; id: string; run: CommandRun; out: string }
   | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
@@ -95,7 +97,7 @@ export interface State {
   currentStepId: string | null;
   focusedHunk: string | null;
   /** A keyboard command for one card (open Ask or Edit), consumed by that card. */
-  cardCmd: { unitId: string; cmd: 'ask' | 'edit'; n: number } | null;
+  cardCmd: { unitId: string; cmd: 'ask' | 'edit' | 'deps'; n: number } | null;
   asks: Record<string, { question: string; answer: string; done: boolean }>;
   coach: CoachState | null;
   usage: UsageInfo;
@@ -174,12 +176,18 @@ export interface State {
   answerClarify(feedId: string, answers: Record<string, string>): void;
   answerQuestions(setId: string, answers: Record<string, string>): void;
   skipQuestions(setId: string): void;
+  /** Runs (approve) or declines a command the agent asked for; a note goes back to the agent. */
+  answerCommand(runId: string, approve: boolean, note?: string): void;
+  /** Stops a running command (or declines a pending one). */
+  cancelCommand(runId: string): void;
   /** Opens a file with a range selected, for code a card points at. */
   showRange(path: string, start: number, end: number): void;
   updateStep(stepId: string, patch: Partial<Step>): void;
   approvePlan(): void;
   decide(hunkId: string, decision: Hunk['decision'], extra?: { userText?: string; reason?: string }): void;
   raise(hunkId: string): void;
+  /** Rejects hunks and every kept hunk of the step that uses what they define (VEE-031). */
+  rejectWithDependents(hunkIds: string[], reason?: string): void;
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
@@ -187,6 +195,33 @@ export interface State {
   coachSubmit(text: string): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
+}
+
+/** A kept hunk that reads something the given hunks define, and the names it uses. */
+export interface Dependent { hunk: Hunk; names: string[] }
+
+/**
+ * Hunks of the same step, not rejected and not among `ids`, that use what `ids` define,
+ * following the chain (a hunk that uses a dependent is a dependent too).
+ */
+export function dependentsOf(hunks: Record<string, Hunk>, ids: string[]): Dependent[] {
+  const start = new Set(ids);
+  const stepIds = new Set(ids.map((id) => hunks[id]?.stepId).filter(Boolean));
+  const out = new Map<string, Dependent>();
+  const frontier = [...ids];
+  while (frontier.length) {
+    const src = frontier.pop()!;
+    for (const h of Object.values(hunks)) {
+      if (!stepIds.has(h.stepId) || start.has(h.id) || h.decision === 'rejected') continue;
+      const dep = h.dependsOn?.find((d) => d.hunkId === src);
+      if (!dep) continue;
+      const prev = out.get(h.id);
+      if (prev) { prev.names = [...new Set([...prev.names, ...dep.names])]; continue; }
+      out.set(h.id, { hunk: h, names: [...dep.names] });
+      frontier.push(h.id);
+    }
+  }
+  return [...out.values()];
 }
 
 /** A group's tabs: the live mirror for the focused group, the stored copy for the others. */
@@ -758,6 +793,14 @@ export const useStore = create<State>((set, get) => ({
     mark({ answers, grading: true, error: undefined });
     call('questions_answer', { setId, answers }).catch((err) => mark({ grading: false, error: String(err) }));
   },
+  answerCommand(runId, approve, note) {
+    // Show the choice at once; the core's command.updated confirms it.
+    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === 'pending' ? { ...f, run: { ...f.run, status: approve ? 'running' : 'rejected' } } : f)) }));
+    void safeCall('command_answer', { runId, approve, note: note?.trim() || null });
+  },
+  cancelCommand(runId) {
+    void safeCall('command_cancel', { runId });
+  },
   skipQuestions(setId) {
     set((s) => ({ feed: s.feed.map((f) => (f.kind === 'questions' && f.set.id === setId && !f.set.required ? { ...f, skipped: true } : f)) }));
   },
@@ -789,6 +832,12 @@ export const useStore = create<State>((set, get) => ({
     if (!h) return;
     set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
     void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
+  },
+  rejectWithDependents(hunkIds, reason) {
+    const s = get();
+    const gone = new Set([...hunkIds, ...dependentsOf(s.hunks, hunkIds).map((d) => d.hunk.id)]);
+    set({ hunks: Object.fromEntries(Object.entries(s.hunks).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h])) });
+    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null });
   },
   raise(hunkId) {
     void safeCall('hunk_raise', { hunkId });
@@ -843,6 +892,7 @@ function eventThread(ev: ServerEvent): string | undefined {
   if (ev.type === 'thread.updated') return ev.thread.id;
   if (ev.type === 'plan.proposed' || ev.type === 'plan.updated') return ev.plan.threadId;
   if (ev.type === 'questions.asked') return ev.set.threadId;
+  if (ev.type === 'command.requested' || ev.type === 'command.updated') return ev.run.threadId;
   return undefined;
 }
 
@@ -885,6 +935,19 @@ function reduce(ev: ServerEvent) {
   const s = useStore.getState();
   const set = useStore.setState;
   switch (ev.type) {
+    case 'command.requested':
+    case 'command.updated': {
+      const run = ev.run;
+      const i = s.feed.findIndex((f) => f.kind === 'command' && f.run.id === run.id);
+      if (i < 0) set({ feed: [...s.feed, { kind: 'command', id: nid('cmd'), run, out: '' }], agentOpen: true });
+      else set({ feed: s.feed.map((f, j) => (j === i && f.kind === 'command' ? { ...f, run } : f)) });
+      break;
+    }
+    case 'command.output': {
+      // Live output only; the core keeps the last 16 KB as outputTail when the command ends.
+      set({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === ev.runId ? { ...f, out: (f.out + ev.chunk).slice(-64 * 1024) } : f)) });
+      break;
+    }
     case 'agent.status':
       set({ thread: { ...s.thread, status: ev.status, mood: ev.mood, line: ev.line } });
       break;

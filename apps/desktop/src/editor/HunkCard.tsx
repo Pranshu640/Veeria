@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Hunk } from '@veeria/contracts';
 import { useShallow } from 'zustand/react/shallow';
-import { useStore, type ReviewUnit } from '../state/store';
+import { useStore, dependentsOf, type ReviewUnit } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
 
@@ -26,7 +26,9 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
   const { decide, focusHunk, raise, confirmSymbol } = useStore.getState();
   const h = hunks[0];
   const decision = unitDecision(hunks);
-  const [mode, setMode] = useState<'none' | 'ask' | 'edit' | 'reason'>('none');
+  const [mode, setMode] = useState<'none' | 'ask' | 'edit' | 'reason' | 'deps'>('none');
+  // Kept hunks of this step that use what this card adds (VEE-031).
+  const deps = useStore(useShallow((s) => dependentsOf(s.hunks, unit.hunkIds).map((d) => `${d.hunk.id}\u0000${d.hunk.symbol}\u0000${d.names.join(',')}`)));
   const risky = unit.tier === 'risky';
 
   // Ask and Edit opened from the keyboard (? and E).
@@ -37,6 +39,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
 
   if (!h) return null;
   const decideAll = (d: Hunk['decision']) => unit.hunkIds.forEach((id) => decide(id, d));
+  const reject = () => (deps.length ? setMode('deps') : decideAll('rejected'));
 
   if (decision !== 'pending' && mode !== 'reason') {
     const col = decision === 'rejected' ? 'var(--removed)' : 'var(--added)';
@@ -124,6 +127,33 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
         />
       )}
 
+      {mode === 'deps' && (
+        <div className="vx-deps" role="group" aria-label="Changes that use this one">
+          <p className="vx-deps-text">
+            {deps.length === 1 ? 'Another change in this step uses' : `${deps.length} other changes in this step use`} what this one adds:
+          </p>
+          <ul className="vx-deps-list">
+            {deps.map((d) => {
+              const [id, symbol, names] = d.split('\u0000');
+              return (
+                <li key={id}>
+                  <button className="vx-link mono" onClick={() => focusHunk(id)}>{symbol}</button>
+                  <span className="muted"> uses </span>
+                  {names.split(',').filter(Boolean).map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="vx-card-actions">
+            <button className="btn sm danger" onClick={() => { useStore.getState().rejectWithDependents(unit.hunkIds); setMode('none'); }}>
+              Reject {deps.length === 1 ? 'both' : `all ${deps.length + 1}`}
+            </button>
+            <button className="btn sm" onClick={() => { decideAll('rejected'); setMode('none'); }}>Reject only this, veeria fixes the rest</button>
+            <button className="btn ghost sm" onClick={() => setMode('none')}>Cancel</button>
+          </div>
+        </div>
+      )}
+
       {mode === 'none' && (
         <div className="vx-card-actions">
           {risky ? (
@@ -135,7 +165,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
               <Icon name="check" size={13} /> Confirm {h.symbol === 'imports' ? '' : <code>{h.symbol}</code>} <kbd>↵</kbd>
             </button>
           )}
-          <button className="btn sm danger" onClick={() => decideAll('rejected')}>
+          <button className="btn sm danger" onClick={reject}>
             <Icon name="x" size={13} /> Reject <kbd>R</kbd>
           </button>
           <button className="btn sm" onClick={() => setMode('ask')}>
