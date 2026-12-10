@@ -43,6 +43,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-walkthrough-list`
 - `allow-walkthrough-get`
 - `allow-ownership-get`
+- `allow-module-graph`
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`

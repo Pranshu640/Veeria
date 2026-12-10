@@ -496,6 +496,16 @@ impl Engine {
         Ok(crate::learn::ownership(project_id, &rows, &gg.index))
     }
 
+    /// File-level code map from the call graph, with your ownership score per file.
+    pub fn module_graph(&self, project_id: &str, folder: Option<&str>) -> Result<ModuleGraph> {
+        let rows = self.0.store.learning(project_id)?;
+        let g = self.gate(project_id)?;
+        let mut gg = g.lock().unwrap();
+        gg.index.refresh();
+        let own = crate::learn::ownership(project_id, &rows, &gg.index);
+        Ok(crate::learn::module_graph(&gg.index, &own, folder))
+    }
+
     /// Output panel history, oldest first; all projects when none is named.
     pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
         self.0

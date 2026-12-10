@@ -288,6 +288,51 @@ export type ModelsRemoveKey = { provider: string, };
 
 export type ModelsSetKey = { projectId: string, provider: string, key: string, };
 
+/**
+ * `from` calls into `to`.
+ */
+export type ModuleEdge = { from: string, to: string, 
+/**
+ * Distinct call sites resolved from `from` into `to`.
+ */
+calls: number, 
+/**
+ * True when at least one call resolves unambiguously.
+ */
+certain: boolean, };
+
+export type ModuleGraph = { modules: Array<ModuleNode>, edges: Array<ModuleEdge>, 
+/**
+ * True when the project has more files than the map shows.
+ */
+truncated: boolean, };
+
+/**
+ * File-level code map from the call graph. `folder` limits it to one subtree.
+ */
+export type ModuleGraphGet = { projectId: string, folder: string | null, };
+
+/**
+ * One file in the code map.
+ */
+export type ModuleNode = { 
+/**
+ * Project-relative path.
+ */
+id: string, name: string, 
+/**
+ * Folder, "" for the project root.
+ */
+folder: string, language?: string, 
+/**
+ * Functions, methods, components and routes in the file.
+ */
+symbols: number, 
+/**
+ * Your ownership score, 0 to 100.
+ */
+score: number, };
+
 export type NodeKind = "function" | "method" | "component" | "route" | "class";
 
 export type NodeStatus = "added" | "review" | "planned" | "removed" | "modified" | "unchanged";

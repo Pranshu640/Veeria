@@ -293,6 +293,17 @@ async fn ownership_get(engine: State<'_, Engine>, project_id: String) -> Res<Pro
 }
 
 #[tauri::command]
+async fn module_graph(
+    engine: State<'_, Engine>,
+    project_id: String,
+    folder: Option<String>,
+) -> Res<ModuleGraph> {
+    engine
+        .module_graph(&project_id, folder.as_deref())
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> Res<Walkthrough> {
     engine.walkthrough_get(&walkthrough_id).map_err(e)
 }
@@ -454,6 +465,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_list,
             walkthrough_get,
             ownership_get,
+            module_graph,
             checkpoints_list,
             command_answer,
             command_cancel,

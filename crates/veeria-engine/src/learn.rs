@@ -1,4 +1,4 @@
-//! Learn (VEE-028): how well you know your code.
+//! Learn (VEE-028): how well you know your code, and a file-level code map.
 //!
 //! Ownership is scored from what veeria.db already keeps: every decided hunk
 //! (reviewed, or skimmed when it applied on its own), every applied Coach step
@@ -9,8 +9,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use veeria_protocol::*;
 
-use crate::graph::{symbols::TOP_LEVEL, ProjectIndex};
+use crate::graph::{self, symbols::TOP_LEVEL, ProjectIndex};
 use crate::store::LearningRows;
+
+/// The most files the code map shows.
+pub const MAX_MODULES: usize = 400;
 
 fn rank(l: OwnLevel) -> u32 {
     match l {
@@ -208,6 +211,85 @@ pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) ->
     }
 }
 
+fn folder_of(file: &str) -> &str {
+    file.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+fn in_folder(file: &str, folder: &str) -> bool {
+    let folder = folder.trim_matches('/');
+    folder.is_empty()
+        || file
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The file-level code map: each file with its function count and your score, and an
+/// edge wherever one file's functions call another's. `folder` keeps one subtree.
+pub fn module_graph(
+    index: &ProjectIndex,
+    own: &ProjectOwnership,
+    folder: Option<&str>,
+) -> ModuleGraph {
+    let scores: HashMap<&str, u32> = own
+        .files
+        .iter()
+        .map(|f| (f.file.as_str(), f.score))
+        .collect();
+    let mut files: Vec<&String> = index
+        .files()
+        .map(|(f, _)| f)
+        .filter(|f| folder.is_none_or(|d| in_folder(f, d)))
+        .collect();
+    let truncated = files.len() > MAX_MODULES;
+    files.truncate(MAX_MODULES);
+    let shown: HashSet<&str> = files.iter().map(|f| f.as_str()).collect();
+
+    let modules = files
+        .iter()
+        .map(|f| {
+            let fs = index.file(f);
+            ModuleNode {
+                id: (*f).clone(),
+                name: f.rsplit('/').next().unwrap_or(f).to_string(),
+                folder: folder_of(f).to_string(),
+                language: graph::lang::language_label(f).map(str::to_string),
+                symbols: fs
+                    .map(|fs| {
+                        fs.symbols
+                            .iter()
+                            .filter(|s| s.kind != NodeKind::Class && s.qualified != TOP_LEVEL)
+                            .count() as u32
+                    })
+                    .unwrap_or(0),
+                score: scores.get(f.as_str()).copied().unwrap_or(0),
+            }
+        })
+        .collect();
+
+    let mut edges: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+    for ((from, to), (n, certain)) in index.file_calls() {
+        if !shown.contains(from.as_str()) || !shown.contains(to.as_str()) {
+            continue;
+        }
+        let e = edges.entry((from, to)).or_insert((0, false));
+        e.0 += n;
+        e.1 |= certain;
+    }
+    ModuleGraph {
+        modules,
+        edges: edges
+            .into_iter()
+            .map(|((from, to), (calls, certain))| ModuleEdge {
+                from,
+                to,
+                calls,
+                certain,
+            })
+            .collect(),
+        truncated,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +408,33 @@ mod tests {
         );
         assert_eq!(own.code_files, 3);
         assert_eq!(own.score, 48, "(43 + 100 + 0) / 3");
+
+        let g = module_graph(&idx, &own, None);
+        assert_eq!(g.modules.len(), 3);
+        assert!(!g.truncated);
+        let edges: Vec<(&str, &str)> = g
+            .edges
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        assert!(
+            edges.contains(&("app/cart.py", "app/prices.py")),
+            "{edges:?}"
+        );
+        assert!(edges.contains(&("main.py", "app/cart.py")), "{edges:?}");
+        let cart_node = g.modules.iter().find(|m| m.id == "app/cart.py").unwrap();
+        assert_eq!(
+            (
+                cart_node.folder.as_str(),
+                cart_node.symbols,
+                cart_node.score
+            ),
+            ("app", 2, 43)
+        );
+
+        let sub = module_graph(&idx, &own, Some("app"));
+        assert_eq!(sub.modules.len(), 2);
+        assert_eq!(sub.edges.len(), 1);
     }
 
     #[test]
@@ -339,5 +448,13 @@ mod tests {
         let own = ownership("p", &rows, &idx);
         assert!(own.files.is_empty());
         assert_eq!((own.score, own.code_files), (0, 3));
+    }
+
+    #[test]
+    fn folder_match_is_by_path_segment() {
+        assert!(in_folder("app/x.py", "app"));
+        assert!(in_folder("app/x.py", "app/"));
+        assert!(!in_folder("apps/x.py", "app"));
+        assert!(in_folder("x.py", ""));
     }
 }

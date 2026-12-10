@@ -42,6 +42,7 @@ permissions = [
   "allow-walkthrough-list",
   "allow-walkthrough-get",
   "allow-ownership-get",
+  "allow-module-graph",
   "allow-checkpoints-list",
   "allow-checkpoint-preview",
   "allow-checkpoint-undo-rewind",

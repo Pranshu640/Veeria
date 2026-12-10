@@ -411,6 +411,39 @@ wire! {
         pub files: Vec<FileOwnership>,
     }
 
+    /// One file in the code map.
+    pub struct ModuleNode {
+        /// Project-relative path.
+        pub id: String,
+        pub name: String,
+        /// Folder, "" for the project root.
+        pub folder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub language: Option<String>,
+        /// Functions, methods, components and routes in the file.
+        pub symbols: u32,
+        /// Your ownership score, 0 to 100.
+        pub score: u32,
+    }
+
+    /// `from` calls into `to`.
+    pub struct ModuleEdge {
+        pub from: String,
+        pub to: String,
+        /// Distinct call sites resolved from `from` into `to`.
+        pub calls: u32,
+        /// True when at least one call resolves unambiguously.
+        pub certain: bool,
+    }
+
+    pub struct ModuleGraph {
+        pub modules: Vec<ModuleNode>,
+        pub edges: Vec<ModuleEdge>,
+        /// True when the project has more files than the map shows.
+        pub truncated: bool,
+    }
+
     /// A position in a file: 1-based line and column (UTF-16 units, as Monaco counts).
     pub struct TextPos { pub line: u32, pub col: u32 }
 
@@ -836,6 +869,8 @@ pub mod calls {
         pub struct WalkthroughGet { pub walkthrough_id: Id }
         /// How well you know this project, from veeria.db.
         pub struct OwnershipGet { pub project_id: Id }
+        /// File-level code map from the call graph. `folder` limits it to one subtree.
+        pub struct ModuleGraphGet { pub project_id: Id, pub folder: Option<String> }
         pub struct CheckpointsList { pub thread_id: Id }
         /// Python files only for now. Send the whole text on open and on each change.
         /// Approve (runs it now) or reject a pending command. `note` goes to the agent.
