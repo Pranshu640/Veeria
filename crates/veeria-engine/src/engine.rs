@@ -4,6 +4,7 @@
 
 use crate::bridge::{Bridge, ToolCall};
 use crate::checks;
+use crate::commands;
 use crate::gate::{Gate, GateError, PlanArgs, ProposeArgs};
 use crate::graph::{self, symbols::TOP_LEVEL};
 use crate::opencode::{self, Client, ModelRef};
@@ -23,8 +24,9 @@ use veeria_protocol::*;
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// veeria's own data: the SQLite store (veeria.db), provider keys (keys.json,
-    /// owner-only), per-project OpenCode config and OpenCode's throwaway run dirs.
+    /// veeria's own data: the SQLite store (veeria.db), per-project OpenCode
+    /// config and OpenCode's throwaway run dirs. Provider keys are in the OS
+    /// keychain (keys.json here only where there is no keychain).
     pub data_dir: PathBuf,
     /// OpenCode binary; found automatically when None (see opencode::find_binary).
     pub opencode_bin: Option<PathBuf>,
@@ -46,6 +48,8 @@ struct Inner {
     lsp: tokio::sync::Mutex<HashMap<Id, Arc<crate::lsp::LspClient>>>,
     /// Recent Output panel lines (not stored in veeria.db).
     logs: Mutex<std::collections::VecDeque<LogLine>>,
+    /// Provider keys (VEE-034): the OS keychain, or keys.json without one.
+    secrets: Box<dyn crate::keys::SecretStore>,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -87,6 +91,15 @@ enum Wait {
     Plan(Id),
     Step(Id),
     Clarify(Id),
+    /// A command card: pending approval, then running (the agent's call waits on both).
+    Command(Id),
+}
+
+/// A command the agent asked for, while this run of veeria knows it.
+struct CmdRt {
+    run: CommandRun,
+    /// Stops it while it runs.
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 struct QSet {
@@ -112,6 +125,26 @@ struct State {
     watchdogs: HashSet<Id>,
     /// Models (or "provider/*") known to be limited, until a time (ms).
     limited: HashMap<String, u64>,
+    commands: HashMap<Id, CmdRt>,
+}
+
+/// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
+/// forces the file (CI and dev boxes without a keychain).
+fn pick_secret_store(data_dir: &Path) -> Box<dyn crate::keys::SecretStore> {
+    let file = || -> Box<dyn crate::keys::SecretStore> {
+        Box::new(crate::keys::FileStore {
+            path: data_dir.join("keys.json"),
+        })
+    };
+    match std::env::var("VEERIA_KEYSTORE").as_deref() {
+        Ok("file") => file(),
+        Ok("memory") => Box::new(crate::keys::MemoryStore::default()),
+        _ if crate::keys::Keychain::works() => Box::new(crate::keys::Keychain),
+        _ => {
+            tracing::warn!("no usable keychain here; provider keys stay in keys.json (owner-only)");
+            file()
+        }
+    }
 }
 
 fn now_ms() -> u64 {
@@ -156,9 +189,15 @@ impl Engine {
         for (set, project_id, attempts, cleared) in store.question_sets().unwrap_or_default() {
             st.qsets.insert(
                 set.id.clone(),
-                QSet { set, project_id, attempts, cleared },
+                QSet {
+                    set,
+                    project_id,
+                    attempts,
+                    cleared,
+                },
             );
         }
+        let secrets = pick_secret_store(&cfg.data_dir);
         let (bridge, mut calls, mut cancels) = Bridge::start().await?;
         let (events, _) = broadcast::channel(1024);
         let engine = Engine(Arc::new(Inner {
@@ -170,7 +209,9 @@ impl Engine {
             persist: Mutex::new(Persist::default()),
             logs: Mutex::new(Default::default()),
             lsp: Default::default(),
+            secrets,
         }));
+        engine.migrate_keys();
         let e = engine.clone();
         tokio::spawn(async move {
             while let Some(call) = calls.recv().await {
@@ -188,7 +229,13 @@ impl Engine {
     }
 
     /// Adds a line to the Output panel.
-    fn log(&self, project_id: Option<&str>, source: LogSource, level: LogLevel, text: impl Into<String>) {
+    fn log(
+        &self,
+        project_id: Option<&str>,
+        source: LogSource,
+        level: LogLevel,
+        text: impl Into<String>,
+    ) {
         let line = LogLine {
             project_id: project_id.map(String::from),
             source,
@@ -222,7 +269,10 @@ impl Engine {
             Some(project_id),
             LogSource::Engine,
             LogLevel::Info,
-            format!("starting the Python language server ({})", cmd.program.display()),
+            format!(
+                "starting the Python language server ({})",
+                cmd.program.display()
+            ),
         );
         let e = self.clone();
         let pid = project_id.to_string();
@@ -235,7 +285,12 @@ impl Engine {
         })
         .await
         .map_err(|err| {
-            self.log(Some(project_id), LogSource::Engine, LogLevel::Error, format!("Python language server: {err:#}"));
+            self.log(
+                Some(project_id),
+                LogSource::Engine,
+                LogLevel::Error,
+                format!("Python language server: {err:#}"),
+            );
             err
         })?;
         map.insert(project_id.into(), client.clone());
@@ -254,7 +309,10 @@ impl Engine {
     /// Sends a Python file's current text (on open and on every change).
     pub async fn lsp_sync(&self, project_id: &str, path: &str, text: &str) -> Result<()> {
         let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id).await?.set_text(&rel, text).await
+        self.python_lsp(project_id)
+            .await?
+            .set_text(&rel, text)
+            .await
     }
 
     pub async fn lsp_close(&self, project_id: &str, path: &str) -> Result<()> {
@@ -266,14 +324,32 @@ impl Engine {
         }
     }
 
-    pub async fn lsp_hover(&self, project_id: &str, path: &str, line: u32, col: u32) -> Result<Option<String>> {
+    pub async fn lsp_hover(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Option<String>> {
         let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id).await?.hover(&rel, line, col).await
+        self.python_lsp(project_id)
+            .await?
+            .hover(&rel, line, col)
+            .await
     }
 
-    pub async fn lsp_definition(&self, project_id: &str, path: &str, line: u32, col: u32) -> Result<Vec<LspLocation>> {
+    pub async fn lsp_definition(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Vec<LspLocation>> {
         let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id).await?.definition(&rel, line, col).await
+        self.python_lsp(project_id)
+            .await?
+            .definition(&rel, line, col)
+            .await
     }
 
     // ---------------------------------------------------------------- walkthroughs
@@ -308,7 +384,10 @@ impl Engine {
                     file: s.file,
                     name: s.symbol.qualified.clone(),
                     kind: s.symbol.kind,
-                    lines: LineRange { start: s.symbol.start_line, end: s.symbol.end_line },
+                    lines: LineRange {
+                        start: s.symbol.start_line,
+                        end: s.symbol.end_line,
+                    },
                     signature: s.symbol.signature.clone(),
                     depth: s.depth,
                     calls: s.calls,
@@ -319,7 +398,9 @@ impl Engine {
             created_at: now_ms(),
         };
         self.0.store.save_walkthrough(&w)?;
-        self.emit(ServerEvent::WalkthroughUpdated { walkthrough: w.clone() });
+        self.emit(ServerEvent::WalkthroughUpdated {
+            walkthrough: w.clone(),
+        });
         let e = self.clone();
         let mut wt = w.clone();
         tokio::spawn(async move {
@@ -354,14 +435,22 @@ impl Engine {
         let mut body = String::new();
         for (s, t) in w.stops.iter().zip(texts) {
             let code: Vec<&str> = t.lines().take(PER_STOP_LINES).collect();
-            let cut = if t.lines().count() > PER_STOP_LINES { "\n    ... (cut)" } else { "" };
+            let cut = if t.lines().count() > PER_STOP_LINES {
+                "\n    ... (cut)"
+            } else {
+                ""
+            };
             body.push_str(&format!(
                 "id: {}\nfile: {} lines {}-{}\ncalls next: {}\n```\n{}{}\n```\n\n",
                 s.id,
                 s.file,
                 s.lines.start,
                 s.lines.end,
-                if s.calls.is_empty() { "nothing in this tour".to_string() } else { s.calls.join(", ") },
+                if s.calls.is_empty() {
+                    "nothing in this tour".to_string()
+                } else {
+                    s.calls.join(", ")
+                },
                 code.join("\n"),
                 cut
             ));
@@ -375,7 +464,12 @@ impl Engine {
         };
         Ok(items
             .iter()
-            .filter_map(|i| Some((i["id"].as_str()?.to_string(), i["note"].as_str()?.trim().to_string())))
+            .filter_map(|i| {
+                Some((
+                    i["id"].as_str()?.to_string(),
+                    i["note"].as_str()?.trim().to_string(),
+                ))
+            })
             .collect())
     }
 
@@ -398,7 +492,11 @@ impl Engine {
             .lock()
             .unwrap()
             .iter()
-            .filter(|l| project_id.is_none() || l.project_id.is_none() || l.project_id.as_deref() == project_id)
+            .filter(|l| {
+                project_id.is_none()
+                    || l.project_id.is_none()
+                    || l.project_id.as_deref() == project_id
+            })
             .cloned()
             .collect()
     }
@@ -440,7 +538,9 @@ impl Engine {
         if let Ok(g) = self.gate(project_id) {
             let mut gg = g.lock().unwrap();
             for rel in &paths {
-                if crate::graph::lang::Lang::from_path(rel).is_none() || gg.path_in_review(rel).is_some() {
+                if crate::graph::lang::Lang::from_path(rel).is_none()
+                    || gg.path_in_review(rel).is_some()
+                {
                     continue;
                 }
                 let full = gg.root.join(rel);
@@ -494,7 +594,12 @@ impl Engine {
         let (thread, plan) = {
             let mut p = self.0.persist.lock().unwrap();
             match ev {
-                ServerEvent::AgentDelta { thread_id, message_id, text, .. } => {
+                ServerEvent::AgentDelta {
+                    thread_id,
+                    message_id,
+                    text,
+                    ..
+                } => {
                     if !message_id.is_empty() {
                         p.drafts
                             .entry(message_id.clone())
@@ -510,9 +615,14 @@ impl Engine {
                 | ServerEvent::FsChanged { .. }
                 | ServerEvent::LogAdded { .. }
                 | ServerEvent::WalkthroughUpdated { .. }
-                | ServerEvent::LspDiagnostics { .. } => return,
+                | ServerEvent::LspDiagnostics { .. }
+                | ServerEvent::CommandOutput { .. } => return,
+                ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } => {
+                    (Some(run.thread_id.clone()), None)
+                }
                 ServerEvent::ThreadUpdated { thread } => {
-                    p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
+                    p.thread_project
+                        .insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
                         tracing::warn!("saving thread: {e}");
                     }
@@ -544,7 +654,9 @@ impl Engine {
                 _ => {
                     let step = match ev {
                         ServerEvent::HunkUpdated { hunk } => Some(hunk.step_id.clone()),
-                        ServerEvent::HunkAnswered { hunk_id, .. } => p.hunk_step.get(hunk_id).cloned(),
+                        ServerEvent::HunkAnswered { hunk_id, .. } => {
+                            p.hunk_step.get(hunk_id).cloned()
+                        }
                         ServerEvent::StepApplied { step_id, .. }
                         | ServerEvent::CoachHints { step_id, .. } => Some(step_id.clone()),
                         ServerEvent::CheckResult { result } => Some(result.step_id.clone()),
@@ -579,7 +691,14 @@ impl Engine {
     }
 
     fn save_plan(&self, thread_id: &str, plan_id: &str) {
-        let pid = self.0.persist.lock().unwrap().thread_project.get(thread_id).cloned();
+        let pid = self
+            .0
+            .persist
+            .lock()
+            .unwrap()
+            .thread_project
+            .get(thread_id)
+            .cloned();
         let pid = match pid {
             Some(p) => p,
             None => match self.0.store.thread(thread_id) {
@@ -598,38 +717,152 @@ impl Engine {
         }
     }
 
-    /// Provider keys veeria keeps for OpenCode, as OPENCODE_AUTH_CONTENT JSON.
-    /// Stored in veeria's data dir, readable by the owner only.
-    fn keys_path(&self) -> PathBuf {
-        self.0.cfg.data_dir.join("keys.json")
-    }
+    // ---- Provider keys (VEE-034) ----
 
-    fn load_keys(&self) -> serde_json::Map<String, Value> {
-        std::fs::read_to_string(self.keys_path())
+    fn key_providers(&self) -> Vec<String> {
+        self.0
+            .store
+            .meta_get("key_providers")
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default()
     }
 
-    fn save_key(&self, provider: &str, key: &str) -> Result<()> {
-        let mut keys = self.load_keys();
-        keys.insert(provider.into(), serde_json::json!({ "type": "api", "key": key }));
-        let path = self.keys_path();
-        let tmp = path.with_extension("tmp");
-        {
-            use std::io::Write;
-            let mut o = std::fs::OpenOptions::new();
-            o.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                o.mode(0o600);
+    fn set_key_providers(&self, mut ps: Vec<String>) -> Result<()> {
+        ps.sort();
+        ps.dedup();
+        self.0
+            .store
+            .meta_set("key_providers", &serde_json::to_string(&ps)?)
+    }
+
+    /// Every saved key, read now (only when an OpenCode run starts).
+    fn load_keys(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for p in self.key_providers() {
+            match self.0.secrets.get(&p) {
+                Ok(Some(k)) => {
+                    out.insert(p, k);
+                }
+                Ok(None) => {}
+                Err(e) => self.log(
+                    None,
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("reading the {p} key: {e}"),
+                ),
             }
-            let mut f = o.open(&tmp)?;
-            f.write_all(serde_json::to_string(&keys)?.as_bytes())?;
         }
-        std::fs::rename(&tmp, &path)?;
+        out
+    }
+
+    fn save_key(&self, provider: &str, key: &str) -> Result<()> {
+        crate::keys::check_provider(provider)?;
+        let key = key.trim();
+        if key.is_empty() {
+            bail!("the key is empty");
+        }
+        self.0.secrets.set(provider, key)?;
+        let mut ps = self.key_providers();
+        ps.push(provider.into());
+        self.set_key_providers(ps)
+    }
+
+    /// Moves keys from the old keys.json into the keychain, then deletes the file.
+    /// veeria never wrote to OpenCode's own auth store (VEE-016), so there is
+    /// nothing to take from there, and the person's own OpenCode is left alone.
+    fn migrate_keys(&self) {
+        let file = crate::keys::FileStore {
+            path: self.0.cfg.data_dir.join("keys.json"),
+        };
+        let old = file.all();
+        if self.0.secrets.kind() == "file" {
+            // No keychain: keys.json is the store; make sure the index knows them.
+            let mut ps = self.key_providers();
+            ps.extend(old.keys().cloned());
+            let _ = self.set_key_providers(ps);
+            return;
+        }
+        if old.is_empty() {
+            return;
+        }
+        let mut moved = 0;
+        for (p, k) in &old {
+            let ok = self.0.secrets.set(p, k).is_ok()
+                && matches!(self.0.secrets.get(p), Ok(Some(v)) if &v == k);
+            if !ok {
+                self.log(
+                    None,
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("could not move the {p} key to the keychain; keys.json kept"),
+                );
+                return;
+            }
+            moved += 1;
+        }
+        let mut ps = self.key_providers();
+        ps.extend(old.keys().cloned());
+        let _ = self.set_key_providers(ps);
+        let _ = std::fs::remove_file(&file.path);
+        self.log(
+            None,
+            LogSource::Engine,
+            LogLevel::Info,
+            format!("moved {moved} provider key(s) to the keychain and deleted keys.json"),
+        );
+    }
+
+    /// Providers that have a key, and where it is kept (never the key).
+    pub fn models_keys(&self) -> Vec<ProviderKey> {
+        let saved = self.load_keys();
+        saved
+            .keys()
+            .map(|p| ProviderKey {
+                provider: p.clone(),
+                stored_in: self.0.secrets.kind().into(),
+            })
+            .collect()
+    }
+
+    /// Deletes a provider's key; idle OpenCode runs restart without it.
+    pub async fn models_remove_key(&self, provider: &str) -> Result<()> {
+        crate::keys::check_provider(provider)?;
+        self.0.secrets.delete(provider)?;
+        let ps = self
+            .key_providers()
+            .into_iter()
+            .filter(|p| p != provider)
+            .collect();
+        self.set_key_providers(ps)?;
+        self.restart_idle_sidecars().await;
         Ok(())
+    }
+
+    async fn restart_idle_sidecars(&self) {
+        let pids: Vec<Id> = {
+            let st = self.0.st.lock().unwrap();
+            st.projects
+                .keys()
+                .filter(|pid| {
+                    !st.threads.values().any(|t| {
+                        &t.thread.project_id == *pid && t.thread.status == ThreadStatus::Working
+                    })
+                })
+                .cloned()
+                .collect()
+        };
+        for pid in pids {
+            if let Err(e) = self.restart_sidecar(&pid).await {
+                self.log(
+                    Some(&pid),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("restarting OpenCode after a key change: {e}"),
+                );
+            }
+        }
     }
 
     fn status(&self, thread_id: &str, status: ThreadStatus, mood: LumiMood, line: &str) {
@@ -714,10 +947,32 @@ impl Engine {
         };
         self.0.store.upsert_project(&project, now_ms())?;
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
-            anyhow!(
-                "OpenCode was not found. Set VEERIA_OPENCODE_BIN or bundle the opencode sidecar"
-            )
+            let msg = "OpenCode was not found. The packaged app ships it; for a dev build set VEERIA_OPENCODE_BIN";
+            self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg);
+            anyhow!(msg)
         })?;
+        match opencode::check_version(&bin).await {
+            Ok(v) if v == opencode::PINNED_VERSION => {}
+            Ok(v) => self.log(
+                Some(&pid),
+                LogSource::Engine,
+                LogLevel::Warn,
+                format!(
+                    "OpenCode at {} is {v}; veeria is tested with {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                ),
+            ),
+            Err(e) => {
+                let msg = format!(
+                    "OpenCode at {} does not run ({e:#}). Reinstall veeria, or point VEERIA_OPENCODE_BIN at OpenCode {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                );
+                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg.clone());
+                bail!(msg);
+            }
+        }
         let config_dir = self
             .0
             .cfg
@@ -725,12 +980,24 @@ impl Engine {
             .join("projects")
             .join(&pid)
             .join("opencode");
+        if let Some(deps) = opencode::find_plugin_deps() {
+            match opencode::seed_plugin_deps(&config_dir, &deps) {
+                Ok(true) => self.log(Some(&pid), LogSource::Engine, LogLevel::Info, "copied the shipped OpenCode plugin package (no download needed)"),
+                Ok(false) => {}
+                Err(e) => self.log(Some(&pid), LogSource::Engine, LogLevel::Warn, format!("copying the shipped OpenCode plugin package: {e}; OpenCode will download it")),
+            }
+        }
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
         let (spawned, iso) = match self.start_sidecar(&pid, &bin, &root, &config_dir).await {
             Ok(r) => r,
             Err(err) => {
-                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, format!("OpenCode did not start: {err:#}"));
+                self.log(
+                    Some(&pid),
+                    LogSource::Engine,
+                    LogLevel::Error,
+                    format!("OpenCode did not start: {err:#}"),
+                );
                 return Err(err);
             }
         };
@@ -767,10 +1034,15 @@ impl Engine {
             Some(project_id),
             LogSource::Engine,
             LogLevel::Info,
-            format!("starting OpenCode {} for {} (sandbox {})", opencode::PINNED_VERSION, root.display(), iso.runtime.display()),
+            format!(
+                "starting OpenCode {} for {} (sandbox {})",
+                opencode::PINNED_VERSION,
+                root.display(),
+                iso.runtime.display()
+            ),
         );
         self.tail_sidecar_log(project_id, &iso);
-        let auth = Value::Object(self.load_keys()).to_string();
+        let auth = crate::keys::auth_content(&self.load_keys());
         let spawned = opencode::spawn(
             bin,
             root,
@@ -834,8 +1106,15 @@ impl Engine {
             .join("projects")
             .join(project_id)
             .join("opencode");
-        self.log(Some(project_id), LogSource::Engine, LogLevel::Info, "restarting OpenCode");
-        let (spawned, iso) = self.start_sidecar(project_id, &bin, &root, &config_dir).await?;
+        self.log(
+            Some(project_id),
+            LogSource::Engine,
+            LogLevel::Info,
+            "restarting OpenCode",
+        );
+        let (spawned, iso) = self
+            .start_sidecar(project_id, &bin, &root, &config_dir)
+            .await?;
         let old = {
             let mut st = self.0.st.lock().unwrap();
             let thread_ids: Vec<Id> = st
@@ -857,7 +1136,10 @@ impl Engine {
                 .ok_or_else(|| anyhow!("project {project_id} is not open"))?;
             p.client = spawned.client.clone();
             (
-                std::mem::replace(&mut p._child, Arc::new(tokio::sync::Mutex::new(spawned.child))),
+                std::mem::replace(
+                    &mut p._child,
+                    Arc::new(tokio::sync::Mutex::new(spawned.child)),
+                ),
                 std::mem::replace(&mut p._iso, iso),
             )
         };
@@ -886,9 +1168,7 @@ impl Engine {
         project_id: &str,
     ) -> Result<(ProjectSettings, SettingsSource, Vec<String>)> {
         let app = self.0.store.app_settings()?;
-        let mut merged = serde_json::to_value(
-            app.project_defaults.clone().unwrap_or_default(),
-        )?;
+        let mut merged = serde_json::to_value(app.project_defaults.clone().unwrap_or_default())?;
         let mut source = SettingsSource::Default;
         if let Some(db) = self.0.store.project_settings(project_id)? {
             merge_json(&mut merged, serde_json::to_value(db)?);
@@ -912,7 +1192,9 @@ impl Engine {
         let settings = match serde_json::from_value::<ProjectSettings>(merged) {
             Ok(s) => s,
             Err(e) => {
-                tracing::warn!("project settings for {project_id} are invalid ({e}); using defaults");
+                tracing::warn!(
+                    "project settings for {project_id} are invalid ({e}); using defaults"
+                );
                 ProjectSettings::default()
             }
         };
@@ -958,7 +1240,8 @@ impl Engine {
             self.0.store.set_app_settings(a)?;
         }
         if let Some(p) = &project {
-            let pid = project_id.ok_or_else(|| anyhow!("projectId is needed to save project settings"))?;
+            let pid = project_id
+                .ok_or_else(|| anyhow!("projectId is needed to save project settings"))?;
             if self.0.store.project_root(pid)?.is_none() {
                 bail!("project {pid} is unknown");
             }
@@ -1040,13 +1323,19 @@ impl Engine {
             .unwrap()
             .thread_project
             .insert(thread.id.clone(), pid.clone());
-        self.0.st.lock().unwrap().threads.entry(thread_id.into()).or_insert(ThreadRt {
-            thread,
-            session: None,
-            model_idx: 0,
-            last_prompt: None,
-            note: None,
-        });
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .entry(thread_id.into())
+            .or_insert(ThreadRt {
+                thread,
+                session: None,
+                model_idx: 0,
+                last_prompt: None,
+                note: None,
+            });
         Ok(pid)
     }
 
@@ -1205,6 +1494,17 @@ impl Engine {
             self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
             return Ok(());
         }
+        let pending_cmd = {
+            let st = self.0.st.lock().unwrap();
+            st.commands
+                .values()
+                .find(|c| c.run.thread_id == thread_id && c.run.status == CommandStatus::Pending)
+                .map(|c| c.run.id.clone())
+        };
+        if let Some(run_id) = pending_cmd {
+            self.command_answer(&run_id, false, Some(text.to_string()))?;
+            return Ok(());
+        }
         if let Some(call) = clarify_wait {
             self.resolve_wait(
                 &Wait::Clarify(thread_id.into()),
@@ -1321,23 +1621,39 @@ impl Engine {
         }
         let e = self.clone();
         let tid = thread_id.to_string();
-        let iso = self
-            .thread_project(thread_id)
-            .ok()
-            .and_then(|p| self.0.st.lock().unwrap().projects.get(&p).map(|p| p._iso.clone()));
+        let iso = self.thread_project(thread_id).ok().and_then(|p| {
+            self.0
+                .st
+                .lock()
+                .unwrap()
+                .projects
+                .get(&p)
+                .map(|p| p._iso.clone())
+        });
         let mut log_at = iso.as_ref().map(|i| i.log_offset()).unwrap_or(0);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 // A provider error OpenCode only logged (it keeps retrying quietly).
-                let session = e.0.st.lock().unwrap().threads.get(&tid).and_then(|t| t.session.clone());
+                let session =
+                    e.0.st
+                        .lock()
+                        .unwrap()
+                        .threads
+                        .get(&tid)
+                        .and_then(|t| t.session.clone());
                 if let (Some(iso), Some(s)) = (&iso, &session) {
                     let errs = iso.stream_errors(s, &mut log_at);
-                    if let Some(msg) = errs.into_iter().rev().find(|m| opencode::is_limit_error(m)) {
+                    if let Some(msg) = errs.into_iter().rev().find(|m| opencode::is_limit_error(m))
+                    {
                         if let Ok(c) = e.thread_project(&tid).and_then(|p| e.client(&p)) {
                             let _ = c.abort(s).await;
                         }
-                        e.0.st.lock().unwrap().last_activity.insert(tid.clone(), now_ms());
+                        e.0.st
+                            .lock()
+                            .unwrap()
+                            .last_activity
+                            .insert(tid.clone(), now_ms());
                         e.on_agent_error(&tid, &msg).await;
                         continue;
                     }
@@ -1411,6 +1727,7 @@ impl Engine {
                 "Cancelled by the person. Stop and wait for their next message.".into(),
             );
         }
+        self.stop_thread_commands(thread_id);
         if let Some(s) = session {
             self.client(&pid)?.abort(&s).await?;
         }
@@ -1421,6 +1738,7 @@ impl Engine {
     fn wait_thread(&self, st: &State, w: &Wait) -> Option<Id> {
         match w {
             Wait::Clarify(t) => Some(t.clone()),
+            Wait::Command(r) => st.commands.get(r).map(|c| c.run.thread_id.clone()),
             Wait::Plan(p) => st.projects.values().find_map(|pr| {
                 pr.gate
                     .lock()
@@ -1546,6 +1864,24 @@ impl Engine {
             .map_err(gate_err)?;
         self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
         Ok(h)
+    }
+
+    /// Rejects a hunk and the hunks that use what it defines (VEE-031).
+    pub fn hunk_reject_with_dependents(
+        &self,
+        hunk_id: &str,
+        reason: Option<String>,
+    ) -> Result<Vec<Hunk>> {
+        let (_, g) = self.gate_for_hunk(hunk_id)?;
+        let hs = g
+            .lock()
+            .unwrap()
+            .reject_with_dependents(hunk_id, reason)
+            .map_err(gate_err)?;
+        for h in &hs {
+            self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
+        }
+        Ok(hs)
     }
 
     pub fn hunk_confirm_symbol(&self, step_id: &str, symbol: &str) -> Result<Vec<Hunk>> {
@@ -1696,8 +2032,19 @@ impl Engine {
             after: text.into(),
         });
         let mut results = vec![];
-        if let Some(r) = checks::syntax(step_id, &step.file, text) {
-            results.push(r);
+        let syntax_ok = match checks::syntax(step_id, &step.file, text) {
+            Some(r) => {
+                let ok = r.passed;
+                results.push(r);
+                ok
+            }
+            None => true,
+        };
+        // Undefined names (e.g. a rejected constant another change still uses).
+        if syntax_ok {
+            if let Some(r) = checks::names(step_id, &root, &step.file, text).await {
+                results.push(r);
+            }
         }
         if let Some(cmd) = settings
             .check_command
@@ -1717,7 +2064,11 @@ impl Engine {
         .await
         .ok();
         if let (Some(b), Some(a)) = (before, after) {
-            if let Err(e) = self.0.store.save_checkpoint(_pid, step_id, &b, &a, now_ms()) {
+            if let Err(e) = self
+                .0
+                .store
+                .save_checkpoint(_pid, step_id, &b, &a, now_ms())
+            {
                 tracing::warn!("saving checkpoint: {e}");
             }
         }
@@ -1773,7 +2124,10 @@ impl Engine {
             if !n.is_empty() {
                 n.push_str("\n\n");
             }
-            n.push_str(&format!("Step {} ({}) was applied while you were away.\n{report}", step.order, step.file));
+            n.push_str(&format!(
+                "Step {} ({}) was applied while you were away.\n{report}",
+                step.order, step.file
+            ));
         }
         let (mood, line) = if failed.is_empty() {
             (LumiMood::Happy, "got it")
@@ -2127,8 +2481,17 @@ impl Engine {
             gg.index.refresh();
         }
         self.0.store.mark_rewind_undone(&rw.id)?;
-        self.emit(ServerEvent::PlanUpdated { plan: rw.plan.clone() });
-        if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(&rw.plan.thread_id) {
+        self.emit(ServerEvent::PlanUpdated {
+            plan: rw.plan.clone(),
+        });
+        if let Some(t) = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .get_mut(&rw.plan.thread_id)
+        {
             t.note = Some(format!(
                 "The person undid their rewind: {} are back as they were before it, and the plan's steps are applied again. Re-read files before changing them.",
                 rw.files.join(", ")
@@ -2154,7 +2517,9 @@ impl Engine {
         for plan in &plans {
             let ids: Vec<String> = plan.steps.iter().map(|s| s.id.clone()).collect();
             for (sid, at) in self.0.store.checkpoint_times(&ids)? {
-                let Some(step) = plan.steps.iter().find(|s| s.id == sid) else { continue };
+                let Some(step) = plan.steps.iter().find(|s| s.id == sid) else {
+                    continue;
+                };
                 out.push(CheckpointInfo {
                     step_id: sid.clone(),
                     plan_id: plan.id.clone(),
@@ -2354,7 +2719,8 @@ impl Engine {
     /// last commit or a veeria checkpoint.
     pub fn fs_delete(&self, path: &str, permanent: bool) -> Result<()> {
         let (g, full, rel) = self.gated_path(path, "delete")?;
-        let meta = std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
+        let meta =
+            std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
         if permanent {
             if meta.is_dir() {
                 std::fs::remove_dir_all(&full)?;
@@ -2399,7 +2765,14 @@ impl Engine {
         let root = self.gate(project_id)?.lock().unwrap().root.clone();
         let q = query.to_string();
         let glob = glob.map(String::from);
-        search::run(&root, &q, regex, case_sensitive, glob.as_deref(), search::SEARCH_CAP)
+        search::run(
+            &root,
+            &q,
+            regex,
+            case_sensitive,
+            glob.as_deref(),
+            search::SEARCH_CAP,
+        )
     }
 
     /// Requests per model per day for the last `days` days (default 30).
@@ -2572,9 +2945,10 @@ impl Engine {
     pub async fn models_set_key(&self, project_id: &str, provider: &str, key: &str) -> Result<()> {
         self.save_key(provider, key)?;
         // OpenCode reads keys at start (OPENCODE_AUTH_CONTENT); nothing goes to its auth store.
-        let busy = self.0.st.lock().unwrap().threads.values().any(|t| {
-            t.thread.project_id == project_id && t.thread.status == ThreadStatus::Working
-        });
+        let busy =
+            self.0.st.lock().unwrap().threads.values().any(|t| {
+                t.thread.project_id == project_id && t.thread.status == ThreadStatus::Working
+            });
         if busy {
             // Don't cut a running turn: the key is used from the next OpenCode start.
             return Ok(());
@@ -2660,6 +3034,7 @@ impl Engine {
             "veeria_propose" => self.tool_propose(&thread_id, &call).await,
             "veeria_clarify" => self.tool_clarify(&thread_id, &call),
             "veeria_questions" => self.tool_questions(&thread_id, &call),
+            "veeria_run" => self.tool_run(&thread_id, &call),
             other => Err(anyhow!("unknown veeria tool {other}")),
         };
         match out {
@@ -2816,6 +3191,293 @@ impl Engine {
         Ok(None)
     }
 
+    // ---- Commands the agent asks to run (VEE-032) ----
+
+    fn tool_run(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct A {
+            command: String,
+            #[serde(default)]
+            cwd: Option<String>,
+            #[serde(default)]
+            reason: String,
+        }
+        let a: A = serde_json::from_value(call.args.clone()).context("bad arguments")?;
+        let pid = self.thread_project(thread_id)?;
+        let root = self.gate(&pid)?.lock().unwrap().root.clone();
+        let (_, cwd) = commands::resolve_cwd(&root, a.cwd.as_deref())?;
+        let mut run = CommandRun {
+            id: new_id("cmd"),
+            thread_id: thread_id.into(),
+            project_id: pid.clone(),
+            command: a.command.trim().to_string(),
+            cwd,
+            reason: a.reason.trim().to_string(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        if let commands::Verdict::Blocked(why) = commands::classify(&run.command) {
+            run.status = CommandStatus::Blocked;
+            run.blocked_reason = Some(why.clone());
+            self.emit(ServerEvent::CommandRequested { run });
+            return Ok(Some(format!(
+                "veeria will not run this command: {why}. Commands like this are left to the person. \
+                 If it is really needed, tell them exactly what to run in their own terminal and why, then wait."
+            )));
+        }
+        {
+            let mut st = self.0.st.lock().unwrap();
+            st.commands.insert(
+                run.id.clone(),
+                CmdRt {
+                    run: run.clone(),
+                    stop: None,
+                },
+            );
+            st.waits
+                .insert(Wait::Command(run.id.clone()), call.id.clone());
+        }
+        self.emit(ServerEvent::CommandRequested { run });
+        self.status(
+            thread_id,
+            ThreadStatus::AwaitingYou,
+            LumiMood::Look,
+            "your turn",
+        );
+        Ok(None)
+    }
+
+    /// Approve (runs it now) or reject a pending command.
+    pub fn command_answer(&self, run_id: &str, approve: bool, note: Option<String>) -> Result<()> {
+        let (run, call) = {
+            let mut st = self.0.st.lock().unwrap();
+            let c = st
+                .commands
+                .get_mut(run_id)
+                .ok_or_else(|| anyhow!("no such command"))?;
+            if c.run.status != CommandStatus::Pending {
+                bail!("this command is no longer waiting for you");
+            }
+            c.run.status = if approve {
+                CommandStatus::Running
+            } else {
+                CommandStatus::Rejected
+            };
+            let run = c.run.clone();
+            let call = st.waits.get(&Wait::Command(run_id.into())).cloned();
+            (run, call)
+        };
+        let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.emit(ServerEvent::CommandUpdated { run: run.clone() });
+        if !approve {
+            if let Some(call) = call {
+                let said = note
+                    .map(|n| format!(" They said: \"{n}\"."))
+                    .unwrap_or_default();
+                self.resolve_wait(
+                    &Wait::Command(run_id.into()),
+                    &call,
+                    format!("The person chose not to run `{}`.{said} Do not run it again unless they ask; carry on without it or ask them what they want.", run.command),
+                );
+            }
+            self.0.st.lock().unwrap().commands.remove(run_id);
+            self.status(
+                &run.thread_id,
+                ThreadStatus::Working,
+                LumiMood::Awake,
+                "working",
+            );
+            return Ok(());
+        }
+        self.status(
+            &run.thread_id,
+            ThreadStatus::Working,
+            LumiMood::Awake,
+            "running a command",
+        );
+        let root = self.gate(&run.project_id)?.lock().unwrap().root.clone();
+        let (cwd, _) = commands::resolve_cwd(&root, Some(&run.cwd))?;
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
+            c.stop = Some(stop_tx);
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let e = self.clone();
+        let (tid, rid) = (run.thread_id.clone(), run.id.clone());
+        tokio::spawn(async move {
+            while let Some((stream, chunk)) = rx.recv().await {
+                e.0.st
+                    .lock()
+                    .unwrap()
+                    .last_activity
+                    .insert(tid.clone(), now_ms());
+                let stream = match stream {
+                    commands::Stream::Stdout => CommandStream::Stdout,
+                    commands::Stream::Stderr => CommandStream::Stderr,
+                };
+                e.emit(ServerEvent::CommandOutput {
+                    thread_id: tid.clone(),
+                    run_id: rid.clone(),
+                    stream,
+                    chunk,
+                });
+            }
+        });
+        let e = self.clone();
+        let rid = run.id.clone();
+        tokio::spawn(async move {
+            let res = commands::run(&run.command, &cwd, tx, stop_rx).await;
+            e.command_finished(&rid, res);
+        });
+        Ok(())
+    }
+
+    fn command_finished(&self, run_id: &str, res: Result<commands::Finished>) {
+        let Some(mut c) = self.0.st.lock().unwrap().commands.remove(run_id) else {
+            return;
+        };
+        let agent_text = match &res {
+            Ok(f) => {
+                c.run.exit_code = f.exit_code;
+                c.run.duration_ms = Some(f.ms);
+                c.run.output_tail = Some(commands::tail(&f.output, 16 * 1024).to_string());
+                c.run.status = if f.cancelled {
+                    CommandStatus::Cancelled
+                } else if f.timed_out {
+                    CommandStatus::TimedOut
+                } else if f.exit_code == Some(0) {
+                    CommandStatus::Done
+                } else {
+                    CommandStatus::Failed
+                };
+                let head = if f.cancelled {
+                    "The person stopped the command.".to_string()
+                } else if f.timed_out {
+                    format!(
+                        "The command ran past {} minutes and was stopped.",
+                        commands::TIMEOUT.as_secs() / 60
+                    )
+                } else {
+                    format!(
+                        "Exit code {} after {:.1} s.",
+                        f.exit_code
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "unknown".into()),
+                        f.ms as f64 / 1000.0
+                    )
+                };
+                let out = commands::tail(&f.output, commands::AGENT_BYTES);
+                let cut = if out.len() < f.output.len() {
+                    " (last part only)"
+                } else {
+                    ""
+                };
+                if out.trim().is_empty() {
+                    format!("{head} No output.")
+                } else {
+                    format!("{head} Output{cut}:\n```\n{}\n```", out.trim_end())
+                }
+            }
+            Err(err) => {
+                c.run.status = CommandStatus::Failed;
+                c.run.output_tail = Some(err.to_string());
+                format!("The command could not start: {err}")
+            }
+        };
+        let thread_id = c.run.thread_id.clone();
+        let project_id = c.run.project_id.clone();
+        self.emit(ServerEvent::CommandUpdated { run: c.run });
+        self.log(
+            Some(&project_id),
+            LogSource::Engine,
+            LogLevel::Info,
+            format!(
+                "command {run_id} ended: {}",
+                agent_text.lines().next().unwrap_or("")
+            ),
+        );
+        if let Some(call) = self.take_wait(&Wait::Command(run_id.into())) {
+            self.0.bridge.resolve(&call, agent_text);
+            self.status(
+                &thread_id,
+                ThreadStatus::Working,
+                LumiMood::Awake,
+                "working",
+            );
+        }
+    }
+
+    /// Stops a running command, or rejects a pending one.
+    pub fn command_cancel(&self, run_id: &str) -> Result<()> {
+        let pending = {
+            let mut st = self.0.st.lock().unwrap();
+            let c = st
+                .commands
+                .get_mut(run_id)
+                .ok_or_else(|| anyhow!("this command is not running"))?;
+            match c.stop.take() {
+                Some(stop) => {
+                    let _ = stop.send(());
+                    false
+                }
+                None => c.run.status == CommandStatus::Pending,
+            }
+        };
+        if pending {
+            self.command_answer(run_id, false, None)?;
+        }
+        Ok(())
+    }
+
+    /// Commands in a thread, oldest first, from veeria.db (plus any still pending here).
+    pub fn commands_list(&self, thread_id: &str) -> Result<Vec<CommandRun>> {
+        let mut by_id: BTreeMap<Id, CommandRun> = BTreeMap::new();
+        for (_, ev) in self.0.store.events(thread_id)? {
+            if let ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } = ev
+            {
+                by_id.insert(run.id.clone(), run);
+            }
+        }
+        for c in self.0.st.lock().unwrap().commands.values() {
+            if c.run.thread_id == thread_id {
+                by_id.insert(c.run.id.clone(), c.run.clone());
+            }
+        }
+        let mut v: Vec<CommandRun> = by_id.into_values().collect();
+        v.sort_by_key(|r| r.at);
+        Ok(v)
+    }
+
+    /// On cancel: stop running commands and close pending cards in this thread.
+    fn stop_thread_commands(&self, thread_id: &str) {
+        let mut pending = vec![];
+        {
+            let mut st = self.0.st.lock().unwrap();
+            for c in st
+                .commands
+                .values_mut()
+                .filter(|c| c.run.thread_id == thread_id)
+            {
+                if let Some(stop) = c.stop.take() {
+                    let _ = stop.send(());
+                } else if c.run.status == CommandStatus::Pending {
+                    c.run.status = CommandStatus::Cancelled;
+                    pending.push(c.run.clone());
+                }
+            }
+            for r in &pending {
+                st.commands.remove(&r.id);
+            }
+        }
+        for run in pending {
+            self.emit(ServerEvent::CommandUpdated { run });
+        }
+    }
+
     fn tool_questions(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -2868,7 +3530,10 @@ impl Engine {
                 .collect(),
         };
         let n = set.questions.len();
-        let _ = self.0.store.save_question_set(&pid, &set, &HashMap::new(), false);
+        let _ = self
+            .0
+            .store
+            .save_question_set(&pid, &set, &HashMap::new(), false);
         self.0.st.lock().unwrap().qsets.insert(
             set.id.clone(),
             QSet {
@@ -2976,7 +3641,14 @@ impl Engine {
                     info["modelID"].as_str().unwrap_or("").to_string(),
                 );
                 let day = now_ms() / 86_400_000;
-                if !self.0.st.lock().unwrap().counted_messages.insert(mid.clone()) {
+                if !self
+                    .0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .counted_messages
+                    .insert(mid.clone())
+                {
                     return;
                 }
                 let count = self
@@ -3086,7 +3758,12 @@ impl Engine {
         // "Aborted" message error is not news for the person.
         tracing::info!(thread_id, msg, "agent error");
         let pid_for_log = self.thread_project(thread_id).ok();
-        self.log(pid_for_log.as_deref(), LogSource::Engine, LogLevel::Warn, format!("thread {thread_id}: {msg}"));
+        self.log(
+            pid_for_log.as_deref(),
+            LogSource::Engine,
+            LogLevel::Warn,
+            format!("thread {thread_id}: {msg}"),
+        );
         if msg.trim() == "Aborted" {
             return;
         }
@@ -3274,7 +3951,11 @@ fn rehydrate(history: &[(String, String, u64)], plan: Option<&Plan>) -> String {
     let start = history.len().saturating_sub(MAX_MESSAGES);
     for (role, text, _) in &history[start..] {
         let t: String = text.chars().take(MAX_CHARS).collect();
-        let cut = if text.chars().count() > MAX_CHARS { " [...]" } else { "" };
+        let cut = if text.chars().count() > MAX_CHARS {
+            " [...]"
+        } else {
+            ""
+        };
         out.push_str(&format!("\n{role}: {t}{cut}\n"));
     }
     if let Some(p) = plan {
@@ -3361,7 +4042,11 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// word near 60 characters.
 fn title_from(text: &str) -> String {
     const MAX: usize = 60;
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("New thread");
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("New thread");
     if line.chars().count() <= MAX {
         return line.to_string();
     }
@@ -3386,10 +4071,16 @@ fn parse_opencode_log(raw: &str) -> Option<(LogLevel, String)> {
     };
     let text = raw
         .split(' ')
-        .filter(|f| !f.starts_with("timestamp=") && !f.starts_with("level=") && !f.starts_with("run="))
+        .filter(|f| {
+            !f.starts_with("timestamp=") && !f.starts_with("level=") && !f.starts_with("run=")
+        })
         .collect::<Vec<_>>()
         .join(" ");
-    let text = text.strip_prefix("message=").unwrap_or(&text).trim().to_string();
+    let text = text
+        .strip_prefix("message=")
+        .unwrap_or(&text)
+        .trim()
+        .to_string();
     (!text.is_empty()).then_some((level, text))
 }
 
@@ -3429,35 +4120,66 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(root.join(".veeria")).unwrap();
-        let e = Engine::start(EngineConfig { data_dir: d.path().join("data"), opencode_bin: None })
-            .await
-            .unwrap();
-        let p = Project { id: "proj_x".into(), name: "proj".into(), root_path: root.to_string_lossy().into(), languages: vec![], branch: "main".into() };
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let p = Project {
+            id: "proj_x".into(),
+            name: "proj".into(),
+            root_path: root.to_string_lossy().into(),
+            languages: vec![],
+            branch: "main".into(),
+        };
         e.0.store.upsert_project(&p, 1).unwrap();
         let mut rx = e.subscribe();
 
         // Built-in defaults, then the app's projectDefaults.
         let snap = e.settings_get(Some("proj_x")).unwrap();
         assert_eq!(snap.project_source, Some(SettingsSource::Default));
-        let mut app = AppSettings::default();
-        let mut pd = ProjectSettings::default();
-        pd.review_everything = true;
-        app.project_defaults = Some(pd);
-        app.theme_mode = ThemeMode::Dark;
+        let pd = ProjectSettings {
+            review_everything: true,
+            ..Default::default()
+        };
+        let app = AppSettings {
+            project_defaults: Some(pd),
+            theme_mode: ThemeMode::Dark,
+            ..Default::default()
+        };
         let snap = e.settings_update(None, Some(app), None).unwrap();
         assert_eq!(snap.app.theme_mode, ThemeMode::Dark);
-        assert!(matches!(rx.try_recv(), Ok(ServerEvent::SettingsChanged { project_id: None, .. })));
-        assert!(e.settings_get(Some("proj_x")).unwrap().project.unwrap().review_everything);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ServerEvent::SettingsChanged {
+                project_id: None,
+                ..
+            })
+        ));
+        assert!(
+            e.settings_get(Some("proj_x"))
+                .unwrap()
+                .project
+                .unwrap()
+                .review_everything
+        );
 
         // The project's own settings in veeria.db win over the app's defaults.
-        let mut own = ProjectSettings::default();
-        own.check_command = Some("pytest -q".into());
+        let own = ProjectSettings {
+            check_command: Some("pytest -q".into()),
+            ..Default::default()
+        };
         let snap = e.settings_update(Some("proj_x"), None, Some(own)).unwrap();
         assert_eq!(snap.project_source, Some(SettingsSource::Database));
         assert!(!snap.project.as_ref().unwrap().review_everything);
 
         // The repo file wins for the keys it sets, and only those.
-        std::fs::write(root.join(".veeria/settings.json"), r#"{"answersRequired": true}"#).unwrap();
+        std::fs::write(
+            root.join(".veeria/settings.json"),
+            r#"{"answersRequired": true}"#,
+        )
+        .unwrap();
         let snap = e.settings_get(Some("proj_x")).unwrap();
         let eff = snap.project.unwrap();
         assert!(eff.answers_required);
@@ -3467,8 +4189,48 @@ mod tests {
 
         // A broken file is ignored rather than breaking the project.
         std::fs::write(root.join(".veeria/settings.json"), "not json").unwrap();
-        assert!(!e.settings_get(Some("proj_x")).unwrap().project.unwrap().answers_required);
-        assert!(e.settings_update(Some("nope"), None, Some(ProjectSettings::default())).is_err());
+        assert!(
+            !e.settings_get(Some("proj_x"))
+                .unwrap()
+                .project
+                .unwrap()
+                .answers_required
+        );
+        assert!(e
+            .settings_update(Some("nope"), None, Some(ProjectSettings::default()))
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn keys_are_listed_and_removed_never_stored_in_the_db() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        e.save_key("openrouter", " sk-or-secret-123 ").unwrap();
+        assert!(e.save_key("../evil", "x").is_err());
+        assert!(e.save_key("groq", "  ").is_err());
+        assert_eq!(
+            e.load_keys().get("openrouter").map(String::as_str),
+            Some("sk-or-secret-123")
+        );
+        let listed = e.models_keys();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].provider, "openrouter");
+        assert!(!serde_json::to_string(&listed).unwrap().contains("sk-or"));
+        // veeria.db holds the provider list only.
+        e.0.store.meta_get("key_providers").unwrap().unwrap();
+        let db = std::fs::read(d.path().join("data/veeria.db")).unwrap();
+        let wal = std::fs::read(d.path().join("data/veeria.db-wal")).unwrap_or_default();
+        let needle = b"sk-or-secret";
+        assert!(!db.windows(needle.len()).any(|w| w == needle));
+        assert!(!wal.windows(needle.len()).any(|w| w == needle));
+        e.models_remove_key("openrouter").await.unwrap();
+        assert!(e.models_keys().is_empty());
+        assert!(e.load_keys().is_empty());
     }
 
     #[test]
@@ -3476,13 +4238,21 @@ mod tests {
         let (l, t) = parse_opencode_log(r#"timestamp=2026-12-09T23:21:26.019Z level=ERROR run=8c6d7418 message="stream error" providerID=opencode"#).unwrap();
         assert_eq!(l, LogLevel::Error);
         assert_eq!(t, r#""stream error" providerID=opencode"#);
-        assert_eq!(parse_opencode_log("timestamp=x level=INFO run=y message=init").unwrap().1, "init");
+        assert_eq!(
+            parse_opencode_log("timestamp=x level=INFO run=y message=init")
+                .unwrap()
+                .1,
+            "init"
+        );
         assert!(parse_opencode_log("timestamp=x level=DEBUG run=y message=bus").is_none());
     }
 
     #[test]
     fn thread_titles_from_the_first_message() {
-        assert_eq!(title_from("\n  Fix the login bug\nmore detail"), "Fix the login bug");
+        assert_eq!(
+            title_from("\n  Fix the login bug\nmore detail"),
+            "Fix the login bug"
+        );
         let t = title_from("Add discount codes: a new function apply_discount(total, code) in a new file app/discounts.py");
         assert!(t.ends_with('…') && t.chars().count() <= 61, "{t}");
         assert!(t.starts_with("Add discount codes"));

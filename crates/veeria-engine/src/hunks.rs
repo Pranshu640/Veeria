@@ -368,3 +368,252 @@ mod tests {
         assert!(apply_edits(t, &[("nope".into(), "x".into(), false)]).is_err());
     }
 }
+
+// ---- Dependencies between hunks of one step (VEE-031) ----
+
+fn def_patterns() -> &'static [regex::Regex] {
+    use std::sync::OnceLock;
+    static RES: OnceLock<Vec<regex::Regex>> = OnceLock::new();
+    RES.get_or_init(|| {
+        [
+            // Python and JS/TS definitions anywhere on a line.
+            r"(?m)^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)",
+            r"(?m)^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)",
+            r"(?m)^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)",
+            // Module-level assignment (Python constants, `X: int = 1`).
+            r"(?m)^([A-Za-z_]\w*)\s*(?::[^=\n]+)?=[^=]",
+            // `import a, b as c` and `from m import a, b as c`.
+            r"(?m)^\s*(?:from\s+\S+\s+)?import\s+\(?([\w\s,]+?)\)?\s*$",
+            // JS/TS `import x, { a, b as c } from '...'`.
+            r#"(?m)^\s*import\s+(?:type\s+)?([^'"]+?)\s+from\s+['"]"#,
+        ]
+        .iter()
+        .map(|p| regex::Regex::new(p).unwrap())
+        .collect()
+    })
+}
+
+/// Names a piece of code defines (functions, classes, constants, imports).
+pub fn defined_names(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let pats = def_patterns();
+    for (i, re) in pats.iter().enumerate() {
+        for c in re.captures_iter(text) {
+            let m = c.get(1).map(|m| m.as_str()).unwrap_or("");
+            if i >= 4 {
+                // Import lists: the bound name is the alias when there is one.
+                for part in m.split([',', '{', '}']) {
+                    let part = part.trim();
+                    if part.is_empty() || part == "*" || part.starts_with("* as") && part.len() < 6
+                    {
+                        continue;
+                    }
+                    let name = part.rsplit(" as ").next().unwrap_or(part).trim();
+                    let name = name.trim_start_matches("type ").trim();
+                    if is_ident(name) {
+                        out.insert(name.to_string());
+                    }
+                }
+            } else if is_ident(m) {
+                out.insert(m.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut c = s.chars();
+    matches!(c.next(), Some(ch) if ch.is_alphabetic() || ch == '_' || ch == '$')
+        && c.all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
+}
+
+/// Names a piece of code reads: identifiers outside strings and comments, not
+/// after a `.` (attribute access).
+pub fn used_names(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let b: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let mut prev_sig = ' ';
+    while i < b.len() {
+        let c = b[i];
+        if c == '#' || (c == '/' && b.get(i + 1) == Some(&'/')) {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' || c == '\'' || c == '`' {
+            // Skip the string (triple quotes too). JS template holes are read;
+            // Python f-string holes are not (a missed dependency, never a false one).
+            let q = c;
+            let triple = b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q);
+            i += if triple { 3 } else { 1 };
+            while i < b.len() {
+                if b[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == q && (!triple || (b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q)))
+                {
+                    i += if triple { 3 } else { 1 };
+                    break;
+                }
+                if !triple && q != '`' && b[i] == '\n' {
+                    break;
+                }
+                if q == '`' && b[i] == '$' && b.get(i + 1) == Some(&'{') {
+                    // Template literal hole: its code reads names too.
+                    let start = i + 2;
+                    let mut depth = 1;
+                    let mut j = start;
+                    while j < b.len() && depth > 0 {
+                        match b[j] {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let inner: String = b[start..j.saturating_sub(1).max(start)].iter().collect();
+                    out.extend(used_names(&inner));
+                    i = j;
+                    continue;
+                }
+                i += 1;
+            }
+            prev_sig = q;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' || c == '$' {
+            let s = i;
+            while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_' || b[i] == '$') {
+                i += 1;
+            }
+            if prev_sig != '.' {
+                out.insert(b[s..i].iter().collect());
+            }
+            prev_sig = 'a';
+            continue;
+        }
+        if !c.is_whitespace() {
+            prev_sig = c;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// For each hunk, the other hunks of the same step whose new definitions it
+/// uses, with the names. A name the file already defined before the step does
+/// not count: rejecting the hunk that redefines it leaves the old one.
+pub fn dependencies(
+    before: &str,
+    hunks: &[(String, String, String)],
+) -> Vec<Vec<(String, Vec<String>)>> {
+    let existing = defined_names(before);
+    let defs: Vec<HashSet<String>> = hunks
+        .iter()
+        .map(|(_, old, new)| {
+            let old_defs = defined_names(old);
+            defined_names(new)
+                .into_iter()
+                .filter(|n| !old_defs.contains(n) && !existing.contains(n))
+                .collect()
+        })
+        .collect();
+    hunks
+        .iter()
+        .enumerate()
+        .map(|(bi, (_, _, new))| {
+            let uses = used_names(new);
+            let mut deps = vec![];
+            for (ai, (aid, _, _)) in hunks.iter().enumerate() {
+                if ai == bi {
+                    continue;
+                }
+                let mut names: Vec<String> = defs[ai]
+                    .iter()
+                    .filter(|n| uses.contains(*n) && !defs[bi].contains(*n))
+                    .cloned()
+                    .collect();
+                if !names.is_empty() {
+                    names.sort();
+                    deps.push((aid.clone(), names));
+                }
+            }
+            deps
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod dep_tests {
+    use super::*;
+
+    fn h(id: &str, old: &str, new: &str) -> (String, String, String) {
+        (id.into(), old.into(), new.into())
+    }
+
+    #[test]
+    fn python_constant_used_by_a_function() {
+        let before = "def total(items):\n    return sum(items)\n";
+        let hs = vec![
+            h("a", "", "TAX_RATE = 0.2\n"),
+            h(
+                "b",
+                "    return sum(items)\n",
+                "    return sum(items) * (1 + TAX_RATE)\n",
+            ),
+            h(
+                "c",
+                "",
+                "# a comment that says TAX_RATE\nprint('TAX_RATE')\n",
+            ),
+        ];
+        let d = dependencies(before, &hs);
+        assert!(d[0].is_empty());
+        assert_eq!(d[1], vec![("a".to_string(), vec!["TAX_RATE".to_string()])]);
+        assert!(
+            d[2].is_empty(),
+            "strings and comments are not uses: {:?}",
+            d[2]
+        );
+    }
+
+    #[test]
+    fn existing_names_and_attributes_do_not_count() {
+        let before = "LIMIT = 3\n";
+        let hs = vec![
+            h("a", "LIMIT = 3\n", "LIMIT = 5\ndef helper():\n    pass\n"),
+            h("b", "", "x = LIMIT + obj.helper()\n"),
+            h("c", "", "y = helper()\n"),
+        ];
+        let d = dependencies(before, &hs);
+        assert!(d[1].is_empty(), "{:?}", d[1]);
+        assert_eq!(d[2], vec![("a".to_string(), vec!["helper".to_string()])]);
+    }
+
+    #[test]
+    fn typescript_imports_and_functions() {
+        let hs = vec![
+            h(
+                "a",
+                "",
+                "import { formatPrice as fp, round } from './money'\n",
+            ),
+            h(
+                "b",
+                "",
+                "export function label(p: number) {\n  return `${fp(p)}`\n}\n",
+            ),
+            h("c", "", "const total = round(1.5)\n"),
+        ];
+        let d = dependencies("", &hs);
+        assert_eq!(d[2], vec![("a".to_string(), vec!["round".to_string()])]);
+        // Names inside template-literal holes count.
+        assert_eq!(d[1], vec![("a".to_string(), vec!["fp".to_string()])]);
+        assert!(defined_names("import a, b as c\n").contains("c"));
+        assert!(defined_names("from m import (x, y as z)\n").contains("z"));
+    }
+}

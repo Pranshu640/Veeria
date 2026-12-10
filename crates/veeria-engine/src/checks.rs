@@ -31,6 +31,94 @@ pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
     })
 }
 
+const PY_NAMES: &str = include_str!("../assets/checks/py_names.py");
+
+/// Undefined names after a step (VEE-031): Python with a small `ast` script,
+/// TypeScript with the project's own `tsc` when it has one. None when the
+/// language has no checker here or the tool is missing.
+pub async fn names(step_id: &str, root: &Path, file: &str, text: &str) -> Option<CheckResult> {
+    let lang = graph::lang::Lang::from_path(file)?;
+    let found: Vec<(u32, String)> = match lang {
+        graph::lang::Lang::Python => python_undefined(text).await?,
+        graph::lang::Lang::TypeScript | graph::lang::Lang::Tsx => ts_undefined(root, file).await?,
+        _ => return None,
+    };
+    Some(CheckResult {
+        step_id: step_id.into(),
+        name: "names".into(),
+        passed: found.is_empty(),
+        detail: (!found.is_empty()).then(|| {
+            found
+                .iter()
+                .take(8)
+                .map(|(l, n)| format!("{file}:{l}: `{n}` is not defined"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
+    })
+}
+
+async fn python_undefined(text: &str) -> Option<Vec<(u32, String)>> {
+    use tokio::io::AsyncWriteExt;
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let mut child = Command::new(py)
+        .args(["-I", "-c", PY_NAMES])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let input = text.to_string();
+    tokio::spawn(async move {
+        let _ = stdin.write_all(input.as_bytes()).await;
+    });
+    let out = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: Vec<(u32, String)> = serde_json::from_slice(&out.stdout).ok()?;
+    Some(v)
+}
+
+async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
+    let tsc = root
+        .join("node_modules/.bin")
+        .join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
+    if !tsc.exists() || !root.join("tsconfig.json").exists() {
+        return None;
+    }
+    let run = Command::new(&tsc)
+        .args(["--noEmit", "--pretty", "false", "-p", "tsconfig.json"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(120), run)
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let re = regex::Regex::new(
+        r"^(.+?)\((\d+),\d+\): error TS(?:2304|2552): Cannot find name '([^']+)'",
+    )
+    .ok()?;
+    let want = file.replace('\\', "/");
+    Some(
+        text.lines()
+            .filter_map(|l| re.captures(l))
+            .filter(|c| c[1].replace('\\', "/").ends_with(&want))
+            .filter_map(|c| Some((c[2].parse().ok()?, c[3].to_string())))
+            .collect(),
+    )
+}
+
 /// Runs the project's check command (tests or linter), with a timeout.
 pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -> CheckResult {
     let shell = if cfg!(windows) {
@@ -218,6 +306,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(staged, "");
+    }
+
+    #[tokio::test]
+    async fn undefined_python_names_fail() {
+        let d = tempfile::tempdir().unwrap();
+        let ok = "import os\nX = 1\n\ndef f(a, *rest):\n    try:\n        return [y for y in rest if y > X] + [os.sep, a, len(rest)]\n    except ValueError as e:\n        return str(e)\n";
+        let r = names("s", d.path(), "m.py", ok)
+            .await
+            .expect("python3 is installed");
+        assert!(r.passed, "{:?}", r.detail);
+        let bad = "def total(items):\n    return sum(items) * (1 + TAX_RATE)\n";
+        let r = names("s", d.path(), "m.py", bad).await.unwrap();
+        assert!(!r.passed);
+        assert!(r
+            .detail
+            .unwrap()
+            .contains("m.py:2: `TAX_RATE` is not defined"));
+        // A star import turns it off rather than guessing.
+        let r = names("s", d.path(), "m.py", "from x import *\nprint(Y)\n")
+            .await
+            .unwrap();
+        assert!(r.passed);
+        // No checker for other languages here.
+        assert!(names("s", d.path(), "m.go", "package m").await.is_none());
     }
 
     #[tokio::test]

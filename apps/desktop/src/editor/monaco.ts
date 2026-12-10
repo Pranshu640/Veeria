@@ -159,7 +159,7 @@ const DARK: Tone = { bg: '#141414', panel: '#1A1A1A', card: '#1F1F1F', row: '#2A
 monaco.editor.defineTheme('veeria-light', {
   base: 'vs',
   inherit: true,
-  rules: rules({ comment: 'A39B8B', string: '2F7A4A', keyword: '9C3D7A', type: '8A5A12', number: 'B04A2E', delim: '6B6458' }),
+  rules: rules({ comment: '736B5E', string: '2F7A4A', keyword: '9C3D7A', type: '8A5A12', number: 'B04A2E', delim: '6B6458' }),
   colors: {
     ...widgetColors(LIGHT),
     'editor.background': '#FFFDF8',
@@ -194,7 +194,7 @@ monaco.editor.defineTheme('veeria-light', {
 monaco.editor.defineTheme('veeria-dark', {
   base: 'vs-dark',
   inherit: true,
-  rules: rules({ comment: '6E6E6E', string: '9FD4A8', keyword: 'D4A0C8', type: 'E6C17A', number: 'F0A487', delim: 'A8A8A8' }),
+  rules: rules({ comment: '8C8C8C', string: '9FD4A8', keyword: 'D4A0C8', type: 'E6C17A', number: 'F0A487', delim: 'A8A8A8' }),
   colors: {
     ...widgetColors(DARK),
     'editor.background': '#141414',
