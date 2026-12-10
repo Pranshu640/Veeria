@@ -150,7 +150,7 @@ export function StatusBar() {
       <span style={{ flex: 1 }} />
       {project && <ProblemsButton />}
       {project && <button className="vx-status-btn" onClick={() => runCommand('view.terminal', 'menu')} title={`Toggle terminal (${shortcutOf('view.terminal') ?? ''})`}><Icon name="code" size={12} /> Terminal</button>}
-      <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>lumi · {line}</span>
+      <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>veeria · {line}</span>
     </footer>
   );
 }

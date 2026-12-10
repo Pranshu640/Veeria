@@ -58,7 +58,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <div className="vx-onb-hi">
           <Lumi mood="look" scale={3} />
           <div>
-            <div className="px vx-onb-hi-name">hi, i’m lumi</div>
+            <div className="px vx-onb-hi-name">hi, i’m veeria</div>
             <div className="soft">A second pair of eyes for your code. I write one file at a time and stop you where your judgement matters.</div>
           </div>
         </div>
@@ -115,7 +115,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <div className="vx-onb-starts">
               <button className="vx-onb-start primary" disabled={busy || opening} onClick={() => void start(() => openSample())}>
                 <span className="vx-onb-start-title"><Icon name="play" size={15} /> Try the sample project</span>
-                <span className="soft">A small Express API with a React page. Ask lumi to add login and walk through one real review.</span>
+                <span className="soft">A small Express API with a React page. Ask veeria to add login and walk through one real review.</span>
               </button>
               <button className="vx-onb-start" disabled={busy || opening} onClick={() => void start(() => openFolder())}>
                 <span className="vx-onb-start-title"><Icon name="folder" size={15} /> Open a project folder</span>

@@ -220,7 +220,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         const { text } = args as ClientCalls['thread_send'];
         if (current.title === 'New thread') current.title = text.split('\n')[0].slice(0, 60);
         current.updatedAt = Date.now();
-        if (stage === 'done' && required() && !cleared) throw new Error("Answers required is on: answer lumi's questions first");
+        if (stage === 'done' && required() && !cleared) throw new Error("Answers required is on: answer veeria's questions first");
         if (stage === 'idle') {
           stage = 'clarifying';
           status('working', 'awake', 'reading');

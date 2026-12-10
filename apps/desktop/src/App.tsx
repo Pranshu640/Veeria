@@ -127,7 +127,7 @@ function EditorHeader({ g }: { g: number }) {
       )}
       {here && step.mode === 'coach' && (
         <span className="px" style={{ color: 'var(--accent-text)' }}>
-          <Icon name="coach" size={12} /> coach mode · you write, lumi checks
+          <Icon name="coach" size={12} /> coach mode · you write, veeria checks
         </span>
       )}
     </div>

@@ -48,7 +48,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
         {h.rejectReason && <span className="muted vx-ellipsis">· {h.rejectReason}</span>}
         <span style={{ flex: 1 }} />
         {decision === 'rejected' && !h.rejectReason && (
-          <button className="btn ghost sm" onClick={() => setMode('reason')}>Tell lumi why</button>
+          <button className="btn ghost sm" onClick={() => setMode('reason')}>Tell veeria why</button>
         )}
         <button className="btn ghost sm" onClick={() => decideAll('pending')}>
           <Icon name="undo" size={12} /> Undo
@@ -117,7 +117,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
       )}
       {mode === 'reason' && (
         <AskBox
-          placeholder="Why not? lumi uses this for the next step (optional)"
+          placeholder="Why not? veeria uses this for the next step (optional)"
           cta="Send"
           onSubmit={(r) => { decide(h.id, 'rejected', { reason: r }); setMode('none'); }}
           onCancel={() => setMode('none')}

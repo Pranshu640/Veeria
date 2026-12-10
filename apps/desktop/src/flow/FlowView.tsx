@@ -176,7 +176,7 @@ function PlanFlow() {
     return (
       <div className="vx-flow-empty">
         <Lumi mood="sleep" scale={4} />
-        <p className="soft">The Flow view draws a change as the functions it touches, from the entry point down. Ask lumi for a change to see one.</p>
+        <p className="soft">The Flow view draws a change as the functions it touches, from the entry point down. Ask veeria for a change to see one.</p>
       </div>
     );
   }

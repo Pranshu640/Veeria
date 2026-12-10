@@ -6,7 +6,7 @@ import type { IconName } from '../shell/Icon';
 
 export const SHORTCUTS_TAB = 'veeria://shortcuts';
 
-export type MenuName = 'file' | 'edit' | 'view' | 'go' | 'lumi' | 'help';
+export type MenuName = 'file' | 'edit' | 'view' | 'go' | 'agent' | 'help';
 
 /**
  * Every action in veeria, once. The palette, the keyboard, the native menu bar and the
@@ -15,7 +15,7 @@ export type MenuName = 'file' | 'edit' | 'view' | 'go' | 'lumi' | 'help';
 export interface Command {
   id: string;
   title: string;
-  category: 'File' | 'Edit' | 'View' | 'Go' | 'lumi' | 'Help' | 'Terminal' | 'Git';
+  category: 'File' | 'Edit' | 'View' | 'Go' | 'Agent' | 'Help' | 'Terminal' | 'Git';
   /** Default shortcut: "mod" is ⌘ on macOS and Ctrl elsewhere, "ctrl" is always Control. */
   keys?: string[];
   icon?: IconName;
@@ -121,24 +121,24 @@ export const COMMANDS: Command[] = [
   },
   ...tabJumps,
 
-  // lumi
-  { id: 'lumi.newThread', title: 'New thread', category: 'lumi', keys: ['mod+alt+n'], icon: 'plus', menu: 'lumi', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
-  { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'lumi', keys: ['mod+enter'], icon: 'check', menu: 'lumi', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
-  { id: 'lumi.explain', title: 'Explain this function', category: 'lumi', icon: 'ask', menu: 'lumi', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
-  { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'lumi', icon: 'play', hint: 'how this project starts', menu: 'lumi', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
-  { id: 'tour.next', title: 'Walkthrough: next stop', category: 'lumi', keys: ['alt+shift+right'], when: () => !!st().tour, run: () => { const t = st().tour!; if (t.index < t.walk.stops.length - 1) st().tourGo(t.index + 1); else st().endTour(); } },
-  { id: 'tour.prev', title: 'Walkthrough: previous stop', category: 'lumi', keys: ['alt+shift+left'], when: () => !!st().tour, run: () => st().tourGo(st().tour!.index - 1) },
-  { id: 'tour.end', title: 'End walkthrough', category: 'lumi', when: () => !!st().tour, run: () => st().endTour() },
+  // veeria
+  { id: 'lumi.newThread', title: 'New thread', category: 'Agent', keys: ['mod+alt+n'], icon: 'plus', menu: 'agent', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
+  { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'Agent', keys: ['mod+enter'], icon: 'check', menu: 'agent', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
+  { id: 'lumi.explain', title: 'Explain this function', category: 'Agent', icon: 'ask', menu: 'agent', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
+  { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'Agent', icon: 'play', hint: 'how this project starts', menu: 'agent', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
+  { id: 'tour.next', title: 'Walkthrough: next stop', category: 'Agent', keys: ['alt+shift+right'], when: () => !!st().tour, run: () => { const t = st().tour!; if (t.index < t.walk.stops.length - 1) st().tourGo(t.index + 1); else st().endTour(); } },
+  { id: 'tour.prev', title: 'Walkthrough: previous stop', category: 'Agent', keys: ['alt+shift+left'], when: () => !!st().tour, run: () => st().tourGo(st().tour!.index - 1) },
+  { id: 'tour.end', title: 'End walkthrough', category: 'Agent', when: () => !!st().tour, run: () => st().endTour() },
   {
-    id: 'lumi.mode', title: 'Switch between Review and Coach mode', category: 'lumi', icon: 'coach', menu: 'lumi', sep: true, when: hasProject,
+    id: 'lumi.mode', title: 'Switch between Review and Coach mode', category: 'Agent', icon: 'coach', menu: 'agent', sep: true, when: hasProject,
     run: () => st().setMode(st().thread.mode === 'coach' ? 'review' : 'coach'),
   },
-  { id: 'lumi.model', title: 'Change model', category: 'lumi', icon: 'models', hint: 'provider : model', menu: 'lumi', when: hasProject, run: () => st().setPicker(true) },
+  { id: 'lumi.model', title: 'Change model', category: 'Agent', icon: 'models', hint: 'provider : model', menu: 'agent', when: hasProject, run: () => st().setPicker(true) },
 
   // Help
   { id: 'help.onboarding', title: 'Show onboarding', category: 'Help', menu: 'help', run: () => useOnboarding.setState({ open: true }) },
   { id: 'help.sample', title: 'Open the sample project', category: 'Help', icon: 'play', menu: 'help', when: () => st().core, run: () => void openSample() },
-  { id: 'help.tips', title: 'Show lumi’s tips again', category: 'Help', menu: 'help', run: () => { localStorage.removeItem('veeria.tipsSeen'); usePrefs.getState().setPref('tips', true); } },
+  { id: 'help.tips', title: 'Show veeria’s tips again', category: 'Help', menu: 'help', run: () => { localStorage.removeItem('veeria.tipsSeen'); usePrefs.getState().setPref('tips', true); } },
   { id: 'help.about', title: 'About veeria', category: 'Help', menu: 'help', run: () => st().open(SETTINGS_TAB) },
 ];
 

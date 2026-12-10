@@ -63,7 +63,7 @@ function themeFromCss(): ITheme {
 
 type Tab = { key: number; title: string; custom?: boolean; panes: number[] };
 
-// The terminal that last had focus answers "Ask lumi" and Clear.
+// The terminal that last had focus answers "Ask veeria" and Clear.
 const handles = new Map<number, { selection: () => string; tail: (n: number) => string; clear: () => void; focus: () => void }>();
 let lastFocused: number | null = null;
 
@@ -151,7 +151,7 @@ export function TerminalPanel() {
         <button className="btn ghost icon sm" aria-label="New terminal" title="New terminal (⌃⇧`)" onClick={add}><Icon name="plus" size={14} /></button>
         <button className="btn ghost icon sm" aria-label="Split terminal" title="Split terminal" disabled={cur.panes.length >= 3} onClick={split}><Icon name="grip" size={14} /></button>
         <span style={{ flex: 1 }} />
-        <button className="btn ghost sm vx-term-ask" title="Attach the selection, or the last lines, to your next message" onClick={ask}><Icon name="ask" size={13} /> Ask lumi</button>
+        <button className="btn ghost sm vx-term-ask" title="Attach the selection, or the last lines, to your next message" onClick={ask}><Icon name="ask" size={13} /> Ask veeria</button>
         <button className="btn ghost icon sm" aria-label="Clear terminal" title="Clear" onClick={() => lastFocused != null && handles.get(lastFocused)?.clear()}><Icon name="x" size={13} /></button>
         </>) : <span style={{ flex: 1 }} />}
         {view === 'output' && <button className="btn ghost icon sm" aria-label="Clear output" title="Clear output" onClick={clearLog}><Icon name="x" size={13} /></button>}

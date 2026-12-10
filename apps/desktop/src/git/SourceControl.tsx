@@ -36,7 +36,7 @@ export function SourceControl() {
     if (all && unstaged.length === 0) return;
     setBusy(true); setOpErr(null);
     try {
-      // lumi and the editor read from disk, so save first.
+      // veeria and the editor read from disk, so save first.
       const st = useStore.getState();
       await Promise.all(Object.keys(st.files).filter((p) => st.saved[p] != null && st.files[p] !== st.saved[p]).map((p) => st.saveFile(p)));
       const hash = await git.commit(msg.trim(), all);
@@ -75,7 +75,7 @@ export function SourceControl() {
             />
             {!msg && plan && applied > 0 && files.length > 0 && (
               <button className="btn ghost sm vx-scm-suggest" onClick={() => setMsg(planMessage(plan))}>
-                <Icon name="edit" size={12} /> Use lumi's plan as the message
+                <Icon name="edit" size={12} /> Use veeria's plan as the message
               </button>
             )}
             <button className="btn primary sm" disabled={!msg.trim() || busy || files.length === 0} onClick={() => void commit()}>
@@ -182,14 +182,14 @@ function BranchSwitcher({ branch, ahead, behind, onError }: { branch: string; ah
   );
 }
 
-/** lumi's current plan, one row per step, above git. */
+/** veeria's current plan, one row per step, above git. */
 function PlanSection() {
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
   if (!plan) return null;
   return (
     <>
-      <div className="vx-side-head">lumi's plan</div>
+      <div className="vx-side-head">veeria's plan</div>
       {plan.steps.map((st) => {
         const hs = stepHunks(hunks, st.id).filter((h) => h.tier !== 'mechanical');
         const open = hs.filter((h) => h.decision === 'pending').length;

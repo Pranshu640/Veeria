@@ -38,7 +38,7 @@ export function LearnPanel() {
         <button className="btn sm vx-learn-map" onClick={() => useStore.getState().open(LEARN_TAB)}><Icon name="flow" size={13} /> Open the code map</button>
 
         <div className="vx-learn-sec">Files you know</div>
-        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Review a change, write a step in Coach mode or answer lumi's questions, and the files show up here.</p>}
+        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Review a change, write a step in Coach mode or answer veeria's questions, and the files show up here.</p>}
         {rows.map(([p, f]) => {
           const fi = fileIcon(p);
           const syms = Object.entries(f.symbols);
@@ -63,7 +63,7 @@ export function LearnPanel() {
         })}
 
         <div className="vx-learn-sec">Walkthroughs</div>
-        {!walks.length && <p className="muted vx-learn-empty">None yet. Ask lumi to "walk me through" a route, a file or a folder, or use the Explain buttons on the code map.</p>}
+        {!walks.length && <p className="muted vx-learn-empty">None yet. Ask veeria to "walk me through" a route, a file or a folder, or use the Explain buttons on the code map.</p>}
         {walks.map((w) => (
           <div key={w.id} className="vx-learn-walk">
             <button className="vx-learn-row" onClick={() => useStore.getState().playWalkthrough(w)} title={`${w.title}: ${w.stops.length} stops`}>

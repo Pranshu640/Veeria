@@ -112,7 +112,7 @@ function EmptyThread() {
         <Lumi mood="sleep" scale={4} />
       </div>
       <h2 className="display">What are we building?</h2>
-      <p className="soft">lumi plans the change, writes one file at a time and stops you only where it needs your judgement.</p>
+      <p className="soft">veeria plans the change, writes one file at a time and stops you only where it needs your judgement.</p>
       <div className="vx-suggest">
         {ideas.map((s) => (
           <button key={s} className="vx-suggest-row" onClick={() => send(s)}>
@@ -307,7 +307,7 @@ function QuestionsCard({ item }: { item: Extract<FeedItem, { kind: 'questions' }
       {!done && (
         <div className="vx-block-actions">
           <button className="btn primary sm" disabled={!ready || item.grading || (graded > 0 && !changed)} onClick={submit}>
-            {item.grading ? 'lumi is grading…' : graded ? 'Try again' : 'Check answers'}
+            {item.grading ? 'veeria is grading…' : graded ? 'Try again' : 'Check answers'}
           </button>
           {!set.required && <button className="btn ghost sm" disabled={item.grading} onClick={() => useStore.getState().skipQuestions(set.id)}>Skip</button>}
           {graded > 0 && !item.grading && <span className="muted vx-q-tally">{correct} of {set.questions.length} right</span>}
@@ -353,12 +353,12 @@ function PlanCard() {
                 <div className="vx-step-line" style={{ marginTop: 4 }}>
                   {draft ? (
                     <div className="vx-seg" role="radiogroup" aria-label="Who writes this step">
-                      <button className={st.mode === 'review' ? 'on' : ''} onClick={() => updateStep(st.id, { mode: 'review' })}>lumi writes</button>
+                      <button className={st.mode === 'review' ? 'on' : ''} onClick={() => updateStep(st.id, { mode: 'review' })}>veeria writes</button>
                       <button className={st.mode === 'coach' ? 'on' : ''} onClick={() => updateStep(st.id, { mode: 'coach' })}>you write</button>
                     </div>
                   ) : (
                     <span className="muted" style={{ fontSize: 11.5 }}>
-                      {st.mode === 'coach' ? 'you write, lumi checks' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
+                      {st.mode === 'coach' ? 'you write, veeria checks' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
                     </span>
                   )}
                   <span className="mono muted vx-step-syms" title={st.plannedSymbols.join(', ')}>{st.plannedSymbols.join(', ')}</span>
@@ -435,7 +435,7 @@ function StepCard({ stepId }: { stepId: string }) {
               </div>
             ))
           ) : (
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; lumi checks it.</p>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; veeria checks it.</p>
           )}
         </div>
       ) : (
@@ -506,7 +506,7 @@ function Composer() {
     <div className="vx-composer">
       {gate && (
         <div className="vx-composer-gate">
-          <Icon name="ask" size={13} /> Answer lumi's questions above to start the next task. Answers required is on for this project.
+          <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
         </div>
       )}
       <div className="vx-composer-box">
@@ -520,13 +520,13 @@ function Composer() {
             ))}
           </div>
         )}
-        <label htmlFor="vx-cmp" className="sr-only">Message lumi</label>
+        <label htmlFor="vx-cmp" className="sr-only">Message veeria</label>
         <textarea
           id="vx-cmp"
           ref={ref}
           rows={2}
           value={text}
-          placeholder={status === 'working' ? 'lumi is working. Add a note for the next step' : 'Ask lumi, or describe a change'}
+          placeholder={status === 'working' ? 'veeria is working. Add a note for the next step' : 'Ask veeria, or describe a change'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {

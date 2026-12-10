@@ -67,7 +67,7 @@ export function CommandPalette() {
       const recentIds = recentCommands();
       const cmds: Item[] = COMMANDS.filter((c) => c.palette !== false && (!c.when || c.when())).map((c) => ({
         id: c.id,
-        group: !text && recentIds.includes(c.id) ? 'Recently used' : c.category === 'lumi' ? 'lumi' : 'Commands',
+        group: !text && recentIds.includes(c.id) ? 'Recently used' : c.category === 'Agent' ? 'Agent' : 'Commands',
         label: c.title,
         hint: c.hint,
         keys: keysOf(c)[0] ? showChord(keysOf(c)[0]) : undefined,
@@ -101,7 +101,7 @@ export function CommandPalette() {
         icon: s.kind === 'class' || s.kind === 'type' ? 'shield' : s.kind === 'route' ? 'zap' : s.kind === 'component' ? 'flow' : 'code',
         run: () => { close(); st.open(s.path, s.line); },
       }));
-      if (mode === '#' && !items.length) return [{ id: 's-none', group: 'Symbols', label: 'Open files to index their symbols', hint: 'project-wide symbols come from lumi\'s code map soon', icon: 'code', run: close }];
+      if (mode === '#' && !items.length) return [{ id: 's-none', group: 'Symbols', label: 'Open files to index their symbols', hint: 'project-wide symbols come from veeria\'s code map soon', icon: 'code', run: close }];
       return mode === '@' && !text ? items : rank(items, 80);
     }
 
@@ -146,7 +146,7 @@ export function CommandPalette() {
         <div className="vx-palette-list" ref={listRef}>
           {items.length === 0 && (
             <div className="vx-palette-empty muted">
-              Nothing matches "{text}". {text && <>Press <kbd>↵</kbd> to ask lumi instead.</>}
+              Nothing matches "{text}". {text && <>Press <kbd>↵</kbd> to ask veeria instead.</>}
             </div>
           )}
           {groups.map((g) => (
