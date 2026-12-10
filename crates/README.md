@@ -191,6 +191,26 @@ and continues on `fallback_models` (OpenRouter free models by default; used only
 once an OpenRouter key is set). In testing from one IP the cap tripped after
 roughly 40 agent requests within an hour.
 
+## Packaged OpenCode (VEE-033)
+
+`pnpm --filter @veeria/desktop bundle` runs `scripts/fetch-opencode.mjs` and then
+`tauri build --config src-tauri/tauri.bundle.conf.json`. The script downloads
+OpenCode's per-platform npm package for the pinned version, checks its sha512
+against the value pinned in the script, and writes
+`src-tauri/binaries/opencode-<target>` (Tauri `externalBin`, installed next to
+the app's executable). It also pre-installs `@opencode-ai/plugin` into
+`src-tauri/resources/opencode-deps`, which the core copies into each project's
+OpenCode config folder, so the first start needs no download. Dev builds and
+CI don't need either: the bundle config is only merged for packaged builds.
+
+Lookup order for the binary: `VEERIA_OPENCODE_BIN`, the sidecar next to the
+executable, in dev builds `src-tauri/binaries/opencode-<host>` (so
+`node scripts/fetch-opencode.mjs --skip-deps` is enough for `pnpm tauri dev`),
+then `opencode` on PATH. At project open the core runs
+`opencode --version`: a binary that fails is an error in the Output panel and
+on `project_open`; another version than the pinned one is a warning.
+OpenCode is MIT licensed and credited in `resources/licenses/`.
+
 ## Storage: veeria.db
 
 Everything a person expects to find again is in one SQLite file that veeria owns:

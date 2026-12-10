@@ -947,10 +947,32 @@ impl Engine {
         };
         self.0.store.upsert_project(&project, now_ms())?;
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
-            anyhow!(
-                "OpenCode was not found. Set VEERIA_OPENCODE_BIN or bundle the opencode sidecar"
-            )
+            let msg = "OpenCode was not found. The packaged app ships it; for a dev build set VEERIA_OPENCODE_BIN";
+            self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg);
+            anyhow!(msg)
         })?;
+        match opencode::check_version(&bin).await {
+            Ok(v) if v == opencode::PINNED_VERSION => {}
+            Ok(v) => self.log(
+                Some(&pid),
+                LogSource::Engine,
+                LogLevel::Warn,
+                format!(
+                    "OpenCode at {} is {v}; veeria is tested with {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                ),
+            ),
+            Err(e) => {
+                let msg = format!(
+                    "OpenCode at {} does not run ({e:#}). Reinstall veeria, or point VEERIA_OPENCODE_BIN at OpenCode {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                );
+                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg.clone());
+                bail!(msg);
+            }
+        }
         let config_dir = self
             .0
             .cfg
@@ -958,6 +980,13 @@ impl Engine {
             .join("projects")
             .join(&pid)
             .join("opencode");
+        if let Some(deps) = opencode::find_plugin_deps() {
+            match opencode::seed_plugin_deps(&config_dir, &deps) {
+                Ok(true) => self.log(Some(&pid), LogSource::Engine, LogLevel::Info, "copied the shipped OpenCode plugin package (no download needed)"),
+                Ok(false) => {}
+                Err(e) => self.log(Some(&pid), LogSource::Engine, LogLevel::Warn, format!("copying the shipped OpenCode plugin package: {e}; OpenCode will download it")),
+            }
+        }
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
         let (spawned, iso) = match self.start_sidecar(&pid, &bin, &root, &config_dir).await {

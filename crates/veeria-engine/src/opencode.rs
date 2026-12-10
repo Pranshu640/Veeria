@@ -25,7 +25,8 @@ const TOOL_RUN: &str = include_str!("../assets/tools/veeria_run.ts");
 const AGENT_PROMPT: &str = include_str!("../assets/agent.md");
 
 /// Finds the OpenCode binary: explicit path, $VEERIA_OPENCODE_BIN, a sidecar next to
-/// the running executable, or `opencode` on PATH.
+/// the running executable, (dev builds) the one fetch-opencode.mjs downloaded, or
+/// `opencode` on PATH.
 pub fn find_binary(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| p.exists()) {
         return Some(p.to_path_buf());
@@ -50,11 +51,146 @@ pub fn find_binary(explicit: Option<&Path>) -> Option<PathBuf> {
             return Some(p);
         }
     }
+    if let Some(p) = dev_fetched_binary() {
+        return Some(p);
+    }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|d| d.join(exe_name))
             .find(|p| p.exists())
     })
+}
+
+/// Dev builds only: the binary `scripts/fetch-opencode.mjs` put in
+/// apps/desktop/src-tauri/binaries for this machine, so `pnpm tauri dev` works
+/// without installing OpenCode.
+fn dev_fetched_binary() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "x86_64" => "x86_64",
+        _ => return None,
+    };
+    let triple = match std::env::consts::OS {
+        "macos" => format!("{arch}-apple-darwin"),
+        "linux" => format!("{arch}-unknown-linux-gnu"),
+        "windows" => format!("{arch}-pc-windows-msvc.exe"),
+        _ => return None,
+    };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/desktop/src-tauri/binaries")
+        .join(format!("opencode-{triple}"));
+    p.exists().then_some(p)
+}
+
+/// Runs `opencode --version` (cached per binary path) and returns the version.
+/// An error means the binary is missing, not executable or damaged.
+pub async fn check_version(bin: &Path) -> Result<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some(v) = seen.lock().unwrap().get(bin) {
+        return Ok(v.clone());
+    }
+    let out = tokio::time::timeout(
+        Duration::from_secs(20),
+        Command::new(bin)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow!("`opencode --version` did not answer within 20 s"))?
+    .with_context(|| format!("running {}", bin.display()))?;
+    if !out.status.success() {
+        bail!(
+            "`opencode --version` failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let v = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    if v.is_empty() || !v.chars().next().unwrap().is_ascii_digit() {
+        bail!("`opencode --version` printed no version");
+    }
+    seen.lock().unwrap().insert(bin.to_path_buf(), v.clone());
+    Ok(v)
+}
+
+/// The pre-installed `@opencode-ai/plugin` a packaged veeria ships (VEE-033):
+/// `$VEERIA_OPENCODE_DEPS`, or `opencode-deps` in the app's resources (next to
+/// the executable on Windows, `../Resources` on macOS, `../lib/veeria` on Linux).
+pub fn find_plugin_deps() -> Option<PathBuf> {
+    let ok = |p: &Path| -> bool {
+        std::fs::read_to_string(p.join("node_modules/@opencode-ai/plugin/package.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .is_some_and(|v| v["version"] == PINNED_VERSION)
+    };
+    if let Some(p) = std::env::var_os("VEERIA_OPENCODE_DEPS").map(PathBuf::from) {
+        return ok(&p).then_some(p);
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    [
+        dir.join("opencode-deps"),
+        dir.join("../Resources/opencode-deps"),
+        dir.join("../lib/veeria/opencode-deps"),
+    ]
+    .into_iter()
+    .find(|p| ok(p))
+}
+
+/// Copies the shipped plugin dependency into a project's OpenCode config dir
+/// when it is not there yet, so the first start needs no download. Returns
+/// whether it copied.
+pub fn seed_plugin_deps(config_dir: &Path, deps: &Path) -> Result<bool> {
+    if config_dir
+        .join("node_modules/@opencode-ai/plugin/package.json")
+        .exists()
+    {
+        return Ok(false);
+    }
+    fn copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+        let meta = std::fs::symlink_metadata(src)?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(dst)?;
+            for e in std::fs::read_dir(src)? {
+                let e = e?;
+                copy(&e.path(), &dst.join(e.file_name()))?;
+            }
+        } else if meta.file_type().is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
+        } else {
+            std::fs::copy(src, dst)?;
+        }
+        Ok(())
+    }
+    std::fs::create_dir_all(config_dir)?;
+    // Into a temp name first, so a half copy never looks installed.
+    let tmp = config_dir.join(".node_modules.partial");
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy(&deps.join("node_modules"), &tmp)?;
+    std::fs::rename(&tmp, config_dir.join("node_modules"))?;
+    for f in ["package.json", "package-lock.json"] {
+        if deps.join(f).exists() {
+            std::fs::copy(deps.join(f), config_dir.join(f))?;
+        }
+    }
+    Ok(true)
 }
 
 /// Writes the config directory OpenCode loads through OPENCODE_CONFIG_DIR.
@@ -332,7 +468,8 @@ pub async fn spawn(
         }
         if client.health().await.is_ok() {
             // OpenCode installs @opencode-ai/plugin (needed by veeria's tools) into
-            // the config dir on its first start. A prompt sent before that finishes
+            // the config dir on its first start, unless a packaged veeria seeded it
+            // (seed_plugin_deps). A prompt sent before that finishes
             // hangs while loading the tools, and cancelling it breaks the run.
             let plugin = config_dir.join("node_modules/@opencode-ai/plugin/package.json");
             // Any project-scoped request boots the instance, which starts the install.
@@ -347,7 +484,7 @@ pub async fn spawn(
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             if !plugin.exists() {
-                bail!("OpenCode did not install @opencode-ai/plugin within 2 minutes (is the npm registry reachable?)");
+                bail!("OpenCode did not install @opencode-ai/plugin within 2 minutes (is the npm registry reachable? A packaged veeria ships it in opencode-deps)");
             }
             return Ok(Spawned { child, client });
         }
@@ -631,4 +768,51 @@ pub fn is_limit_error(msg: &str) -> bool {
 pub fn is_provider_wide_limit(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
     m.contains("free usage limit") || m.contains("opencode go")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeds_plugin_deps_once() {
+        let d = tempfile::tempdir().unwrap();
+        let deps = d.path().join("deps");
+        let pj = deps.join("node_modules/@opencode-ai/plugin");
+        std::fs::create_dir_all(&pj).unwrap();
+        std::fs::write(
+            pj.join("package.json"),
+            format!(r#"{{"version":"{PINNED_VERSION}"}}"#),
+        )
+        .unwrap();
+        std::fs::write(deps.join("package.json"), "{}").unwrap();
+        let cfg = d.path().join("cfg");
+        assert!(seed_plugin_deps(&cfg, &deps).unwrap());
+        assert!(cfg
+            .join("node_modules/@opencode-ai/plugin/package.json")
+            .exists());
+        assert!(cfg.join("package.json").exists());
+        assert!(!seed_plugin_deps(&cfg, &deps).unwrap());
+        std::env::set_var("VEERIA_OPENCODE_DEPS", &deps);
+        assert_eq!(find_plugin_deps(), Some(deps.clone()));
+        std::env::remove_var("VEERIA_OPENCODE_DEPS");
+    }
+
+    #[tokio::test]
+    async fn version_check_reports_broken_binaries() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(check_version(&d.path().join("missing")).await.is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let fake = d.path().join("opencode");
+            std::fs::write(&fake, "#!/bin/sh\necho 1.19.6\n").unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(check_version(&fake).await.unwrap(), "1.19.6");
+            let bad = d.path().join("bad");
+            std::fs::write(&bad, "#!/bin/sh\nexit 3\n").unwrap();
+            std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(check_version(&bad).await.is_err());
+        }
+    }
 }

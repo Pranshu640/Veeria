@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "e2e:lock": "node e2e/review-lock.mjs",
     "e2e:smoke": "node e2e/smoke.mjs",
+    "bundle": "node ../../scripts/fetch-opencode.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
     "e2e:a11y": "node e2e/a11y.mjs"
   },
   "dependencies": {
