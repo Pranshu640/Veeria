@@ -437,6 +437,10 @@ storedIn: string, };
 
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
 /**
+ * Set when the questions are about a walkthrough (the end-of-tour quiz).
+ */
+walkthroughId?: string, 
+/**
  * True when the project setting "Answers required" is on: the next task waits.
  */
 required: boolean, questions: Array<ComprehensionQuestion>, };
@@ -638,3 +642,8 @@ export type WalkthroughCreate = { projectId: string, entry: string, title: strin
 export type WalkthroughGet = { walkthroughId: string, };
 
 export type WalkthroughList = { projectId: string, };
+
+/**
+ * Asks 2 or 3 questions about a tour's stops; answers go through `questions_answer`.
+ */
+export type WalkthroughQuiz = { walkthroughId: string, threadId: string, };

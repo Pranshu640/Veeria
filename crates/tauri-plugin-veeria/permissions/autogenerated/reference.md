@@ -42,6 +42,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-walkthrough-create`
 - `allow-walkthrough-list`
 - `allow-walkthrough-get`
+- `allow-walkthrough-quiz`
 - `allow-ownership-get`
 - `allow-module-graph`
 - `allow-checkpoints-list`

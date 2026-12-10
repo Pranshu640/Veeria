@@ -41,6 +41,7 @@ permissions = [
   "allow-walkthrough-create",
   "allow-walkthrough-list",
   "allow-walkthrough-get",
+  "allow-walkthrough-quiz",
   "allow-ownership-get",
   "allow-module-graph",
   "allow-checkpoints-list",

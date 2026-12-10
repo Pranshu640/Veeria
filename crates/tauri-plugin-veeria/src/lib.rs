@@ -288,6 +288,18 @@ async fn walkthrough_list(engine: State<'_, Engine>, project_id: String) -> Res<
 }
 
 #[tauri::command]
+async fn walkthrough_quiz(
+    engine: State<'_, Engine>,
+    walkthrough_id: String,
+    thread_id: String,
+) -> Res<QuestionSet> {
+    engine
+        .walkthrough_quiz(&walkthrough_id, &thread_id)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn ownership_get(engine: State<'_, Engine>, project_id: String) -> Res<ProjectOwnership> {
     engine.ownership_get(&project_id).map_err(e)
 }
@@ -464,6 +476,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_create,
             walkthrough_list,
             walkthrough_get,
+            walkthrough_quiz,
             ownership_get,
             module_graph,
             checkpoints_list,

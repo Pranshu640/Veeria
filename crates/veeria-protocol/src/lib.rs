@@ -288,6 +288,10 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub plan_id: Option<Id>,
+        /// Set when the questions are about a walkthrough (the end-of-tour quiz).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub walkthrough_id: Option<Id>,
         /// True when the project setting "Answers required" is on: the next task waits.
         pub required: bool,
         pub questions: Vec<ComprehensionQuestion>,
@@ -867,6 +871,8 @@ pub mod calls {
         pub struct WalkthroughCreate { pub project_id: Id, pub entry: String, pub title: Option<String> }
         pub struct WalkthroughList { pub project_id: Id }
         pub struct WalkthroughGet { pub walkthrough_id: Id }
+        /// Asks 2 or 3 questions about a tour's stops; answers go through `questions_answer`.
+        pub struct WalkthroughQuiz { pub walkthrough_id: Id, pub thread_id: Id }
         /// How well you know this project, from veeria.db.
         pub struct OwnershipGet { pub project_id: Id }
         /// File-level code map from the call graph. `folder` limits it to one subtree.

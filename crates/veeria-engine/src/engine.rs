@@ -485,6 +485,89 @@ impl Engine {
             .ok_or_else(|| anyhow!("unknown walkthrough {walkthrough_id}"))
     }
 
+    /// End-of-tour questions (VEE-029 T5): 2 or 3 questions about the tour's stops,
+    /// posted to `thread_id` like the agent's own. Answers go through `questions_answer`.
+    pub async fn walkthrough_quiz(
+        &self,
+        walkthrough_id: &str,
+        thread_id: &str,
+    ) -> Result<QuestionSet> {
+        const PER_STOP_LINES: usize = 60;
+        let w = self.walkthrough_get(walkthrough_id)?;
+        let pid = self.thread_project(thread_id)?;
+        if pid != w.project_id {
+            bail!("that walkthrough belongs to another project");
+        }
+        let root = self.gate(&pid)?.lock().unwrap().root.clone();
+        let mut body = String::new();
+        for s in &w.stops {
+            let text = std::fs::read_to_string(root.join(&s.file)).unwrap_or_default();
+            let code: Vec<&str> = text
+                .lines()
+                .skip(s.lines.start.saturating_sub(1) as usize)
+                .take((s.lines.end + 1).saturating_sub(s.lines.start) as usize)
+                .take(PER_STOP_LINES)
+                .collect();
+            body.push_str(&format!(
+                "stop: {}\nfile: {} lines {}-{}\nnote: {}\n```\n{}\n```\n\n",
+                s.id,
+                s.file,
+                s.lines.start,
+                s.lines.end,
+                if s.note.is_empty() { "(none)" } else { &s.note },
+                code.join("\n")
+            ));
+        }
+        let prompt = format!(
+            "You are veeria. A developer just finished a walkthrough of this code, titled \"{}\". Write 2 or 3 short questions that check they understood how it works: the flow between stops, why a step exists, an edge case or side effect. Not trivia about names or syntax. Each question is about one stop. Plain words, no emoji, no exclamation marks.\n\n{body}Reply with JSON only: [{{\"stop\": \"<stop id>\", \"question\": \"...\", \"expected\": \"what a good answer mentions\", \"choices\": []}}]. Leave choices empty for free-text answers.",
+            w.title
+        );
+        let answer = self.oneshot(&pid, &prompt).await?;
+        let Some(Value::Array(items)) = extract_json(&answer) else {
+            bail!("veeria could not write questions for this tour right now");
+        };
+        let questions: Vec<ComprehensionQuestion> = items
+            .iter()
+            .filter_map(|i| {
+                let q = i["question"].as_str()?.trim();
+                if q.is_empty() {
+                    return None;
+                }
+                let stop = i["stop"]
+                    .as_str()
+                    .and_then(|id| w.stops.iter().find(|s| s.id == id));
+                Some(ComprehensionQuestion {
+                    id: new_id("cq"),
+                    question: q.to_string(),
+                    expected: i["expected"].as_str().map(|e| e.trim().to_string()),
+                    choices: i["choices"]
+                        .as_array()
+                        .map(|c| {
+                            c.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    file: stop.map(|s| s.file.clone()),
+                    range: stop.map(|s| s.lines.clone()),
+                })
+            })
+            .take(3)
+            .collect();
+        if questions.is_empty() {
+            bail!("veeria could not write questions for this tour right now");
+        }
+        let set = QuestionSet {
+            id: new_id("qs"),
+            thread_id: thread_id.into(),
+            plan_id: None,
+            walkthrough_id: Some(w.id.clone()),
+            required: false,
+            questions,
+        };
+        Ok(self.post_questions(&pid, set))
+    }
+
     // ---------------------------------------------------------------- Learn (VEE-028)
 
     /// How well you know this project, scored from veeria.db.
@@ -2316,8 +2399,13 @@ impl Engine {
                 ));
             }
         }
+        let about = if set.walkthrough_id.is_some() {
+            "code they just walked through"
+        } else {
+            "a code change they just reviewed"
+        };
         let prompt = format!(
-            "Grade a developer's answers to comprehension questions about a code change they just reviewed. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
+            "Grade a developer's answers to comprehension questions about {about}. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
             lines.join("\n")
         );
         let graded: Vec<AnswerFeedback> = match self
@@ -3470,6 +3558,30 @@ impl Engine {
         }
     }
 
+    /// Saves a question set and shows it (without `expected`). Returns what the UI got.
+    fn post_questions(&self, project_id: &str, set: QuestionSet) -> QuestionSet {
+        let _ = self
+            .0
+            .store
+            .save_question_set(project_id, &set, &HashMap::new(), false);
+        self.0.st.lock().unwrap().qsets.insert(
+            set.id.clone(),
+            QSet {
+                set: set.clone(),
+                project_id: project_id.into(),
+                attempts: HashMap::new(),
+                cleared: false,
+            },
+        );
+        // The UI never sees `expected` before answering.
+        let mut shown = set;
+        for q in shown.questions.iter_mut() {
+            q.expected = None;
+        }
+        self.emit(ServerEvent::QuestionsAsked { set: shown.clone() });
+        shown
+    }
+
     fn tool_questions(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -3503,6 +3615,7 @@ impl Engine {
             id: new_id("qs"),
             thread_id: thread_id.into(),
             plan_id,
+            walkthrough_id: None,
             required,
             questions: a
                 .questions
@@ -3522,25 +3635,7 @@ impl Engine {
                 .collect(),
         };
         let n = set.questions.len();
-        let _ = self
-            .0
-            .store
-            .save_question_set(&pid, &set, &HashMap::new(), false);
-        self.0.st.lock().unwrap().qsets.insert(
-            set.id.clone(),
-            QSet {
-                set: set.clone(),
-                project_id: pid,
-                attempts: HashMap::new(),
-                cleared: false,
-            },
-        );
-        // The UI never sees `expected` before answering.
-        let mut shown = set.clone();
-        for q in shown.questions.iter_mut() {
-            q.expected = None;
-        }
-        self.emit(ServerEvent::QuestionsAsked { set: shown });
+        self.post_questions(&pid, set);
         Ok(Some(format!(
             "Posted {n} question(s) to the person{}. Do not answer them yourself. Now write the short wrap-up.",
             if required { " (answers are required before the next task)" } else { " (optional)" }
