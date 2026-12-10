@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "plan_update",
     "plan_approve",
     "hunk_decide",
+    "hunk_reject_with_dependents",
     "hunk_confirm_symbol",
     "hunk_ask",
     "hunk_raise",

@@ -18,6 +18,8 @@ interface HunkSpec {
   concepts?: string[];
   tier: Tier;
   tierReason: string;
+  /** Other hunks of the step whose new names this one reads (VEE-031). */
+  dependsOn?: { hunkId: string; names: string[] }[];
 }
 
 function build(stepId: string, before: string, specs: HunkSpec[]): Hunk[] {
@@ -41,6 +43,7 @@ function build(stepId: string, before: string, specs: HunkSpec[]): Hunk[] {
       tierReason: s.tierReason,
       decision: s.tier === 'mechanical' ? 'accepted' : 'pending',
       auto: s.tier === 'mechanical' ? true : undefined,
+      dependsOn: s.dependsOn,
     };
   });
 }
@@ -87,6 +90,7 @@ export function normalizeEmail(email: string): string {
     },
     {
       id: 'h1b', symbol: 'findUserByEmail', at: 15, tier: 'risky', tierReason: 'runs a query with input from the request',
+      dependsOn: [{ hunkId: 'h1a', names: ['normalizeEmail'] }],
       title: 'Add findUserByEmail', tags: ['SQL', 'auth'], concepts: ['parameterised queries'], focus: 3,
       reason: 'The email goes in as $1, never pasted into the SQL string, so a crafted email cannot change the query.',
       add: `
@@ -125,6 +129,7 @@ export async function verifyPassword(user: User | null, password: string): Promi
     },
     {
       id: 'h2c', symbol: 'login', at: 1, tier: 'risky', tierReason: 'decides who is signed in',
+      dependsOn: [{ hunkId: 'h2a', names: ['LoginError'] }, { hunkId: 'h2b', names: ['verifyPassword'] }],
       title: 'Add login', tags: ['auth'], focus: 4,
       reason: 'Looks the user up, checks the password and throws the same LoginError for both kinds of failure.',
       add: `
