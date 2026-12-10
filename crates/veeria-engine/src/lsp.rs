@@ -37,14 +37,21 @@ pub fn find_python_server() -> Option<ServerCmd> {
         } else {
             vec!["--stdio".to_string()]
         };
-        ServerCmd { program: p, args, name }
+        ServerCmd {
+            program: p,
+            args,
+            name,
+        }
     };
     if let Some(p) = std::env::var_os("VEERIA_PY_LSP").map(PathBuf::from) {
         if p.exists() {
             return Some(for_bin(p));
         }
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
         for n in ["ty", "ty.exe"] {
             let p = dir.join(n);
             if p.exists() {
@@ -111,7 +118,11 @@ impl LspClient {
         tokio::spawn(async move {
             let mut rd = BufReader::new(stdout);
             while let Ok(Some(msg)) = read_message(&mut rd).await {
-                if let Some(id) = msg.get("id").and_then(Value::as_u64).filter(|_| msg.get("method").is_none()) {
+                if let Some(id) = msg
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .filter(|_| msg.get("method").is_none())
+                {
                     if let Some(tx) = pending.lock().unwrap().remove(&id) {
                         let r = match msg.get("error") {
                             Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),
@@ -137,13 +148,18 @@ impl LspClient {
                         if let Some(c) = weak.upgrade() {
                             let reply = match msg["method"].as_str() {
                                 Some("workspace/configuration") => {
-                                    let n = msg["params"]["items"].as_array().map(|a| a.len()).unwrap_or(1);
+                                    let n = msg["params"]["items"]
+                                        .as_array()
+                                        .map(|a| a.len())
+                                        .unwrap_or(1);
                                     Value::Array(vec![Value::Null; n])
                                 }
                                 _ => Value::Null,
                             };
                             let _ = c
-                                .write(&json!({ "jsonrpc": "2.0", "id": msg["id"], "result": reply }))
+                                .write(
+                                    &json!({ "jsonrpc": "2.0", "id": msg["id"], "result": reply }),
+                                )
                                 .await;
                         }
                     }
@@ -260,7 +276,9 @@ impl LspClient {
 
     /// Hover text as markdown, if any.
     pub async fn hover(&self, rel: &str, line: u32, col: u32) -> Result<Option<String>> {
-        let v = self.request("textDocument/hover", self.position(rel, line, col)).await?;
+        let v = self
+            .request("textDocument/hover", self.position(rel, line, col))
+            .await?;
         Ok(hover_text(&v["contents"]).filter(|s| !s.trim().is_empty()))
     }
 
@@ -277,7 +295,11 @@ impl LspClient {
             .iter()
             .filter_map(|l| {
                 let uri = l["uri"].as_str().or(l["targetUri"].as_str())?;
-                let range = if l.get("range").is_some() { &l["range"] } else { &l["targetSelectionRange"] };
+                let range = if l.get("range").is_some() {
+                    &l["range"]
+                } else {
+                    &l["targetSelectionRange"]
+                };
                 let (start, end) = to_range(range);
                 Some(LspLocation {
                     path: rel_from_uri(&self.root, uri).unwrap_or_else(|| path_from_uri(uri)),
@@ -359,7 +381,11 @@ fn to_diagnostic(d: &Value) -> LspDiagnostic {
 
 fn uri_for(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
-    let s = if s.starts_with('/') { s } else { format!("/{s}") };
+    let s = if s.starts_with('/') {
+        s
+    } else {
+        format!("/{s}")
+    };
     let mut out = String::from("file://");
     for b in s.bytes() {
         match b {
@@ -414,8 +440,14 @@ mod tests {
 
     #[test]
     fn hover_contents_shapes() {
-        assert_eq!(hover_text(&json!({"kind": "markdown", "value": "**x**"})).unwrap(), "**x**");
-        assert_eq!(hover_text(&json!({"language": "python", "value": "def f()"})).unwrap(), "```python\ndef f()\n```");
+        assert_eq!(
+            hover_text(&json!({"kind": "markdown", "value": "**x**"})).unwrap(),
+            "**x**"
+        );
+        assert_eq!(
+            hover_text(&json!({"language": "python", "value": "def f()"})).unwrap(),
+            "```python\ndef f()\n```"
+        );
         assert_eq!(hover_text(&json!(["a", "b"])).unwrap(), "a\n\nb");
     }
 
@@ -428,7 +460,11 @@ mod tests {
         };
         let d = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(d.path()).unwrap();
-        std::fs::write(root.join("lib.py"), "def total(n: int) -> int:\n    return n * 2\n").unwrap();
+        std::fs::write(
+            root.join("lib.py"),
+            "def total(n: int) -> int:\n    return n * 2\n",
+        )
+        .unwrap();
         let main = "from lib import total\n\nx: int = total(2)\ny: int = \"oops\"\n";
         std::fs::write(root.join("main.py"), main).unwrap();
         type Seen = Arc<Mutex<Vec<(String, Vec<LspDiagnostic>)>>>;
@@ -440,17 +476,34 @@ mod tests {
         c.set_text("main.py", main).await.unwrap();
         // Definition of `total` on line 3, column 10.
         let defs = c.definition("main.py", 3, 10).await.unwrap();
-        assert!(defs.iter().any(|l| l.path == "lib.py" && l.start.line == 1), "{defs:?}");
+        assert!(
+            defs.iter().any(|l| l.path == "lib.py" && l.start.line == 1),
+            "{defs:?}"
+        );
         let h = c.hover("main.py", 3, 10).await.unwrap().unwrap_or_default();
         assert!(h.contains("total"), "{h}");
         for _ in 0..50 {
-            if got.lock().unwrap().iter().any(|(p, d)| p == "main.py" && !d.is_empty()) {
+            if got
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(p, d)| p == "main.py" && !d.is_empty())
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let all = got.lock().unwrap().clone();
-        let diags: Vec<_> = all.iter().filter(|(p, _)| p == "main.py").flat_map(|(_, d)| d.clone()).collect();
-        assert!(diags.iter().any(|d| d.start.line == 4 && d.severity == Severity::Error), "{all:?}");
+        let diags: Vec<_> = all
+            .iter()
+            .filter(|(p, _)| p == "main.py")
+            .flat_map(|(_, d)| d.clone())
+            .collect();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.start.line == 4 && d.severity == Severity::Error),
+            "{all:?}"
+        );
     }
 }
