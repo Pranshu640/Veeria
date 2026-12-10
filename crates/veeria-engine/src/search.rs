@@ -21,9 +21,16 @@ pub fn run(
     cap: usize,
 ) -> Result<SearchResult> {
     if query.is_empty() {
-        return Ok(SearchResult { hits: vec![], truncated: false });
+        return Ok(SearchResult {
+            hits: vec![],
+            truncated: false,
+        });
     }
-    let pattern = if regex { query.to_string() } else { regex::escape(query) };
+    let pattern = if regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
     let re = regex::RegexBuilder::new(&pattern)
         .case_insensitive(!case_sensitive)
         .size_limit(1 << 22)
@@ -34,7 +41,11 @@ pub fn run(
             let mut b = globset::GlobSetBuilder::new();
             for part in g.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 // "*.ts" should match in any folder, as in VS Code's include box.
-                let p = if part.contains('/') { part.to_string() } else { format!("**/{part}") };
+                let p = if part.contains('/') {
+                    part.to_string()
+                } else {
+                    format!("**/{part}")
+                };
                 b.add(globset::Glob::new(&p).map_err(|e| anyhow!("invalid glob: {e}"))?);
             }
             Some(b.build()?)
@@ -70,10 +81,16 @@ pub fn run(
                 continue;
             }
         }
-        if entry.metadata().map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true) {
+        if entry
+            .metadata()
+            .map(|m| m.len() > MAX_FILE_BYTES)
+            .unwrap_or(true)
+        {
             continue;
         }
-        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
         if bytes.iter().take(8000).any(|b| *b == 0) {
             continue; // binary
         }
@@ -116,13 +133,24 @@ mod tests {
         std::fs::write(r.join(".gitignore"), "dist/\n").unwrap();
         std::fs::create_dir_all(r.join("src")).unwrap();
         std::fs::create_dir_all(r.join("dist")).unwrap();
-        std::fs::write(r.join("src/a.ts"), "const total = 1;\nfunction Total() {}\n").unwrap();
+        std::fs::write(
+            r.join("src/a.ts"),
+            "const total = 1;\nfunction Total() {}\n",
+        )
+        .unwrap();
         std::fs::write(r.join("src/b.py"), "total = 2\n").unwrap();
         std::fs::write(r.join("dist/a.js"), "const total = 1;\n").unwrap();
 
         let res = run(r, "total", false, false, None, 100).unwrap();
-        let paths: Vec<_> = res.hits.iter().map(|h| (h.path.as_str(), h.line, h.col)).collect();
-        assert_eq!(paths, vec![("src/a.ts", 1, 7), ("src/a.ts", 2, 10), ("src/b.py", 1, 1)]);
+        let paths: Vec<_> = res
+            .hits
+            .iter()
+            .map(|h| (h.path.as_str(), h.line, h.col))
+            .collect();
+        assert_eq!(
+            paths,
+            vec![("src/a.ts", 1, 7), ("src/a.ts", 2, 10), ("src/b.py", 1, 1)]
+        );
 
         let res = run(r, "total", false, true, Some("*.ts"), 100).unwrap();
         assert_eq!(res.hits.len(), 1);

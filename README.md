@@ -6,12 +6,6 @@ A desktop IDE for developers who build with AI agents. Tauri 2 shell, Monaco edi
 - crates: Rust core (protocol, engine, Tauri plugin)
 - packages/contracts: TypeScript types generated from the Rust protocol
 
-## Tickets and workflow
+## Workflow
 
-All work is tracked as tickets in [docs/tickets](docs/tickets/README.md). Read [CONTRIBUTING.md](CONTRIBUTING.md) before starting: a branch per ticket, a commit per task, a merge commit per ticket.
-
-```sh
-pnpm tickets list todo      # what is open
-pnpm tickets log VEE-015    # commits for a ticket
-pnpm tickets index          # regenerate the index
-```
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before starting: a branch per change, a commit per task, a pull request merged with a merge commit.
