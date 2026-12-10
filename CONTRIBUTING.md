@@ -88,20 +88,24 @@ All history was rewritten to this author on 2026-12-10 in a one-time force-push
 that Pranshu asked for, and once more the same day to take planning notes out of
 history, also at Pranshu's request. Those were the only exceptions: never force-push again.
 
-**Clones from before the rewrite** have old hashes and cannot push to the rewritten
+**Clones from before a rewrite** have old hashes and cannot push to the rewritten
 branches. The safest fix is a fresh clone. To carry over unpushed work from an
-old clone without force-pushing:
+old clone without force-pushing anything on GitHub, replay only your own commits
+onto the rewritten base:
 
 ```sh
-git fetch --prune origin                 # remote branches now point at rewritten history
-git branch backup/<branch> <branch>      # keep a copy of your local work
-git log --oneline origin/<branch>@{1}..<branch>  # your commits the remote never had (origin/<branch>@{1} = its tip before the fetch)
-git checkout -B <branch> origin/<branch> # start from the rewritten branch
-git cherry-pick <those commits, oldest first>
+git branch backup/<branch> <branch>       # keep a copy of your local work
+OLD_BASE=$(git rev-parse origin/<base>)   # before fetching: the old tip your work sits on
+git fetch --prune origin                  # remote branches now point at rewritten history
+git rebase --empty=drop --onto origin/<base> "$OLD_BASE" <branch>
 git push origin <branch>
 ```
 
-A branch that never reached GitHub can simply be pushed as a new branch.
+`<base>` is the branch your work started from (`main`, or the branch you stacked
+on). This covers both cases: a branch that was already on GitHub (use its own
+name as `<base>`) and one that never was (use `main`). Do not `git merge
+origin/main` into an old-history branch: git refuses unrelated histories. Commits
+that already exist upstream become empty and `--empty=drop` skips them.
 
 ## 5. Working alongside other threads
 
