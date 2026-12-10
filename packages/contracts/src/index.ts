@@ -10,6 +10,7 @@ import type {
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
   FsCopy, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
   WalkthroughCreate, WalkthroughList, WalkthroughGet,
+  HunkRejectWithDependents,
 } from './generated/veeria';
 
 export type Id = string;
@@ -59,6 +60,7 @@ export interface ClientCalls {
   walkthrough_create: WalkthroughCreate;
   walkthrough_list: WalkthroughList;
   walkthrough_get: WalkthroughGet;
+  hunk_reject_with_dependents: HunkRejectWithDependents;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';
