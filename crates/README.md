@@ -74,6 +74,8 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | thread_create | projectId, title?, mode | Thread |
 | thread_send | threadId, text, mode, context? | – (a message while a plan/clarify card is open answers it; `context` = {activeFile?, selection?: {start, end, text}, openFiles, problems?} adds a "[veeria editor context]" block before the text) |
 | thread_cancel | threadId | – |
+| thread_rename | threadId, title | Thread (whitespace collapsed, max 120 chars; also sent as thread.updated) |
+| thread_delete | threadId | – (cancels a working thread and abandons its unfinished plans; refused while one of its steps is under review; then `thread.deleted {threadId, projectId}`. Plans, proposals, quiz results and checkpoints stay, so ownership doesn't change) |
 | clarify_answer | threadId, answers | – |
 | plan_update | planId, steps, comment? | Plan |
 | plan_approve | planId | Plan |
@@ -100,6 +102,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | fs_copy | from, to | – (Duplicate; refuses to replace anything) |
 | search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
 | projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
+| projects_forget | projectId | – (hides it from projects_recent until it's opened again; nothing is deleted) |
 | threads_list | projectId | ThreadSummary[] (most recently active first; `messageCount` 0 = never used). A thread named "New thread" takes its title from the first message (thread.updated). |
 | thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
 | usage_summary | days? (30) | UsageDay[] |
@@ -132,7 +135,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | models_keys | – | ProviderKey[] {provider, storedIn: "keychain" or "file"} (never the key) |
 | models_remove_key | provider | – (deleted from the keychain; idle OpenCode runs restart without it) |
 
-Events on `veeria://event`: `thread.updated`, `agent.delta` (`done: true` ends a
+Events on `veeria://event`: `thread.updated`, `thread.deleted`, `agent.delta` (`done: true` ends a
 turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
 `plan.proposed`, `plan.updated`, `step.proposed`, `hunk.updated`,
 `hunk.answered`, `step.applied`, `check.result`, `coach.hints` (coach-mode steps
