@@ -23,7 +23,7 @@ This file is the workflow every contributor follows, people and Claude build thr
 | `todo` | Ready to pick up. Scope and acceptance criteria are written. |
 | `needs-decision` | Blocked on a product call from Pranshu. The open question is in Notes. |
 | `in-progress` | A `ticket/` branch exists and has commits. |
-| `review` | Branch is complete and waiting to merge (or, later, a GitHub PR is open). |
+| `review` | A GitHub PR is open and waiting to merge. |
 | `blocked` | Waiting on another ticket or on something outside the repo. Say what in Notes. |
 | `done` | Merged to main. Every task is ticked and has its commit hash. |
 | `dropped` | Not doing it. Say why in the Log. Keep the file. |
@@ -81,53 +81,56 @@ Co-Authored-By: ...
 - `git log --grep 'VEE-015'` (or `node scripts/tickets.mjs log VEE-015`) lists
   everything for a ticket.
 
-## 4. The "pull request" (until GitHub exists)
+## 4. Pull requests on GitHub
 
-There is no GitHub remote yet, so a merge commit is the pull request:
+The repo is https://github.com/Pranshu640/veeria (since 2026-12-10, VEE-036). Every
+ticket ends in a real pull request.
 
-1. Finish the tasks. Run the checks for the areas you touched:
+1. Push the branch as you go: `git push -u origin ticket/VEE-015-local-database`.
+2. When the tasks are done, run the checks for the areas you touched:
    - engine: `cargo test --workspace` and `cargo clippy --workspace`
    - ui: `pnpm typecheck` and `pnpm build`
-2. Record commits: `node scripts/tickets.mjs log VEE-015` and paste the hashes next to
-   each task. Set `status: done`, add a Log line. Commit as `VEE-015: record commits`.
-3. Rebase onto main if it moved: `git fetch && git rebase origin/main`
-   (your own branch only; never rewrite main or someone else's branch).
-4. Merge with a real merge commit, written like a PR description:
+3. Record commits: `node scripts/tickets.mjs log VEE-015`, paste the hashes next to
+   each task, set `status: done`, add a Log line. Commit as `VEE-015: record commits`.
+4. Bring the branch up to date if main moved: `git fetch && git merge origin/main`
+   (a merge, so no hashes change and nothing needs a force-push).
+5. Open the PR against `main`:
+   - Title: `VEE-015: veeria-owned local database`
+   - Body: the template in `.github/pull_request_template.md` (ticket link, summary,
+     tasks, how it was tested, follow-ups).
+   - Assignee: `Pranshu640`.
+6. Merge with **"Create a merge commit"** (API: `merge_method=merge`). Never squash or
+   rebase-merge: the per-task commits are the history we keep. Pranshu's standing
+   order is that threads work on their own, so the thread that opened the PR merges
+   it once checks pass, unless Pranshu has asked to review that one first.
+7. After the merge, on main: `node scripts/tickets.mjs index`, commit
+   `tickets: update index`, push. Leave the branch in place; it is the record.
 
-   ```sh
-   git checkout main && git pull --rebase
-   git merge --no-ff ticket/VEE-015-local-database -m "Merge VEE-015: veeria-owned local database" -m "$(cat <<'EOF'
-   Summary: what changed and why, 2-4 lines.
-   Tasks: T1-T7 (see docs/tickets/VEE-015-local-database.md)
-   Tested: cargo test --workspace, manual run on macOS
-   Follow-ups: VEE-016
-   EOF
-   )"
-   ```
+`git log --first-parent main` reads like a list of merged PRs.
 
-5. Regenerate the index (`node scripts/tickets.mjs index`), commit it as
-   `tickets: update index`, then `git push origin main`.
-6. Leave the branch in place. It is the record of the PR.
+### Commit credit
 
-`git log --first-parent main` then reads like a list of merged PRs.
+GitHub counts a commit on Pranshu's contribution graph only when an email linked to
+their account is the author or a co-author, and only once it is on main. So every
+commit made by a Claude thread ends with this trailer, next to the Claude ones:
 
-**Once GitHub exists (VEE-036)**: push the branch, open a real PR titled
-`VEE-015: veeria-owned local database`, body = the merge message above plus a link
-to the ticket file. Merge with "Create a merge commit", not squash, so the
-per-task commits survive.
+```
+Co-authored-by: Pranshu <178651419+Pranshu640@users.noreply.github.com>
+```
 
 ## 5. Working alongside other threads
 
-- The shared repo is `/mnt/project-files/claudex` (non-bare, `receive.denyCurrentBranch=updateInstead`).
-  Always work in your own clone and push. Never edit files in the shared folder directly.
+- GitHub is the only remote. The old shared folder `/mnt/project-files/claudex` is
+  retired as of 2026-12-10: do not push to it. Point your clone at GitHub with
+  `git remote set-url origin https://github.com/Pranshu640/veeria`.
 - Only edit code your area owns. If you need a change in another area, add a task to
   the ticket for the owning thread (or open a ticket) and tell them through the coordinator.
 - Ticket files are edited only on that ticket's branch, except the index, which
   anyone regenerates on main.
 - New work that has no ticket gets one first. Small fixes found mid-ticket can ride on
   the current ticket as an extra task (`T8 (added)`).
-- `git pull --rebase` before every push to main. If a push is refused because main
-  moved, pull and push again; never force-push main.
+- Nothing goes straight to main except the index update after a merge. Never
+  force-push main or another thread's branch. Never rewrite pushed history.
 
 ## 6. Rollback
 
