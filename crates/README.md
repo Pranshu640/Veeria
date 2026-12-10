@@ -120,6 +120,10 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | lsp_signature_help | projectId, path, line, col | LspSignatureHelp? {signatures: {label, documentation?, parameters: {label, documentation?}[]}[], activeSignature, activeParameter} |
 | lsp_references | projectId, path, line, col | LspLocation[] (declaration included) |
 | lsp_rename | projectId, path, line, col, newName | LspRenameResult {files: {path, edits: {start, end, newText}[]}[], skipped}: edits only, nothing is written; edits outside the project or in node_modules are dropped and counted in `skipped` |
+| lsp_document_symbols | projectId, path | LspSymbol[] (tree: name, detail?, kind, start, end, selectionStart, selectionEnd, children) |
+| lsp_format | projectId, path, range? {start, end}, tabSize? (2), insertSpaces? (true) | LspTextEdit[] (nothing is written) |
+| lsp_code_actions | projectId, path, start, end, diagnostics? | LspCodeAction[] {title, kind?, preferred, edits?: LspFileEdit[], resolve?, disabledReason?}; the server's own diagnostics in range are sent along |
+| lsp_code_action_resolve | projectId, path, resolve | LspCodeAction with `edits` filled in |
 | command_answer | runId, approve, note? | – (approve runs it now; decline tells the agent, with the note) |
 | command_cancel | runId | – (stops a running command; declines a pending one) |
 | commands_list | threadId | CommandRun[] (oldest first, from veeria.db) |
