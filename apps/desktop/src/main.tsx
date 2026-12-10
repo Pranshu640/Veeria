@@ -13,7 +13,7 @@ import './state/prefs';
 import { wireWorkspace } from './state/workspace';
 import { wireMenu } from './commands/menu';
 import { wireLangs } from './editor/langs';
-import { wirePython } from './editor/python';
+import { wireLsp } from './editor/lsp';
 import { wireOnboardingDefaults } from './onboarding/sample';
 import { wireDemoOwnership } from './demo/ownership';
 import { wireLearn } from './learn/data';
@@ -27,7 +27,7 @@ if ('__TAURI_INTERNALS__' in window && navigator.userAgent.includes('Mac')) docu
 wireWorkspace();
 wireMenu();
 wireLangs();
-wirePython();
+wireLsp();
 wireOnboardingDefaults();
 wireDemoOwnership();
 wireLearn();
