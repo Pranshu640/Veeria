@@ -412,7 +412,13 @@
 .vx-scm-dir { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .vx-scm-letter { width: 12px; text-align: center; font-size: 11px; flex-shrink: 0; }
 .vx-scm-act { opacity: 0; }
-.vx-scm-row:hover .vx-scm-act { opacity: 1; }
+.vx-scm-row:hover .vx-scm-act, .vx-scm-act:focus-visible { opacity: 1; }
+.vx-scm-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 8px 6px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font-size: 12px; line-height: 1.4; }
+.vx-scm-confirm > span:first-child { flex-basis: 100%; }
+.vx-scm-sync { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 4px 10px 6px; font-size: 11.5px; min-width: 0; }
+.vx-scm-sync .mono { font-size: 11px; min-width: 0; flex-shrink: 1; }
+.vx-scm-sync-state { color: var(--text-2); white-space: nowrap; margin-right: auto; }
+.vx-scm-sync .btn { height: 20px; padding: 0 6px; font-size: 11px; }
 .vx-scm-deleted { text-decoration: line-through; }
 .vx-scm-log { display: flex; align-items: baseline; gap: 8px; padding: 3px 10px; font-size: 12px; }
 .vx-scm-log .mono { font-size: 11px; flex-shrink: 0; }

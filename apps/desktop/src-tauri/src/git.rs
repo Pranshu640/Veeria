@@ -15,7 +15,14 @@ fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // Drop git's "hint:" lines: advice for the command line, noise in a panel.
+        let err = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .filter(|l| !l.starts_with("hint:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
         Err(if err.is_empty() {
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         } else {
@@ -274,7 +281,15 @@ pub async fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> 
 pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
     match op.as_str() {
         "fetch" => git(&cwd, &["fetch", "--prune", "-q"]),
-        "pull" => git(&cwd, &["pull", "--ff-only", "-q"]),
+        "pull" => git(&cwd, &["pull", "--ff-only", "-q"]).map_err(|e| {
+            if e.contains("Diverging branches") || e.contains("Not possible to fast-forward") {
+                "This branch and the remote both have new commits, so veeria can't simply move \
+                 forward. Merge or rebase in the terminal, then pull again."
+                    .to_string()
+            } else {
+                e
+            }
+        }),
         "push" => {
             let upstream = git(
                 &cwd,
@@ -298,4 +313,11 @@ pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
         other => Err(format!("Unknown sync operation: {other}")),
     }
     .map(|s| s.trim().to_string())
+    .map_err(|e| {
+        if op == "push" && (e.contains("[rejected]") || e.contains("fetch first")) {
+            "The remote has commits this branch doesn't have yet. Pull first, then push.".into()
+        } else {
+            e
+        }
+    })
 }

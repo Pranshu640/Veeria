@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useStore, stepHunks } from '../state/store';
+import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
-import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile } from './git';
+import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
 
 export const DIFF_PREFIX = 'diff://';
 
@@ -20,6 +21,8 @@ export function SourceControl() {
   useEffect(() => { if (draft) { setMsg(draft); useGit.setState({ draft: null }); } }, [draft]);
   const plan = useStore((s) => s.plan);
   const applied = plan?.steps.filter((x) => x.status === 'applied').length ?? 0;
+  // Like the core's review lock: a file with a step in review can't be thrown away under veeria.
+  const inReview = plan?.steps.find((x) => x.status === 'reviewing' || x.status === 'proposed')?.file ?? null;
 
   const files = status?.files ?? [];
   const staged = files.filter(isStaged);
@@ -29,6 +32,16 @@ export function SourceControl() {
     try { await fn(); } catch (e) { setOpErr(String(e)); }
     await useGit.getState().refresh();
   };
+  const discard = (paths: string[]) => op(async () => {
+    const st = useStore.getState();
+    await git.discard(paths);
+    // The person asked for the last committed text, so open buffers drop their edits too.
+    for (const p of paths) {
+      if (st.saved[p] == null || !st.core) continue;
+      try { useStore.getState().setDisk(p, (await call('fs_read', { path: p })) as string); } catch { /* deleted: the tree refresh closes it */ }
+    }
+    await useStore.getState().loadTree();
+  });
   const commit = async () => {
     if (!msg.trim() || busy) return;
     // Like most editors: with nothing staged, commit every change.
@@ -84,10 +97,15 @@ export function SourceControl() {
             {note && <span className="muted vx-scm-note"><Icon name="check" size={12} color="var(--added)" /> {note}</span>}
             {opErr && <span className="vx-scm-err">{opErr}</span>}
           </div>
+          {status && <SyncBar status={status} onError={setOpErr} />}
           {staged.length > 0 && (
             <FileGroup title="Staged" files={staged} staged onAll={() => void op(() => git.unstage(staged.map((f) => f.path)))} onOne={(f) => void op(() => git.unstage([f.path]))} />
           )}
-          <FileGroup title="Changes" files={unstaged} staged={false} onAll={() => void op(() => git.stage(unstaged.map((f) => f.path)))} onOne={(f) => void op(() => git.stage([f.path]))} />
+          <FileGroup
+            title="Changes" files={unstaged} staged={false} locked={inReview}
+            onAll={() => void op(() => git.stage(unstaged.map((f) => f.path)))} onOne={(f) => void op(() => git.stage([f.path]))}
+            onDiscard={(paths) => void discard(paths)}
+          />
           {log.length > 0 && (
             <>
               <div className="vx-scm-group">History</div>
@@ -106,29 +124,59 @@ export function SourceControl() {
   );
 }
 
-function FileGroup({ title, files, staged, onAll, onOne }: { title: string; files: GitFile[]; staged: boolean; onAll: () => void; onOne: (f: GitFile) => void }) {
+function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
+  title: string; files: GitFile[]; staged: boolean; onAll: () => void; onOne: (f: GitFile) => void;
+  onDiscard?: (paths: string[]) => void; locked?: string | null;
+}) {
+  // Discarding can't be undone, so it asks once, in place: a path, or '*' for every change.
+  const [ask, setAsk] = useState<string | null>(null);
+  const free = files.filter((f) => f.path !== locked).map((f) => f.path);
+  const confirm = (what: string, paths: string[]) => (
+    <div className="vx-scm-confirm" role="group" aria-label="Confirm discard">
+      <span>{what}</span>
+      <span style={{ flex: 1 }} />
+      <button className="btn sm danger" onClick={() => { setAsk(null); onDiscard!(paths); }}>Discard</button>
+      <button className="btn ghost sm" autoFocus onClick={() => setAsk(null)}>Cancel</button>
+    </div>
+  );
   return (
     <>
       <div className="vx-scm-group">
         <span>{title}</span>
         <span className="muted mono">{files.length}</span>
         <span style={{ flex: 1 }} />
+        {onDiscard && free.length > 0 && <button className="btn ghost xs vx-scm-all" onClick={() => setAsk('*')}>Discard all</button>}
         {files.length > 0 && <button className="btn ghost xs vx-scm-all" onClick={onAll}>{staged ? 'Unstage all' : 'Stage all'}</button>}
       </div>
+      {ask === '*' && confirm(`Throw away changes to ${free.length} file${free.length === 1 ? '' : 's'}? New files are deleted. This can't be undone.`, free)}
       {files.length === 0 && !staged && <p className="muted vx-scm-empty">No changes since the last commit.</p>}
       {files.map((f) => {
         const l = label(f, staged);
         const name = f.path.split('/').pop();
         const dir = f.path.split('/').slice(0, -1).join('/');
         return (
-          <div key={f.path} className="vx-tree-row vx-scm-row" onClick={() => useStore.getState().open(l === 'D' ? DIFF_PREFIX + f.path : DIFF_PREFIX + f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
+          <div key={f.path}>
+          <div className="vx-tree-row vx-scm-row" onClick={() => useStore.getState().open(l === 'D' ? DIFF_PREFIX + f.path : DIFF_PREFIX + f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
             <span className={`vx-ellipsis ${l === 'D' ? 'vx-scm-deleted' : ''}`}>{name}</span>
             <span className="muted vx-scm-dir">{dir}</span>
             <span style={{ flex: 1 }} />
+            {onDiscard && (
+              <button
+                className="btn ghost icon xs vx-scm-act"
+                disabled={f.path === locked}
+                title={f.path === locked ? 'veeria is reviewing a step in this file' : 'Discard changes'}
+                aria-label={`Discard changes to ${name}`}
+                onClick={(e) => { e.stopPropagation(); setAsk(f.path); }}
+              >
+                <Icon name="undo" size={12} />
+              </button>
+            )}
             <button className="btn ghost icon xs vx-scm-act" title={staged ? 'Unstage' : 'Stage'} aria-label={staged ? `Unstage ${name}` : `Stage ${name}`} onClick={(e) => { e.stopPropagation(); onOne(f); }}>
               <Icon name={staged ? 'x' : 'plus'} size={12} />
             </button>
             <span className="mono vx-scm-letter" style={{ color: COLORS[l] ?? 'var(--text-3)' }}>{l}</span>
+          </div>
+          {ask === f.path && confirm(l === 'U' ? `Delete ${name}? It was never committed, so this can't be undone.` : `Throw away your changes to ${name}? This can't be undone.`, [f.path])}
           </div>
         );
       })}
@@ -179,6 +227,48 @@ function BranchSwitcher({ branch, ahead, behind, onError }: { branch: string; ah
         </div>
       )}
     </span>
+  );
+}
+
+/** Where this branch stands against its remote, with pull, push and fetch. */
+function SyncBar({ status, onError }: { status: GitStatus; onError: (e: string | null) => void }) {
+  const [busy, setBusy] = useState<SyncOp | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  if (!status.remotes.length || !status.branch) return null;
+  const run = async (op: SyncOp) => {
+    setBusy(op); onError(null); setDone(null);
+    try {
+      await git.sync(op);
+      setDone(op === 'pull' ? 'Pulled' : op === 'push' ? (status.upstream ? 'Pushed' : 'Published') : 'Fetched');
+      setTimeout(() => setDone(null), 2500);
+      if (op === 'pull') {
+        const st = useStore.getState();
+        await st.loadTree();
+        await st.checkDisk();
+      }
+    } catch (e) {
+      onError(String(e).replace(/^Error: /, ''));
+    } finally {
+      setBusy(null);
+      await useGit.getState().refresh();
+    }
+  };
+  const where = status.upstream
+    ? [status.behind && `${status.behind} to pull`, status.ahead && `${status.ahead} to push`].filter(Boolean).join(' · ') || 'Up to date'
+    : 'Not on the remote yet';
+  return (
+    <div className="vx-scm-sync">
+      <span className="vx-scm-sync-state" title={status.upstream ? `Tracking ${status.upstream}` : `Remote: ${status.remotes[0]}`}>{busy ? `${{ fetch: 'Fetching', pull: 'Pulling', push: status.upstream ? 'Pushing' : 'Publishing' }[busy]}…` : done ?? where}</span>
+      {status.upstream ? (
+        <>
+          <button className="btn ghost xs" disabled={!!busy} onClick={() => void run('fetch')} title="Check the remote for new commits">Fetch</button>
+          <button className="btn ghost xs" disabled={!!busy} onClick={() => void run('pull')} title="Fast-forward only: never makes a merge commit">Pull{status.behind ? ` ${status.behind}` : ''}</button>
+          <button className={`btn xs ${status.ahead ? '' : 'ghost'}`} disabled={!!busy || !status.ahead} onClick={() => void run('push')}>Push{status.ahead ? ` ${status.ahead}` : ''}</button>
+        </>
+      ) : (
+        <button className="btn xs" disabled={!!busy} onClick={() => void run('push')}>Publish branch</button>
+      )}
+    </div>
   );
 }
 
