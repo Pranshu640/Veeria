@@ -13,6 +13,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-plan-update`
 - `allow-plan-approve`
 - `allow-hunk-decide`
+- `allow-hunk-reject-with-dependents`
 - `allow-hunk-confirm-symbol`
 - `allow-hunk-ask`
 - `allow-hunk-raise`
@@ -49,8 +50,13 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-lsp-close`
 - `allow-lsp-hover`
 - `allow-lsp-definition`
+- `allow-command-answer`
+- `allow-command-cancel`
+- `allow-commands-list`
 - `allow-models-list`
 - `allow-models-set-key`
+- `allow-models-keys`
+- `allow-models-remove-key`
 
 ## Permission Table
 
@@ -239,6 +245,84 @@ Enables the coach_submit command without any pre-configured scope.
 <td>
 
 Denies the coach_submit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-command-answer`
+
+</td>
+<td>
+
+Enables the command_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-command-answer`
+
+</td>
+<td>
+
+Denies the command_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-command-cancel`
+
+</td>
+<td>
+
+Enables the command_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-command-cancel`
+
+</td>
+<td>
+
+Denies the command_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-commands-list`
+
+</td>
+<td>
+
+Enables the commands_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-commands-list`
+
+</td>
+<td>
+
+Denies the commands_list command without any pre-configured scope.
 
 </td>
 </tr>
@@ -558,6 +642,32 @@ Denies the hunk_raise command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-hunk-reject-with-dependents`
+
+</td>
+<td>
+
+Enables the hunk_reject_with_dependents command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-hunk-reject-with-dependents`
+
+</td>
+<td>
+
+Denies the hunk_reject_with_dependents command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-hunk-viewed`
 
 </td>
@@ -714,6 +824,32 @@ Denies the lsp_sync command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-models-keys`
+
+</td>
+<td>
+
+Enables the models_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-keys`
+
+</td>
+<td>
+
+Denies the models_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-models-list`
 
 </td>
@@ -733,6 +869,32 @@ Enables the models_list command without any pre-configured scope.
 <td>
 
 Denies the models_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-models-remove-key`
+
+</td>
+<td>
+
+Enables the models_remove_key command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-models-remove-key`
+
+</td>
+<td>
+
+Denies the models_remove_key command without any pre-configured scope.
 
 </td>
 </tr>
