@@ -1512,6 +1512,113 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn typescript_outline_format_and_quick_fix() {
+        let Some((_d, c)) = ts_fixture().await else {
+            eprintln!("no TypeScript 7 language server found; skipping");
+            return;
+        };
+        let text = "export class Cart {\n  items: number[] = [];\n  total(): number {\n    return this.items.length;\n  }\n}\nexport function   make( ):Cart{return new Cart()}\nexport const x = total(1, \"a\");\n";
+        c.set_text("shop.ts", text).await.unwrap();
+
+        let syms = c.document_symbols("shop.ts").await.unwrap();
+        let cart = syms.iter().find(|s| s.name == "Cart").expect("Cart");
+        assert_eq!(cart.kind, LspSymbolKind::Class);
+        assert!(
+            cart.children
+                .iter()
+                .any(|m| m.name == "total" && m.kind == LspSymbolKind::Method),
+            "{cart:?}"
+        );
+        assert!(
+            syms.iter()
+                .any(|s| s.name == "make" && s.kind == LspSymbolKind::Function),
+            "{syms:?}"
+        );
+
+        let edits = c.format("shop.ts", None, 2, true).await.unwrap();
+        assert!(
+            !edits.is_empty(),
+            "the badly spaced `make` should be reformatted"
+        );
+        assert!(
+            edits.iter().all(|e| e.start.line >= 7),
+            "only line 7 needs changes: {edits:?}"
+        );
+
+        // `total` is not imported: the quick fix is "Add import from \"./lib\"".
+        // Wait for the diagnostics pull first, so the server's own copy is sent.
+        for _ in 0..50 {
+            if c.raw_diagnostics
+                .lock()
+                .unwrap()
+                .get("shop.ts")
+                .is_some_and(|d| !d.is_empty())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let at = TextPos { line: 8, col: 18 };
+        let actions = c.code_actions("shop.ts", &at, &at, &[]).await.unwrap();
+        let fix = actions
+            .iter()
+            .find(|a| a.title.contains("./lib"))
+            .unwrap_or_else(|| {
+                panic!("{:?}", actions.iter().map(|a| &a.title).collect::<Vec<_>>())
+            });
+        let fix = match (&fix.edits, &fix.resolve) {
+            (None, Some(r)) => c.code_action_resolve(r).await.unwrap(),
+            _ => fix.clone(),
+        };
+        let edits = fix.edits.expect("edits");
+        assert!(
+            edits.iter().any(|f| f.path == "shop.ts"
+                && f.edits
+                    .iter()
+                    .any(|e| e.new_text.contains("import { total }"))),
+            "{edits:?}"
+        );
+    }
+
+    #[test]
+    fn flat_symbols_nest_by_range() {
+        let s = |name: &str, a: u32, b: u32| LspSymbol {
+            name: name.into(),
+            detail: None,
+            kind: LspSymbolKind::Function,
+            start: TextPos { line: a, col: 1 },
+            end: TextPos { line: b, col: 1 },
+            selection_start: TextPos { line: a, col: 1 },
+            selection_end: TextPos { line: a, col: 2 },
+            children: vec![],
+        };
+        let out = nest_symbols(vec![s("inner", 2, 3), s("outer", 1, 5), s("next", 6, 7)]);
+        assert_eq!(
+            out.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(),
+            vec!["outer", "next"]
+        );
+        assert_eq!(out[0].children[0].name, "inner");
+    }
+
+    #[tokio::test]
+    async fn python_outline() {
+        let Some(cmd) = find_python_server() else {
+            eprintln!("no Python language server installed; skipping");
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        let text = "class Cart:\n    def total(self) -> int:\n        return 1\n\ndef make() -> Cart:\n    return Cart()\n";
+        std::fs::write(root.join("shop.py"), text).unwrap();
+        let c = LspClient::start(&cmd, &root, |_, _| {}).await.unwrap();
+        c.set_text("shop.py", text).await.unwrap();
+        let syms = c.document_symbols("shop.py").await.unwrap();
+        let cart = syms.iter().find(|s| s.name == "Cart").expect("Cart");
+        assert!(cart.children.iter().any(|m| m.name == "total"), "{syms:?}");
+        assert!(syms.iter().any(|s| s.name == "make"), "{syms:?}");
+    }
+
     /// Runs against a real server when one is installed (ty or basedpyright).
     #[tokio::test]
     async fn python_server_diagnostics_hover_definition() {
