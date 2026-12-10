@@ -34,6 +34,8 @@ permissions = [
   "allow-thread-load",
   "allow-projects-recent",
   "allow-usage-summary",
+  "allow-settings-get",
+  "allow-settings-update",
   "allow-models-list",
   "allow-models-set-key",
 ]

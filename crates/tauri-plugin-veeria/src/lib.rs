@@ -196,6 +196,21 @@ async fn usage_summary(engine: State<'_, Engine>, days: Option<u32>) -> Res<Vec<
 }
 
 #[tauri::command]
+async fn settings_get(engine: State<'_, Engine>, project_id: Option<String>) -> Res<SettingsSnapshot> {
+    engine.settings_get(project_id.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+async fn settings_update(
+    engine: State<'_, Engine>,
+    project_id: Option<String>,
+    app: Option<AppSettings>,
+    project: Option<ProjectSettings>,
+) -> Res<SettingsSnapshot> {
+    engine.settings_update(project_id.as_deref(), app, project).map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -245,6 +260,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             thread_load,
             projects_recent,
             usage_summary,
+            settings_get,
+            settings_update,
             models_list,
             models_set_key,
         ])

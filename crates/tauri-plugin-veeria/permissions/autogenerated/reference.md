@@ -34,6 +34,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-threads-list`
 - `allow-thread-load`
 - `allow-projects-recent`
+- `allow-usage-summary`
+- `allow-settings-get`
+- `allow-settings-update`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -699,6 +702,58 @@ Denies the search_text command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-settings-get`
+
+</td>
+<td>
+
+Enables the settings_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-settings-get`
+
+</td>
+<td>
+
+Denies the settings_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-settings-update`
+
+</td>
+<td>
+
+Enables the settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-settings-update`
+
+</td>
+<td>
+
+Denies the settings_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-step-apply`
 
 </td>
@@ -874,6 +929,32 @@ Enables the threads_list command without any pre-configured scope.
 <td>
 
 Denies the threads_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-usage-summary`
+
+</td>
+<td>
+
+Enables the usage_summary command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-usage-summary`
+
+</td>
+<td>
+
+Denies the usage_summary command without any pre-configured scope.
 
 </td>
 </tr>

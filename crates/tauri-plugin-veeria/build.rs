@@ -31,6 +31,8 @@ const COMMANDS: &[&str] = &[
     "thread_load",
     "projects_recent",
     "usage_summary",
+    "settings_get",
+    "settings_update",
     "models_list",
     "models_set_key",
 ];

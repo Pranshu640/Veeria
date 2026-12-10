@@ -92,6 +92,8 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | threads_list | projectId | ThreadSummary[] (most recently active first) |
 | thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
 | usage_summary | days? (30) | UsageDay[] |
+| settings_get | projectId? | SettingsSnapshot {app, project? (effective), projectSource?, fileKeys} |
+| settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
 | models_list | projectId | ModelInfo[] |
 | models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
 
@@ -100,7 +102,13 @@ turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
 `plan.proposed`, `plan.updated`, `step.proposed`, `hunk.updated`,
 `hunk.answered`, `step.applied`, `check.result`, `coach.hints` (coach-mode steps
 arrive as hints instead of `step.proposed`), `coach.feedback`,
-`questions.asked`, `questions.graded`, `usage.updated`, `provider.limited`.
+`questions.asked`, `questions.graded`, `usage.updated`, `provider.limited`,
+`settings.changed`.
+
+Project settings precedence, strongest first, merged key by key: the repo's
+`.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's
+own settings in veeria.db, the app's `projectDefaults`, built-in defaults. App
+settings (theme, fonts, wrap, minimap, terminal, coach default) live in veeria.db.
 
 ## Models
 
