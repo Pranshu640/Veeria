@@ -28,6 +28,7 @@ export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
   const hasProject = useStore((s) => !!s.project);
+  const projectName = useStore((s) => s.project?.name);
   const rootPath = useStore((s) => s.project?.rootPath);
   useGlobalKeys();
   useEffect(() => { if (hasProject) wireGitRefresh(); }, [hasProject]);
@@ -52,6 +53,7 @@ export function App() {
         <ActivityBar />
         <SidePanel />
         <main className="vx-main">
+          <h1 className="sr-only">{projectName ? `${projectName} in veeria` : 'veeria'}</h1>
           <Groups />
           {/* New project, new shells: terminals start in the project folder. */}
           <TerminalPanel key={rootPath} />
