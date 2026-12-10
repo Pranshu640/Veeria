@@ -25,7 +25,8 @@ const TOOL_RUN: &str = include_str!("../assets/tools/veeria_run.ts");
 const AGENT_PROMPT: &str = include_str!("../assets/agent.md");
 
 /// Finds the OpenCode binary: explicit path, $VEERIA_OPENCODE_BIN, a sidecar next to
-/// the running executable, or `opencode` on PATH.
+/// the running executable, (dev builds) the one fetch-opencode.mjs downloaded, or
+/// `opencode` on PATH.
 pub fn find_binary(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| p.exists()) {
         return Some(p.to_path_buf());
@@ -50,11 +51,38 @@ pub fn find_binary(explicit: Option<&Path>) -> Option<PathBuf> {
             return Some(p);
         }
     }
+    if let Some(p) = dev_fetched_binary() {
+        return Some(p);
+    }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|d| d.join(exe_name))
             .find(|p| p.exists())
     })
+}
+
+/// Dev builds only: the binary `scripts/fetch-opencode.mjs` put in
+/// apps/desktop/src-tauri/binaries for this machine, so `pnpm tauri dev` works
+/// without installing OpenCode.
+fn dev_fetched_binary() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "x86_64" => "x86_64",
+        _ => return None,
+    };
+    let triple = match std::env::consts::OS {
+        "macos" => format!("{arch}-apple-darwin"),
+        "linux" => format!("{arch}-unknown-linux-gnu"),
+        "windows" => format!("{arch}-pc-windows-msvc.exe"),
+        _ => return None,
+    };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/desktop/src-tauri/binaries")
+        .join(format!("opencode-{triple}"));
+    p.exists().then_some(p)
 }
 
 /// Runs `opencode --version` (cached per binary path) and returns the version.

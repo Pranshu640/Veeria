@@ -193,7 +193,9 @@ OpenCode config folder, so the first start needs no download. Dev builds and
 CI don't need either: the bundle config is only merged for packaged builds.
 
 Lookup order for the binary: `VEERIA_OPENCODE_BIN`, the sidecar next to the
-executable, `opencode` on PATH. At project open the core runs
+executable, in dev builds `src-tauri/binaries/opencode-<host>` (so
+`node scripts/fetch-opencode.mjs --skip-deps` is enough for `pnpm tauri dev`),
+then `opencode` on PATH. At project open the core runs
 `opencode --version`: a binary that fails is an error in the Output panel and
 on `project_open`; another version than the pinned one is a warning.
 OpenCode is MIT licensed and credited in `resources/licenses/`.
