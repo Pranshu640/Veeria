@@ -54,6 +54,8 @@ wire_enum! {
     pub enum ToolState { Run, Done, Error }
     pub enum ExplanationDepth { Brief, Detailed }
     pub enum ThemeMode { Light, Dark, System }
+    pub enum LogSource { Engine, Opencode }
+    pub enum LogLevel { Info, Warn, Error }
     /// Where a project's effective settings came from, strongest first.
     pub enum SettingsSource { File, Database, Default }
     pub enum Severity { Info, Warning, Error }
@@ -306,6 +308,17 @@ wire! {
         pub fallback_models: Vec<String>,
     }
 
+    /// One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
+    pub struct LogLine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub project_id: Option<Id>,
+        pub source: LogSource,
+        pub level: LogLevel,
+        pub text: String,
+        pub at: u64,
+    }
+
     /// App-wide preferences, stored in veeria.db. Missing keys take their defaults,
     /// so older and newer builds can share one database.
     #[serde(default)]
@@ -548,6 +561,9 @@ pub enum ServerEvent {
     /// else). Project-relative paths; batched, .gitignore respected.
     #[serde(rename = "fs.changed")]
     FsChanged { project_id: Id, paths: Vec<String> },
+    /// A line for the Output panel (not stored; `log_recent` returns the last ones).
+    #[serde(rename = "log.line")]
+    LogAdded { line: LogLine },
     /// App or project settings changed (from any window, or the repo file).
     #[serde(rename = "settings.changed")]
     SettingsChanged {
@@ -617,6 +633,8 @@ pub mod calls {
         /// Moves to the OS Trash unless `permanent` is true.
         pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
         pub struct FsCopy { pub from: String, pub to: String }
+        /// The last lines kept in memory (up to 1000), oldest first.
+        pub struct LogRecent { pub project_id: Option<Id> }
         /// Either part may be sent alone. `project` needs `projectId`.
         pub struct SettingsUpdate {
             pub project_id: Option<Id>,

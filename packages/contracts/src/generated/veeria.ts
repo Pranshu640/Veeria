@@ -154,6 +154,20 @@ export type HunkViewed = { hunkId: string, };
  */
 export type LineRange = { start: number, end: number, };
 
+export type LogLevel = "info" | "warn" | "error";
+
+/**
+ * One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
+ */
+export type LogLine = { projectId?: string, source: LogSource, level: LogLevel, text: string, at: number, };
+
+/**
+ * The last lines kept in memory (up to 1000), oldest first.
+ */
+export type LogRecent = { projectId: string | null, };
+
+export type LogSource = "engine" | "opencode";
+
 export type LumiMood = "awake" | "look" | "happy" | "sleep";
 
 export type ModelInfo = { provider: string, model: string, name: string, free: boolean, privacy: Privacy, 
@@ -271,7 +285,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 

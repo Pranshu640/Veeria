@@ -499,6 +499,18 @@
           "markdownDescription": "Denies the hunk_viewed command without any pre-configured scope."
         },
         {
+          "description": "Enables the log_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-log-recent",
+          "markdownDescription": "Enables the log_recent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the log_recent command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-log-recent",
+          "markdownDescription": "Denies the log_recent command without any pre-configured scope."
+        },
+        {
           "description": "Enables the models_list command without any pre-configured scope.",
           "type": "string",
           "const": "allow-models-list",
@@ -727,10 +739,10 @@
           "markdownDescription": "Denies the usage_summary command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-models-list`\n- `allow-models-set-key`",
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-models-list`\n- `allow-models-set-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-models-list`\n- `allow-models-set-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-models-list`\n- `allow-models-set-key`"
         }
       ]
     }

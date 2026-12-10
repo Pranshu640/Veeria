@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "usage_summary",
     "settings_get",
     "settings_update",
+    "log_recent",
     "models_list",
     "models_set_key",
 ];

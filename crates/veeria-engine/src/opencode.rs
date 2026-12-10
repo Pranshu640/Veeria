@@ -178,6 +178,33 @@ impl Isolation {
             .map(|e| e.path())
     }
 
+    /// New lines in OpenCode's log after `offset` (advances it). Lines are
+    /// returned whole; a partial last line waits for the next call.
+    pub fn read_log(&self, offset: &mut u64) -> Vec<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Some(path) = self.log_file() else { return vec![] };
+        let Ok(mut f) = std::fs::File::open(&path) else { return vec![] };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < *offset {
+            *offset = 0;
+        }
+        if len == *offset {
+            return vec![];
+        }
+        let mut buf = Vec::new();
+        if f.seek(SeekFrom::Start(*offset)).is_err()
+            || f.by_ref().take(1 << 20).read_to_end(&mut buf).is_err()
+        {
+            return vec![];
+        }
+        let Some(end) = buf.iter().rposition(|b| *b == b'\n') else { return vec![] };
+        *offset += end as u64 + 1;
+        String::from_utf8_lossy(&buf[..end])
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
     /// Current end of OpenCode's log, to read new lines from later.
     pub fn log_offset(&self) -> u64 {
         self.log_file()

@@ -48,6 +48,9 @@ async fn main() -> anyhow::Result<()> {
         "opened {} ({:?}), git init: {}",
         opened.project.name, opened.project.languages, opened.git_initialised
     );
+    for l in engine.log_recent(None) {
+        println!("  [output {:?}/{:?}] {}", l.source, l.level, &l.text[..l.text.len().min(140)]);
+    }
     let mut settings = opened.settings.clone();
     settings.model = model.clone();
     settings.check_command = Some("python3 -c 'from app.cart import cart_total; print(cart_total([{\"sku\": \"apple\", \"qty\": 2}]))'".into());

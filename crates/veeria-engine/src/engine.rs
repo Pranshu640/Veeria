@@ -42,7 +42,11 @@ struct Inner {
     /// Id lookups for persisting events, kept apart from `st` so `emit` never
     /// waits on the state or gate locks.
     persist: Mutex<Persist>,
+    /// Recent Output panel lines (not stored in veeria.db).
+    logs: Mutex<std::collections::VecDeque<LogLine>>,
 }
+
+const LOG_KEEP: usize = 1000;
 
 #[derive(Default)]
 struct Persist {
@@ -162,6 +166,7 @@ impl Engine {
             st: Mutex::new(st),
             store,
             persist: Mutex::new(Persist::default()),
+            logs: Mutex::new(Default::default()),
         }));
         let e = engine.clone();
         tokio::spawn(async move {
@@ -177,6 +182,56 @@ impl Engine {
             }
         });
         Ok(engine)
+    }
+
+    /// Adds a line to the Output panel.
+    fn log(&self, project_id: Option<&str>, source: LogSource, level: LogLevel, text: impl Into<String>) {
+        let line = LogLine {
+            project_id: project_id.map(String::from),
+            source,
+            level,
+            text: text.into(),
+            at: now_ms(),
+        };
+        {
+            let mut q = self.0.logs.lock().unwrap();
+            if q.len() >= LOG_KEEP {
+                q.pop_front();
+            }
+            q.push_back(line.clone());
+        }
+        self.emit(ServerEvent::LogAdded { line });
+    }
+
+    /// Output panel history, oldest first; all projects when none is named.
+    pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
+        self.0
+            .logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| project_id.is_none() || l.project_id.is_none() || l.project_id.as_deref() == project_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Copies OpenCode's log for this run into the Output panel until the run ends.
+    fn tail_sidecar_log(&self, project_id: &str, iso: &Arc<opencode::Isolation>) {
+        let weak = Arc::downgrade(iso);
+        let e = self.clone();
+        let pid = project_id.to_string();
+        tokio::spawn(async move {
+            let mut offset = 0u64;
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let Some(iso) = weak.upgrade() else { return };
+                for raw in iso.read_log(&mut offset) {
+                    if let Some((level, text)) = parse_opencode_log(&raw) {
+                        e.log(Some(&pid), LogSource::Opencode, level, text);
+                    }
+                }
+            }
+        });
     }
 
     /// Watches a project's files: keeps the call graph current for files not in
@@ -263,7 +318,8 @@ impl Engine {
                 ServerEvent::AgentStatus { .. }
                 | ServerEvent::UsageUpdated { .. }
                 | ServerEvent::SettingsChanged { .. }
-                | ServerEvent::FsChanged { .. } => return,
+                | ServerEvent::FsChanged { .. }
+                | ServerEvent::LogAdded { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -480,7 +536,13 @@ impl Engine {
             .join("opencode");
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
-        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        let (spawned, iso) = match self.start_sidecar(&pid, &bin, &root, &config_dir).await {
+            Ok(r) => r,
+            Err(err) => {
+                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, format!("OpenCode did not start: {err:#}"));
+                return Err(err);
+            }
+        };
         let client = spawned.client.clone();
         self.0.st.lock().unwrap().projects.insert(
             pid.clone(),
@@ -504,11 +566,19 @@ impl Engine {
     /// follows its event stream (reconnecting while it is alive).
     async fn start_sidecar(
         &self,
+        project_id: &str,
         bin: &Path,
         root: &Path,
         config_dir: &Path,
     ) -> Result<(opencode::Spawned, Arc<opencode::Isolation>)> {
         let iso = Arc::new(opencode::Isolation::new(&self.0.cfg.data_dir)?);
+        self.log(
+            Some(project_id),
+            LogSource::Engine,
+            LogLevel::Info,
+            format!("starting OpenCode {} for {} (sandbox {})", opencode::PINNED_VERSION, root.display(), iso.runtime.display()),
+        );
+        self.tail_sidecar_log(project_id, &iso);
         let auth = Value::Object(self.load_keys()).to_string();
         let spawned = opencode::spawn(
             bin,
@@ -573,7 +643,8 @@ impl Engine {
             .join("projects")
             .join(project_id)
             .join("opencode");
-        let (spawned, iso) = self.start_sidecar(&bin, &root, &config_dir).await?;
+        self.log(Some(project_id), LogSource::Engine, LogLevel::Info, "restarting OpenCode");
+        let (spawned, iso) = self.start_sidecar(project_id, &bin, &root, &config_dir).await?;
         let old = {
             let mut st = self.0.st.lock().unwrap();
             let thread_ids: Vec<Id> = st
@@ -2701,6 +2772,8 @@ impl Engine {
         // veeria aborts turns itself (watchdog, limits, cancel); the resulting
         // "Aborted" message error is not news for the person.
         tracing::info!(thread_id, msg, "agent error");
+        let pid_for_log = self.thread_project(thread_id).ok();
+        self.log(pid_for_log.as_deref(), LogSource::Engine, LogLevel::Warn, format!("thread {thread_id}: {msg}"));
         if msg.trim() == "Aborted" {
             return;
         }
@@ -2769,6 +2842,15 @@ impl Engine {
         } else {
             failed.clone()
         };
+        self.log(
+            Some(&pid),
+            LogSource::Engine,
+            LogLevel::Warn,
+            match &retry {
+                Some((m, _)) => format!("{provider} is limited for an hour; continuing on {m}"),
+                None => format!("{provider} is limited for an hour; no other model is available"),
+            },
+        );
         self.emit(ServerEvent::ProviderLimited {
             provider: provider.clone(),
             reset_at: now_ms() + 3_600_000,
@@ -2962,6 +3044,29 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// One OpenCode log line for the Output panel: drops debug noise and the
+/// timestamp/run fields (the panel has its own time).
+fn parse_opencode_log(raw: &str) -> Option<(LogLevel, String)> {
+    let level = if raw.contains("level=ERROR") {
+        LogLevel::Error
+    } else if raw.contains("level=WARN") {
+        LogLevel::Warn
+    } else if raw.contains("level=INFO") {
+        LogLevel::Info
+    } else if raw.contains("level=DEBUG") {
+        return None;
+    } else {
+        LogLevel::Info
+    };
+    let text = raw
+        .split(' ')
+        .filter(|f| !f.starts_with("timestamp=") && !f.starts_with("level=") && !f.starts_with("run="))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = text.strip_prefix("message=").unwrap_or(&text).trim().to_string();
+    (!text.is_empty()).then_some((level, text))
+}
+
 /// Overlays `top` onto `base`, object key by object key (arrays and scalars replace).
 fn merge_json(base: &mut Value, top: Value) {
     match (base, top) {
@@ -3038,6 +3143,15 @@ mod tests {
         std::fs::write(root.join(".veeria/settings.json"), "not json").unwrap();
         assert!(!e.settings_get(Some("proj_x")).unwrap().project.unwrap().answers_required);
         assert!(e.settings_update(Some("nope"), None, Some(ProjectSettings::default())).is_err());
+    }
+
+    #[test]
+    fn opencode_log_lines_for_the_output_panel() {
+        let (l, t) = parse_opencode_log(r#"timestamp=2026-12-09T23:21:26.019Z level=ERROR run=8c6d7418 message="stream error" providerID=opencode"#).unwrap();
+        assert_eq!(l, LogLevel::Error);
+        assert_eq!(t, r#""stream error" providerID=opencode"#);
+        assert_eq!(parse_opencode_log("timestamp=x level=INFO run=y message=init").unwrap().1, "init");
+        assert!(parse_opencode_log("timestamp=x level=DEBUG run=y message=bus").is_none());
     }
 
     #[test]

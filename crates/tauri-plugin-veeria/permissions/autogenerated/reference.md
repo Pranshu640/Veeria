@@ -38,6 +38,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-usage-summary`
 - `allow-settings-get`
 - `allow-settings-update`
+- `allow-log-recent`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -488,6 +489,32 @@ Enables the hunk_viewed command without any pre-configured scope.
 <td>
 
 Denies the hunk_viewed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-log-recent`
+
+</td>
+<td>
+
+Enables the log_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-log-recent`
+
+</td>
+<td>
+
+Denies the log_recent command without any pre-configured scope.
 
 </td>
 </tr>

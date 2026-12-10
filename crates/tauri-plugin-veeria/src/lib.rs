@@ -216,6 +216,11 @@ async fn settings_update(
 }
 
 #[tauri::command]
+async fn log_recent(engine: State<'_, Engine>, project_id: Option<String>) -> Res<Vec<LogLine>> {
+    Ok(engine.log_recent(project_id.as_deref()))
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -268,6 +273,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             usage_summary,
             settings_get,
             settings_update,
+            log_recent,
             models_list,
             models_set_key,
         ])
