@@ -2,6 +2,7 @@
 //! the agent and file writes live in the veeria core, reached through the veeria Tauri plugin.
 
 mod git;
+mod preview;
 mod pty;
 mod sample;
 
@@ -25,6 +26,8 @@ pub fn run() {
             git::git_log,
             git::git_branches,
             git::git_checkout,
+            preview::file_bytes,
+            preview::file_probe,
             sample::sample_create
         ])
         .run(tauri::generate_context!())
