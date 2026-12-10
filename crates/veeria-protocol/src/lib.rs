@@ -308,6 +308,35 @@ wire! {
         pub fallback_models: Vec<String>,
     }
 
+    /// One stop of a walkthrough: a function, method, component or route.
+    pub struct WalkStop {
+        /// Graph node id, `file::Qualified.name`.
+        pub id: Id,
+        pub file: String,
+        pub name: String,
+        pub kind: NodeKind,
+        pub lines: LineRange,
+        pub signature: String,
+        /// Depth in the call chain (the entry is 0).
+        pub depth: u32,
+        /// Ids of later stops this one calls.
+        pub calls: Vec<Id>,
+        /// lumi's short note; empty until the explain model answers.
+        pub note: String,
+    }
+
+    pub struct Walkthrough {
+        pub id: Id,
+        pub project_id: Id,
+        pub title: String,
+        /// What the person asked to walk through (name, node id or file).
+        pub entry: String,
+        pub stops: Vec<WalkStop>,
+        /// True once every stop has its note (or the explain model gave up).
+        pub notes_ready: bool,
+        pub created_at: u64,
+    }
+
     /// One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
     pub struct LogLine {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -561,6 +590,9 @@ pub enum ServerEvent {
     /// else). Project-relative paths; batched, .gitignore respected.
     #[serde(rename = "fs.changed")]
     FsChanged { project_id: Id, paths: Vec<String> },
+    /// A walkthrough was created or its notes arrived.
+    #[serde(rename = "walkthrough.updated")]
+    WalkthroughUpdated { walkthrough: Walkthrough },
     /// A line for the Output panel (not stored; `log_recent` returns the last ones).
     #[serde(rename = "log.line")]
     LogAdded { line: LogLine },
@@ -635,6 +667,11 @@ pub mod calls {
         pub struct FsCopy { pub from: String, pub to: String }
         /// The last lines kept in memory (up to 1000), oldest first.
         pub struct LogRecent { pub project_id: Option<Id> }
+        /// Builds a tour from a function/route name, a node id or a file path.
+        /// Returns at once; notes follow in `walkthrough.updated`.
+        pub struct WalkthroughCreate { pub project_id: Id, pub entry: String, pub title: Option<String> }
+        pub struct WalkthroughList { pub project_id: Id }
+        pub struct WalkthroughGet { pub walkthrough_id: Id }
         /// Either part may be sent alone. `project` needs `projectId`.
         pub struct SettingsUpdate {
             pub project_id: Option<Id>,

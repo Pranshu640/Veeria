@@ -285,7 +285,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 
@@ -380,3 +380,44 @@ export type UsageDay = { model: string, day: number, requests: number, };
 export type UsageInfo = { provider: string, model: string, free: boolean, privacy: Privacy, requestsToday: number, limitToday?: number, };
 
 export type UsageSummary = { days: number | null, };
+
+/**
+ * One stop of a walkthrough: a function, method, component or route.
+ */
+export type WalkStop = { 
+/**
+ * Graph node id, `file::Qualified.name`.
+ */
+id: string, file: string, name: string, kind: NodeKind, lines: LineRange, signature: string, 
+/**
+ * Depth in the call chain (the entry is 0).
+ */
+depth: number, 
+/**
+ * Ids of later stops this one calls.
+ */
+calls: Array<string>, 
+/**
+ * lumi's short note; empty until the explain model answers.
+ */
+note: string, };
+
+export type Walkthrough = { id: string, projectId: string, title: string, 
+/**
+ * What the person asked to walk through (name, node id or file).
+ */
+entry: string, stops: Array<WalkStop>, 
+/**
+ * True once every stop has its note (or the explain model gave up).
+ */
+notesReady: boolean, createdAt: number, };
+
+/**
+ * Builds a tour from a function/route name, a node id or a file path.
+ * Returns at once; notes follow in `walkthrough.updated`.
+ */
+export type WalkthroughCreate = { projectId: string, entry: string, title: string | null, };
+
+export type WalkthroughGet = { walkthroughId: string, };
+
+export type WalkthroughList = { projectId: string, };

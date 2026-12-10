@@ -39,6 +39,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-settings-get`
 - `allow-settings-update`
 - `allow-log-recent`
+- `allow-walkthrough-create`
+- `allow-walkthrough-list`
+- `allow-walkthrough-get`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -1009,6 +1012,84 @@ Enables the usage_summary command without any pre-configured scope.
 <td>
 
 Denies the usage_summary command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-create`
+
+</td>
+<td>
+
+Enables the walkthrough_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-create`
+
+</td>
+<td>
+
+Denies the walkthrough_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-get`
+
+</td>
+<td>
+
+Enables the walkthrough_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-get`
+
+</td>
+<td>
+
+Denies the walkthrough_get command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-walkthrough-list`
+
+</td>
+<td>
+
+Enables the walkthrough_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-walkthrough-list`
+
+</td>
+<td>
+
+Denies the walkthrough_list command without any pre-configured scope.
 
 </td>
 </tr>

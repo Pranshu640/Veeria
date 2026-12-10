@@ -93,6 +93,8 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | threads_list | projectId | ThreadSummary[] (most recently active first) |
 | thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
 | usage_summary | days? (30) | UsageDay[] |
+| walkthrough_create | projectId, entry (function/route name, node id or file), title? | Walkthrough (stops in call order; notes follow in `walkthrough.updated`) |
+| walkthrough_list / walkthrough_get | projectId / walkthroughId | Walkthrough[] (newest first) / Walkthrough |
 | log_recent | projectId? | LogLine[] (last 1000 Output panel lines, oldest first) |
 | settings_get | projectId? | SettingsSnapshot {app, project? (effective), projectSource?, fileKeys} |
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
@@ -109,7 +111,7 @@ arrive as hints instead of `step.proposed`), `coach.feedback`,
 anything, batched over 150 ms, .gitignore respected; the call graph updates for
 files not in review), `log.line` {line: LogLine} (Output panel: the core's notes on
 OpenCode starts, restarts, limits and agent errors, plus OpenCode's own run log
-without debug noise; kept in memory only).
+without debug noise; kept in memory only), `walkthrough.updated` {walkthrough}.
 
 Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's

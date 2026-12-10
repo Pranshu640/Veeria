@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS tier_corrections (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
 "#,
+    // v2, 2026-12-10: walkthroughs (VEE-029)
+    r#"
+CREATE TABLE walkthroughs (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX walkthroughs_project ON walkthroughs(project_id, created_at);
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -385,6 +391,34 @@ impl Store {
         })
     }
 
+    pub fn save_walkthrough(&self, w: &Walkthrough) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO walkthroughs(id, project_id, body, created_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET body = ?3",
+                params![w.id, w.project_id, j(w), w.created_at as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn walkthrough(&self, id: &str) -> Result<Option<Walkthrough>> {
+        let s: Option<String> = self.with(|db| {
+            db.query_row("SELECT body FROM walkthroughs WHERE id = ?1", params![id], |r| r.get(0)).optional()
+        })?;
+        Ok(s.and_then(|s| uj(&s)))
+    }
+
+    /// Newest first.
+    pub fn walkthroughs(&self, project_id: &str) -> Result<Vec<Walkthrough>> {
+        let rows: Vec<String> = self.with(|db| {
+            let mut st = db.prepare("SELECT body FROM walkthroughs WHERE project_id = ?1 ORDER BY created_at DESC")?;
+            let rows = st.query_map(params![project_id], |r| r.get(0))?;
+            rows.collect()
+        })?;
+        Ok(rows.iter().filter_map(|s| uj(s)).collect())
+    }
+
     /// Requests per model per day since `from_day` (days since the Unix epoch).
     pub fn usage_since(&self, from_day: u64) -> Result<Vec<UsageDay>> {
         self.with(|db| {
@@ -502,6 +536,11 @@ mod tests {
         assert_eq!(s.bump_usage("m", 1).unwrap(), 1);
         assert_eq!(s.bump_usage("m", 1).unwrap(), 2);
         assert_eq!(s.usage_since(0).unwrap()[0].requests, 2);
+        let w = Walkthrough { id: "wt_1".into(), project_id: "proj_1".into(), title: "t".into(), entry: "f".into(), stops: vec![], notes_ready: false, created_at: 9 };
+        s.save_walkthrough(&w).unwrap();
+        s.save_walkthrough(&Walkthrough { notes_ready: true, ..w.clone() }).unwrap();
+        assert!(s.walkthrough("wt_1").unwrap().unwrap().notes_ready);
+        assert_eq!(s.walkthroughs("proj_1").unwrap().len(), 1);
     }
 
     #[test]

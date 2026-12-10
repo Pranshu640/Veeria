@@ -739,10 +739,46 @@
           "markdownDescription": "Denies the usage_summary command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-models-list`\n- `allow-models-set-key`",
+          "description": "Enables the walkthrough_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-create",
+          "markdownDescription": "Enables the walkthrough_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-create",
+          "markdownDescription": "Denies the walkthrough_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the walkthrough_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-get",
+          "markdownDescription": "Enables the walkthrough_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-get",
+          "markdownDescription": "Denies the walkthrough_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the walkthrough_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-list",
+          "markdownDescription": "Enables the walkthrough_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-list",
+          "markdownDescription": "Denies the walkthrough_list command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-models-list`\n- `allow-models-set-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-models-list`\n- `allow-models-set-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-models-list`\n- `allow-models-set-key`"
         }
       ]
     }

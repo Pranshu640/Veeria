@@ -38,6 +38,9 @@ permissions = [
   "allow-settings-get",
   "allow-settings-update",
   "allow-log-recent",
+  "allow-walkthrough-create",
+  "allow-walkthrough-list",
+  "allow-walkthrough-get",
   "allow-models-list",
   "allow-models-set-key",
 ]

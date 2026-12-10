@@ -35,6 +35,9 @@ const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_update",
     "log_recent",
+    "walkthrough_create",
+    "walkthrough_list",
+    "walkthrough_get",
     "models_list",
     "models_set_key",
 ];

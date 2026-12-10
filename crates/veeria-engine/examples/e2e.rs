@@ -310,5 +310,25 @@ async fn main() -> anyhow::Result<()> {
         engine2.search_text(&opened.project.id, "apply_discount", false, false, None)?
     };
     println!("search apply_discount: {} hits", hits.hits.len());
+
+    // Walkthrough of the finished feature, with lumi's notes.
+    let mut rx2 = engine2.subscribe();
+    let wt = engine2.walkthrough_create(&opened.project.id, "cart_total", None)?;
+    println!("walkthrough \"{}\": {:?}", wt.title, wt.stops.iter().map(|s| (&s.name, s.depth)).collect::<Vec<_>>());
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    while std::time::Instant::now() < deadline {
+        if let Ok(Ok(ServerEvent::WalkthroughUpdated { walkthrough })) =
+            tokio::time::timeout(Duration::from_secs(5), rx2.recv()).await
+        {
+            if walkthrough.notes_ready {
+                for s in &walkthrough.stops {
+                    println!("  stop {}: {}", s.name, s.note);
+                }
+                break;
+            }
+        }
+    }
+    println!("saved walkthroughs: {}", engine2.walkthrough_list(&opened.project.id)?.len());
+    engine2.shutdown().await;
     Ok(())
 }

@@ -203,6 +203,121 @@ impl Engine {
         self.emit(ServerEvent::LogAdded { line });
     }
 
+    // ---------------------------------------------------------------- walkthroughs
+
+    /// Builds a tour over the call graph and saves it; lumi's notes are added in
+    /// the background and arrive as `walkthrough.updated`.
+    pub fn walkthrough_create(
+        &self,
+        project_id: &str,
+        entry: &str,
+        title: Option<String>,
+    ) -> Result<Walkthrough> {
+        let g = self.gate(project_id)?;
+        let stops = {
+            let mut gg = g.lock().unwrap();
+            gg.index.refresh();
+            graph::walk::path(&gg.index, entry)
+        };
+        if stops.is_empty() {
+            bail!("nothing to walk through for \"{entry}\": name a function, a route or a file in this project");
+        }
+        let texts: Vec<String> = stops.iter().map(|s| s.symbol.text.clone()).collect();
+        let w = Walkthrough {
+            id: new_id("wt"),
+            project_id: project_id.into(),
+            title: title.unwrap_or_else(|| format!("How {} works", stops[0].symbol.short)),
+            entry: entry.into(),
+            stops: stops
+                .into_iter()
+                .map(|s| WalkStop {
+                    id: s.id,
+                    file: s.file,
+                    name: s.symbol.qualified.clone(),
+                    kind: s.symbol.kind,
+                    lines: LineRange { start: s.symbol.start_line, end: s.symbol.end_line },
+                    signature: s.symbol.signature.clone(),
+                    depth: s.depth,
+                    calls: s.calls,
+                    note: String::new(),
+                })
+                .collect(),
+            notes_ready: false,
+            created_at: now_ms(),
+        };
+        self.0.store.save_walkthrough(&w)?;
+        self.emit(ServerEvent::WalkthroughUpdated { walkthrough: w.clone() });
+        let e = self.clone();
+        let mut wt = w.clone();
+        tokio::spawn(async move {
+            match e.walkthrough_notes(&wt, &texts).await {
+                Ok(notes) => {
+                    for s in wt.stops.iter_mut() {
+                        if let Some(n) = notes.get(&s.id) {
+                            s.note = n.clone();
+                        }
+                    }
+                }
+                Err(err) => e.log(
+                    Some(&wt.project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("walkthrough notes: {err:#}"),
+                ),
+            }
+            wt.notes_ready = true;
+            let _ = e.0.store.save_walkthrough(&wt);
+            e.emit(ServerEvent::WalkthroughUpdated { walkthrough: wt });
+        });
+        Ok(w)
+    }
+
+    async fn walkthrough_notes(
+        &self,
+        w: &Walkthrough,
+        texts: &[String],
+    ) -> Result<HashMap<Id, String>> {
+        const PER_STOP_LINES: usize = 60;
+        let mut body = String::new();
+        for (s, t) in w.stops.iter().zip(texts) {
+            let code: Vec<&str> = t.lines().take(PER_STOP_LINES).collect();
+            let cut = if t.lines().count() > PER_STOP_LINES { "\n    ... (cut)" } else { "" };
+            body.push_str(&format!(
+                "id: {}\nfile: {} lines {}-{}\ncalls next: {}\n```\n{}{}\n```\n\n",
+                s.id,
+                s.file,
+                s.lines.start,
+                s.lines.end,
+                if s.calls.is_empty() { "nothing in this tour".to_string() } else { s.calls.join(", ") },
+                code.join("\n"),
+                cut
+            ));
+        }
+        let prompt = format!(
+            "You are lumi, guiding a developer through code they need to understand. Below are the stops of a walkthrough, in the order the code runs. For each stop write a note of one to three short sentences: why this function exists in the flow first, then what it does, and what to watch for (edge cases, side effects, data it touches). Plain words, no hype, no emoji, no exclamation marks. Do not restate the code line by line.\n\n{body}Reply with JSON only: [{{\"id\": \"...\", \"note\": \"...\"}}]"
+        );
+        let answer = self.oneshot(&w.project_id, &prompt).await?;
+        let Some(Value::Array(items)) = extract_json(&answer) else {
+            bail!("the explain model did not return notes");
+        };
+        Ok(items
+            .iter()
+            .filter_map(|i| Some((i["id"].as_str()?.to_string(), i["note"].as_str()?.trim().to_string())))
+            .collect())
+    }
+
+    /// Saved walkthroughs for Learn, newest first.
+    pub fn walkthrough_list(&self, project_id: &str) -> Result<Vec<Walkthrough>> {
+        self.0.store.walkthroughs(project_id)
+    }
+
+    pub fn walkthrough_get(&self, walkthrough_id: &str) -> Result<Walkthrough> {
+        self.0
+            .store
+            .walkthrough(walkthrough_id)?
+            .ok_or_else(|| anyhow!("unknown walkthrough {walkthrough_id}"))
+    }
+
     /// Output panel history, oldest first; all projects when none is named.
     pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
         self.0
@@ -319,7 +434,8 @@ impl Engine {
                 | ServerEvent::UsageUpdated { .. }
                 | ServerEvent::SettingsChanged { .. }
                 | ServerEvent::FsChanged { .. }
-                | ServerEvent::LogAdded { .. } => return,
+                | ServerEvent::LogAdded { .. }
+                | ServerEvent::WalkthroughUpdated { .. } => return,
                 ServerEvent::ThreadUpdated { thread } => {
                     p.thread_project.insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {

@@ -221,6 +221,26 @@ async fn log_recent(engine: State<'_, Engine>, project_id: Option<String>) -> Re
 }
 
 #[tauri::command]
+async fn walkthrough_create(
+    engine: State<'_, Engine>,
+    project_id: String,
+    entry: String,
+    title: Option<String>,
+) -> Res<Walkthrough> {
+    engine.walkthrough_create(&project_id, &entry, title).map_err(e)
+}
+
+#[tauri::command]
+async fn walkthrough_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<Walkthrough>> {
+    engine.walkthrough_list(&project_id).map_err(e)
+}
+
+#[tauri::command]
+async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> Res<Walkthrough> {
+    engine.walkthrough_get(&walkthrough_id).map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -274,6 +294,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             settings_get,
             settings_update,
             log_recent,
+            walkthrough_create,
+            walkthrough_list,
+            walkthrough_get,
             models_list,
             models_set_key,
         ])
