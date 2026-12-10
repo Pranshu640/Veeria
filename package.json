@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @veeria/desktop dev",
     "build": "pnpm --filter @veeria/desktop build",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "check": "node scripts/check.mjs"
   }
 }
