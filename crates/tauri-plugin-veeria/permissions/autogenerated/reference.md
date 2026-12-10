@@ -27,6 +27,13 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-fs-read`
 - `allow-fs-list`
 - `allow-fs-write`
+- `allow-fs-create`
+- `allow-fs-rename`
+- `allow-fs-delete`
+- `allow-search-text`
+- `allow-threads-list`
+- `allow-thread-load`
+- `allow-projects-recent`
 - `allow-models-list`
 - `allow-models-set-key`
 
@@ -146,6 +153,58 @@ Denies the coach_submit command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-fs-create`
+
+</td>
+<td>
+
+Enables the fs_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-create`
+
+</td>
+<td>
+
+Denies the fs_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-delete`
+
+</td>
+<td>
+
+Enables the fs_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-delete`
+
+</td>
+<td>
+
+Denies the fs_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-fs-list`
 
 </td>
@@ -191,6 +250,32 @@ Enables the fs_read command without any pre-configured scope.
 <td>
 
 Denies the fs_read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-rename`
+
+</td>
+<td>
+
+Enables the fs_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-rename`
+
+</td>
+<td>
+
+Denies the fs_rename command without any pre-configured scope.
 
 </td>
 </tr>
@@ -536,6 +621,32 @@ Denies the project_settings_update command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-projects-recent`
+
+</td>
+<td>
+
+Enables the projects_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-projects-recent`
+
+</td>
+<td>
+
+Denies the projects_recent command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-questions-answer`
 
 </td>
@@ -555,6 +666,32 @@ Enables the questions_answer command without any pre-configured scope.
 <td>
 
 Denies the questions_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-search-text`
+
+</td>
+<td>
+
+Enables the search_text command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-search-text`
+
+</td>
+<td>
+
+Denies the search_text command without any pre-configured scope.
 
 </td>
 </tr>
@@ -666,6 +803,32 @@ Denies the thread_create command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-thread-load`
+
+</td>
+<td>
+
+Enables the thread_load command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-load`
+
+</td>
+<td>
+
+Denies the thread_load command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-thread-send`
 
 </td>
@@ -685,6 +848,32 @@ Enables the thread_send command without any pre-configured scope.
 <td>
 
 Denies the thread_send command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-threads-list`
+
+</td>
+<td>
+
+Enables the threads_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-threads-list`
+
+</td>
+<td>
+
+Denies the threads_list command without any pre-configured scope.
 
 </td>
 </tr>

@@ -8,6 +8,7 @@ import { SearchPanel } from '../search/SearchPanel';
 import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
 import { useGit } from '../git/git';
+import { HistoryPanel } from '../history/HistoryPanel';
 import { LearnPanel } from '../learn/LearnPanel';
 import { useProblemCounts } from '../terminal/BottomViews';
 import { runCommand, shortcutOf } from '../commands/registry';
@@ -61,6 +62,7 @@ const ACTS: [Panel, IconName, string][] = [
   ['search', 'search', 'Search'],
   ['changes', 'changes', 'Changes'],
   ['flow', 'flow', 'Flow view'],
+  ['history', 'history', 'History'],
   ['learn', 'learn', 'Learn'],
   ['models', 'models', 'Models'],
 ];
@@ -94,7 +96,7 @@ export function SidePanel() {
   const panel = useStore((s) => s.panel);
   return (
     <aside className="vx-side">
-      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : panel === 'learn' ? <LearnPanel /> : <Placeholder panel={panel} />}
+      {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : panel === 'learn' ? <LearnPanel /> : panel === 'history' ? <HistoryPanel /> : <Placeholder panel={panel} />}
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import type { ClientCalls, Hunk, ServerEvent, Step } from '@veeria/contracts';
+import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
@@ -15,6 +15,28 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   const befores = new Map<string, string>();
   let stage: 'idle' | 'clarifying' | 'planned' | 'running' | 'done' = 'idle';
   const T = 't1';
+  // History: the live demo thread plus two canned past ones.
+  const HOUR = 3600000;
+  const now = Date.now();
+  let current = { id: T, title: 'New thread', createdAt: now, updatedAt: now };
+  let made = 1;
+  const PAST: ThreadFeed[] = [
+    {
+      thread: { id: 'past-1', projectId: 'demo', title: 'Validate task titles on create', mode: 'review', status: 'done', createdAt: now - 26 * HOUR, updatedAt: now - 25 * HOUR },
+      items: [
+        { kind: 'message', role: 'user', text: 'Reject empty task titles when a task is created', at: now - 26 * HOUR },
+        { kind: 'event', at: now - 26 * HOUR + 1000, event: { type: 'agent.tool', threadId: 'past-1', activity: { id: 'x1', label: 'Reading src/controllers/taskController.ts', state: 'done' } } },
+        { kind: 'message', role: 'assistant', text: 'createTask now trims the title and answers 400 with "Title is required" when nothing is left. One routine step in taskController.ts; you confirmed it.', at: now - 25 * HOUR },
+      ],
+    },
+    {
+      thread: { id: 'past-2', projectId: 'demo', title: 'Why does the task list sort by id?', mode: 'review', status: 'idle', createdAt: now - 5 * 24 * HOUR, updatedAt: now - 5 * 24 * HOUR },
+      items: [
+        { kind: 'message', role: 'user', text: 'Why does the task list sort by id?', at: now - 5 * 24 * HOUR },
+        { kind: 'message', role: 'assistant', text: 'listTasks reads the in-memory array in insertion order, and ids are increasing numbers, so the order looks like it is by id. Nothing sorts on purpose.', at: now - 5 * 24 * HOUR + 4000 },
+      ],
+    },
+  ];
 
   const status = (s: 'working' | 'awaiting-you' | 'idle' | 'done', mood: 'awake' | 'look' | 'happy' | 'sleep', line: string) =>
     emit({ type: 'agent.status', threadId: T, status: s, mood, line });
@@ -117,8 +139,30 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         emit({ type: 'questions.graded', setId: QS.id, feedback, cleared });
         return feedback;
       }
+      case 'thread_create': {
+        made += 1;
+        current = { id: `t${made}`, title: 'New thread', createdAt: Date.now(), updatedAt: Date.now() };
+        stage = 'idle';
+        cleared = false;
+        Object.assign(plan, structuredClone(PLAN));
+        hunks.clear();
+        befores.clear();
+        return { id: current.id };
+      }
+      case 'threads_list': {
+        const live: ThreadSummary = { ...current, projectId: 'demo', mode: 'review', status: stage === 'done' ? 'done' : stage === 'idle' ? 'idle' : 'awaiting-you' };
+        return [live, ...PAST.map((p) => p.thread)];
+      }
+      case 'thread_load': {
+        const { threadId } = args as ClientCalls['thread_load'];
+        const p = PAST.find((x) => x.thread.id === threadId);
+        if (!p) throw new Error('This demo only keeps the canned threads');
+        return p;
+      }
       case 'thread_send': {
         const { text } = args as ClientCalls['thread_send'];
+        if (current.title === 'New thread') current.title = text.split('\n')[0].slice(0, 60);
+        current.updatedAt = Date.now();
         if (stage === 'done' && required() && !cleared) throw new Error("Answers required is on: answer lumi's questions first");
         if (stage === 'idle') {
           stage = 'clarifying';

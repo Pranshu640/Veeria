@@ -309,6 +309,57 @@ wire! {
         pub dir: bool,
     }
 
+    /// A thread with timestamps, for the thread list.
+    pub struct ThreadSummary {
+        #[serde(flatten)]
+        #[ts(flatten)]
+        pub thread: Thread,
+        pub created_at: u64,
+        pub updated_at: u64,
+    }
+
+    /// Requests made to one model on one day (days since the Unix epoch, UTC).
+    pub struct UsageDay {
+        pub model: String,
+        pub day: u64,
+        pub requests: u32,
+    }
+
+    /// A recently opened project, for Home.
+    pub struct ProjectSummary {
+        pub id: Id,
+        pub name: String,
+        pub root_path: String,
+        pub opened_at: u64,
+        /// False when the folder no longer exists.
+        pub exists: bool,
+    }
+
+    /// Everything needed to rebuild a thread's panel: replay `items` in order.
+    pub struct ThreadFeed {
+        pub thread: ThreadSummary,
+        pub items: Vec<FeedItem>,
+        /// The thread's latest plan as it stands now (decisions included).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub plan: Option<Plan>,
+    }
+
+    pub struct SearchHit {
+        /// Project-relative path.
+        pub path: String,
+        /// 1-based line and column.
+        pub line: u32,
+        pub col: u32,
+        pub text: String,
+    }
+
+    pub struct SearchResult {
+        pub hits: Vec<SearchHit>,
+        /// True when the hit cap was reached.
+        pub truncated: bool,
+    }
+
     pub struct ProjectOpened {
         pub project: Project,
         pub settings: ProjectSettings,
@@ -346,6 +397,15 @@ impl Default for ProjectSettings {
             fallback_models: default_fallbacks(),
         }
     }
+}
+
+/// One entry of a stored thread: a chat message, or an event to replay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "veeria.ts")]
+pub enum FeedItem {
+    Message { role: String, text: String, at: u64 },
+    Event { at: u64, event: ServerEvent },
 }
 
 /// Events pushed from the core to the UI over the Tauri event `veeria://event`.
@@ -470,6 +530,21 @@ pub mod calls {
         pub struct FsList { pub path: String }
         /// Save the person's own edit between steps (refused while that file has a step in review).
         pub struct FsWrite { pub path: String, pub text: String }
+        pub struct FsCreate { pub path: String, pub dir: bool }
+        pub struct FsRename { pub from: String, pub to: String }
+        pub struct FsDelete { pub path: String }
+        pub struct SearchText {
+            pub project_id: Id,
+            pub query: String,
+            pub regex: Option<bool>,
+            pub case_sensitive: Option<bool>,
+            /// Only files matching this glob, e.g. "*.ts" or "src/**".
+            pub glob: Option<String>,
+        }
+        pub struct ThreadsList { pub project_id: Id }
+        pub struct ThreadLoad { pub thread_id: Id }
+        pub struct ProjectsRecent {}
+        pub struct UsageSummary { pub days: Option<u32> }
     }
 }
 

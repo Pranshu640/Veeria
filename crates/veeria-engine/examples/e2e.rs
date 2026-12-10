@@ -14,6 +14,9 @@ use veeria_engine::{Engine, EngineConfig};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::var("RUST_LOG").is_ok() {
+        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let model = args
         .iter()
@@ -23,7 +26,8 @@ async fn main() -> anyhow::Result<()> {
     let reject_one = args.iter().any(|a| a == "--reject-one");
     let coach = args.iter().any(|a| a == "--coach");
 
-    let dir = tempfile::tempdir()?;
+    let mut dir = tempfile::tempdir()?;
+    dir.disable_cleanup(std::env::var_os("VEERIA_KEEP_OPENCODE_RUNTIME").is_some());
     let root = dir.path().join("shop");
     std::fs::create_dir_all(root.join("app"))?;
     std::fs::write(
@@ -91,6 +95,10 @@ async fn main() -> anyhow::Result<()> {
                 anyhow::bail!("no event for 240 s (session dumped to /tmp/veeria-e2e-session.json)")
             }
         };
+        if std::env::var("VEERIA_E2E_VERBOSE").is_ok() {
+            let j = serde_json::to_string(&ev).unwrap_or_default();
+            eprintln!("[{:>4.0}s] {}", started.elapsed().as_secs_f32(), &j[..j.len().min(160)]);
+        }
         match ev {
             ServerEvent::AgentDelta { text: t, done, .. } => {
                 text.push_str(&t);
@@ -270,5 +278,34 @@ async fn main() -> anyhow::Result<()> {
         .output()?;
     println!("checkpoints:\n{}", String::from_utf8_lossy(&out.stdout));
     println!("took {:.0} s", started.elapsed().as_secs_f32());
+
+    // veeria owns the history: OpenCode's run dirs are gone after the engine stops,
+    // and a fresh engine on the same data dir can redraw the thread.
+    let data = dir.path().join("data");
+    drop(rx);
+    engine.shutdown().await;
+    drop(engine);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let leftovers: Vec<_> = std::fs::read_dir(data.join("runtime"))
+        .map(|r| r.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    println!("opencode run dirs left after stop: {leftovers:?}");
+    let engine2 = Engine::start(EngineConfig { data_dir: data, opencode_bin: None }).await?;
+    let recent = engine2.projects_recent()?;
+    println!("recent projects: {:?}", recent.iter().map(|p| &p.name).collect::<Vec<_>>());
+    let threads = engine2.threads_list(&opened.project.id)?;
+    println!("threads: {:?}", threads.iter().map(|t| (&t.thread.title, t.thread.status)).collect::<Vec<_>>());
+    let feed = engine2.thread_load(&thread.id)?;
+    let msgs = feed.items.iter().filter(|i| matches!(i, FeedItem::Message { .. })).count();
+    println!(
+        "reloaded feed: {} items ({msgs} messages), plan: {:?}",
+        feed.items.len(),
+        feed.plan.as_ref().map(|p| (p.status, p.steps.len()))
+    );
+    let hits = {
+        engine2.open_project(root.to_str().unwrap()).await?;
+        engine2.search_text(&opened.project.id, "apply_discount", false, false, None)?
+    };
+    println!("search apply_discount: {} hits", hits.hits.len());
     Ok(())
 }

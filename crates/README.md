@@ -40,7 +40,7 @@ what was accepted, rejected (with reasons) or rewritten.
 - Every plan step names exactly one file inside the project.
 - Steps run in order; a proposal for another step or another file is refused with an explanation the agent can act on.
 - Changes become hunks grouped by function (a new file is split into one card per function).
-- Tiers: **mechanical** only when a tool proves it (whitespace/formatting, import order; Python indentation counts as code) and is applied automatically; **routine** and **risky** are the agent's call per `assets/risk-guidelines.md` (v1), plus raise-only checks: no annotation, risky path from settings, "review everything", removing a function other files call, and patterns for the guideline rules. Nothing lowers a tier. Raises are logged to `tier-corrections.jsonl` to tune the guidelines.
+- Tiers: **mechanical** only when a tool proves it (whitespace/formatting, import order; Python indentation counts as code) and is applied automatically; **routine** and **risky** are the agent's call per `assets/risk-guidelines.md` (v1), plus raise-only checks: no annotation, risky path from settings, "review everything", removing a function other files call, and patterns for the guideline rules. Nothing lowers a tier. Raises are logged to the `tier_corrections` table in veeria.db to tune the guidelines.
 - Risky hunks cannot be confirmed as a group. `step_apply` refuses while anything is pending, and refuses (marks stale) if the file changed on disk meanwhile.
 - After each step: tree-sitter syntax check, the project's check command if set, and a checkpoint under `refs/veeria/checkpoints/` (the person's index and branches are untouched). A failed check adds a fix step for the same file.
 - "Answers required" (project setting, off by default): new messages are refused until the comprehension questions are answered (correctly, or twice).
@@ -83,8 +83,17 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | checkpoint_rewind | stepId | restored file paths |
 | graph_get | scope (step, plan, symbol), id | GraphDelta (symbol id: `file::Qualified.name`) |
 | fs_read / fs_list | path | string / FsEntry[] |
+| fs_write | path, text | – (refused while that file is in review) |
+| fs_create | path, dir? | – (refuses to replace anything) |
+| fs_rename | from, to | – (refused while a step touching either path is in review) |
+| fs_delete | path | – (file or folder; same gate) |
+| search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
+| projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
+| threads_list | projectId | ThreadSummary[] (most recently active first) |
+| thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
+| usage_summary | days? (30) | UsageDay[] |
 | models_list | projectId | ModelInfo[] |
-| models_set_key | projectId, provider, key | – |
+| models_set_key | projectId, provider, key | – (saved by veeria; OpenCode restarts with it when no turn is running) |
 
 Events on `veeria://event`: `thread.updated`, `agent.delta` (`done: true` ends a
 turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
@@ -97,17 +106,71 @@ arrive as hints instead of `step.proposed`), `coach.feedback`,
 
 Zero setup: OpenCode's free models (`opencode/big-pickle` plans and proposes,
 `opencode/deepseek-v4.1-flash-free` explains and grades). On a rate limit or an
-unavailable model the thread retries on the next free model and emits
-`provider.limited`. `models_set_key` adds OpenRouter or Groq keys through
-OpenCode's auth store.
+unavailable model the thread continues on the next free model in a fresh
+OpenCode session (context rebuilt from veeria.db) and emits `provider.limited`.
+`models_set_key` saves OpenRouter or Groq keys in veeria's `keys.json` (owner-only
+permissions; the keychain comes with VEE-034) and hands them to OpenCode at start
+through `OPENCODE_AUTH_CONTENT`. OpenCode's own auth store is never written.
 
 OpenCode's anonymous free tier is one shared budget. When it runs out, OpenCode
 answers "Free usage limit reached" and retries quietly, which looks like a hung
-turn. veeria catches this three ways (a `retry` status with a limit message, the
-error itself, and a 90 s stall watchdog), skips every other `opencode/*` model,
+turn. veeria catches this four ways (a `retry` status with a limit message, the
+error itself, the stream error in OpenCode's own run log, and a 90 s stall
+watchdog; after a stall the OpenCode process is restarted, because a turn
+cancelled before it streams leaves that process cancelling every later turn), skips every other `opencode/*` model,
 and continues on `fallback_models` (OpenRouter free models by default; used only
 once an OpenRouter key is set). In testing from one IP the cap tripped after
 roughly 40 agent requests within an hour.
+
+## Storage: veeria.db
+
+Everything a person expects to find again is in one SQLite file that veeria owns:
+`<app data dir>/engine/veeria.db` (macOS: `~/Library/Application Support/<app id>/engine/`,
+Linux: `$XDG_DATA_HOME/<app id>/engine/`). Nothing is written into the person's repo
+except opt-in `.veeria/guidelines.md` (an old `.veeria/settings.json` is imported once).
+
+| Table | What |
+| --- | --- |
+| schema_migrations | applied migration versions (forward only, `store::MIGRATIONS`) |
+| projects | id, root path, name, settings JSON, last opened |
+| threads | thread, mode, status, created/updated |
+| messages | the person's messages and lumi's finished replies (role, text, model) |
+| plans | latest plan JSON per plan id, decisions included |
+| proposals | per step: before, after, hunks with every decision |
+| checkpoints | per step: git refs before/after (the file contents live under `refs/veeria/checkpoints` in the project's own repo) |
+| question_sets | comprehension questions, attempts, cleared |
+| events | every `veeria://event` except streaming deltas, status pings and usage ticks, per thread, for replay |
+| usage | requests per model per day |
+| tier_corrections | raised tiers and rejected routine hunks, for tuning the guidelines |
+
+WAL mode, `synchronous=NORMAL`. A file written by a newer veeria is refused rather
+than guessed at. Old `events.jsonl` / `tier-corrections.jsonl` files are imported
+once and renamed `*.imported`. Provider keys are **not** in the database.
+
+Backup: copy `veeria.db` (and `veeria.db-wal` if veeria is running) plus `keys.json`.
+Reset: quit veeria and delete the `engine/` folder; projects and their git
+checkpoints are untouched.
+
+## OpenCode stores nothing
+
+veeria runs OpenCode as inference only. Each sidecar gets a throwaway
+`engine/runtime/<pid>-<rand>/` with its own `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+`XDG_CONFIG_HOME` and `TMPDIR`, so OpenCode's session database, snapshots, logs,
+`auth.json` and global config all land there and are deleted when the sidecar stops
+(`Engine::shutdown`, called on app exit) or, after a crash, on the next start.
+Also set: `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE`,
+`OPENCODE_DISABLE_EXTERNAL_SKILLS`, `OPENCODE_DISABLE_AUTOUPDATE`; `OPENCODE_CONFIG`
+and `OPENCODE_CONFIG_CONTENT` are cleared so the person's own OpenCode setup never
+leaks in. Kept between runs, inside veeria's data dir only: the package cache
+(`engine/cache/opencode`, OpenCode's bun/npm downloads, no user content) and the
+generated per-project config dir with its installed `@opencode-ai/plugin`.
+
+Audit of what OpenCode 1.19.6 writes (verified on Linux by pointing the XDG vars at
+a temp dir): `XDG_DATA_HOME/opencode/{opencode.db, log/, snapshot/, repos/, auth.json}`,
+`XDG_CONFIG_HOME/opencode/{opencode.jsonc, package.json, node_modules}`,
+`XDG_CACHE_HOME/opencode/bin`, and the npm cache (`npm_config_cache`). macOS uses
+the same XDG variables when they are set. Threads survive restarts because veeria
+rebuilds context from veeria.db into the first prompt of a fresh session.
 
 ## Running it
 

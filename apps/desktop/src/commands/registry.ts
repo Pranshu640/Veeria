@@ -88,6 +88,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.search', title: 'Search', category: 'View', icon: 'search', menu: 'view', when: hasProject, run: () => st().setPanel('search') },
   { id: 'view.scm', title: 'Source control', category: 'Git', keys: ['ctrl+shift+g'], icon: 'branch', hint: 'commit, branches', menu: 'view', when: hasProject, run: () => st().setPanel('changes') },
   { id: 'view.flow', title: 'Flow view', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open(FLOW_TAB) },
+  { id: 'view.history', title: 'Thread history', category: 'View', keys: ['mod+shift+y'], icon: 'history', hint: 'past threads', menu: 'view', when: hasProject, run: () => st().setPanel('history') },
   { id: 'view.learn', title: 'Learn', category: 'View', icon: 'learn', menu: 'view', when: hasProject, run: () => st().setPanel('learn') },
   { id: 'view.codeMap', title: 'Code map', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open('veeria://learn') },
   { id: 'view.models', title: 'Models', category: 'View', icon: 'models', menu: 'view', when: hasProject, run: () => st().setPanel('models') },
@@ -121,6 +122,7 @@ export const COMMANDS: Command[] = [
   ...tabJumps,
 
   // lumi
+  { id: 'lumi.newThread', title: 'New thread', category: 'lumi', keys: ['mod+alt+n'], icon: 'plus', menu: 'lumi', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
   { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'lumi', keys: ['mod+enter'], icon: 'check', menu: 'lumi', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
   { id: 'lumi.explain', title: 'Explain this function', category: 'lumi', icon: 'ask', menu: 'lumi', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
   { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'lumi', icon: 'play', menu: 'lumi', when: hasProject, run: () => st().send('How does this project start?') },

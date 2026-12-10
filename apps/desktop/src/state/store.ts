@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
+  ThreadFeed,
 } from '@veeria/contracts';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
@@ -17,7 +18,7 @@ export type FeedItem =
   | { kind: 'check'; id: string; result: CheckResult }
   | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
-export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'learn' | 'models';
+export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
 export const SETTINGS_TAB = 'veeria://settings';
 /** Tabs that are views, not files on disk. */
@@ -143,6 +144,13 @@ export interface State {
   focusHunk(id: string | null): void;
 
   send(text: string): void;
+  /** Starts a fresh thread in the open project. */
+  newThread(): Promise<void>;
+  /** Opens a saved thread and replays it into the feed; sending continues it. */
+  loadThread(id: string): Promise<void>;
+  /** Where the current thread came from: started here, or opened from history. */
+  threadOrigin: 'new' | 'history';
+  loadingThread: boolean;
   answerClarify(feedId: string, answers: Record<string, string>): void;
   answerQuestions(setId: string, answers: Record<string, string>): void;
   skipQuestions(setId: string): void;
@@ -238,6 +246,8 @@ export const useStore = create<State>((set, get) => ({
   cardCmd: null,
   asks: {},
   coach: null,
+  threadOrigin: 'new',
+  loadingThread: false,
   usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
@@ -572,6 +582,42 @@ export const useStore = create<State>((set, get) => ({
   detach(id) {
     set((s) => ({ attachments: s.attachments.filter((a) => a.id !== id) }));
   },
+  async newThread() {
+    const p = get().project;
+    if (!p) return;
+    const thread = (await call('thread_create', { projectId: p.id, title: null, mode: get().thread.mode })) as { id: string };
+    set({ ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode: get().thread.mode } });
+  },
+  async loadThread(id) {
+    if (id === get().threadId) return;
+    set({ loadingThread: true });
+    try {
+      const tf = (await call('thread_load', { threadId: id })) as ThreadFeed;
+      const t = tf.thread;
+      set({
+        ...FRESH_THREAD,
+        threadId: t.id,
+        threadOrigin: 'history',
+        thread: { title: t.title, status: t.status, mode: t.mode, ...MOOD_OF[t.status] },
+      });
+      replaying = true;
+      try {
+        for (const it of tf.items) {
+          if (it.kind === 'message') {
+            const s = get();
+            set({ feed: [...s.feed, it.role === 'user' ? { kind: 'user', id: nid('u'), text: stripContext(it.text) } : { kind: 'agent', id: nid('a'), text: it.text, done: true }] });
+          } else reduce(it.event);
+        }
+      } finally { replaying = false; }
+      // The saved plan carries every decision made since, so it wins over the replayed one.
+      if (tf.plan) set({ plan: tf.plan });
+      const first = tf.items.find((i) => i.kind === 'message' && i.role === 'user');
+      const title = t.title === 'New thread' && first?.kind === 'message' ? titleFrom(stripContext(first.text)) : t.title;
+      set((s) => ({ feed: settleTools(s.feed), thread: { ...s.thread, title, status: t.status, mode: t.mode } }));
+    } finally {
+      set({ loadingThread: false });
+    }
+  },
   send(text) {
     const typed = text.trim();
     const atts = get().attachments;
@@ -687,6 +733,27 @@ function eventThread(ev: ServerEvent): string | undefined {
 }
 
 // When the agent hands over (plan, step, hints, idle), nothing it was doing is still running.
+/** How lumi looks for a thread opened in a given state. */
+const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
+  idle: { mood: 'sleep', line: 'resting' },
+  working: { mood: 'awake', line: 'working' },
+  'awaiting-you': { mood: 'look', line: 'your turn' },
+  done: { mood: 'happy', line: 'done' },
+};
+
+/** Thread state that a new or loaded thread starts from. */
+const FRESH_THREAD = { feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
+
+/** True while a saved thread is replayed, so replayed events skip side effects such as opening tabs. */
+let replaying = false;
+export const isReplaying = () => replaying;
+
+/** Context blocks ride below a sent message; the feed shows only what was typed. */
+function stripContext(t: string): string {
+  const i = t.search(/\n\n[^\n]+:\n```/);
+  return i > 0 ? t.slice(0, i) : t;
+}
+
 function settleTools(feed: FeedItem[]): FeedItem[] {
   return feed.map((f) => (f.kind === 'tools' && f.items.some((t) => t.state === 'run') ? { ...f, items: f.items.map((t) => (t.state === 'run' ? { ...t, state: 'done' as const } : t)) } : f));
 }
@@ -758,7 +825,7 @@ function reduce(ev: ServerEvent) {
         coach: null,
         tree: s.tree.includes(ev.step.file) ? s.tree : [...s.tree, ev.step.file].sort(),
       });
-      useStore.getState().open(ev.step.file);
+      if (!replaying) useStore.getState().open(ev.step.file);
       break;
     }
     case 'coach.hints': {
@@ -767,13 +834,13 @@ function reduce(ev: ServerEvent) {
         plan,
         currentStepId: ev.stepId,
         stepBefore: { ...s.stepBefore, [ev.stepId]: ev.before },
-        files: { ...s.files, [ev.file]: ev.before },
-        saved: { ...s.saved, [ev.file]: ev.before },
+        // A replayed thread must not put old text over the file as it is now.
+        ...(replaying ? {} : { files: { ...s.files, [ev.file]: ev.before }, saved: { ...s.saved, [ev.file]: ev.before } }),
         coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false },
         feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
         tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),
       });
-      useStore.getState().open(ev.file);
+      if (!replaying) useStore.getState().open(ev.file);
       break;
     }
     case 'coach.feedback':
@@ -786,7 +853,8 @@ function reduce(ev: ServerEvent) {
       set({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: ev.message, done: true }] });
       break;
     case 'thread.updated':
-      set({ thread: { ...s.thread, title: ev.thread.title, mode: ev.thread.mode, status: ev.thread.status } });
+      // The core keeps "New thread" until it names the thread; the title made from the first message stays until then.
+      set({ thread: { ...s.thread, title: ev.thread.title === 'New thread' ? s.thread.title : ev.thread.title, mode: ev.thread.mode, status: ev.thread.status } });
       break;
     case 'plan.updated':
       set({ plan: ev.plan });
@@ -812,8 +880,8 @@ function reduce(ev: ServerEvent) {
       const step = s.plan?.steps.find((x) => x.id === ev.stepId);
       set({
         plan,
-        files: step ? { ...s.files, [step.file]: ev.after } : s.files,
-        saved: step ? { ...s.saved, [step.file]: ev.after } : s.saved,
+        files: step && !replaying ? { ...s.files, [step.file]: ev.after } : s.files,
+        saved: step && !replaying ? { ...s.saved, [step.file]: ev.after } : s.saved,
         currentStepId: s.currentStepId === ev.stepId ? null : s.currentStepId,
         focusedHunk: null,
         coach: s.coach?.stepId === ev.stepId ? null : s.coach,
@@ -824,7 +892,7 @@ function reduce(ev: ServerEvent) {
       set({ feed: [...s.feed, { kind: 'check', id: nid('k'), result: ev.result }] });
       break;
     case 'usage.updated':
-      set({ usage: ev.usage });
+      if (!replaying) set({ usage: ev.usage });
       break;
     case 'provider.limited':
       break;

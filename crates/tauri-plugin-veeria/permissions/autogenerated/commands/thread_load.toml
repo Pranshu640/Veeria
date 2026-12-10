@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-thread-load"
+description = "Enables the thread_load command without any pre-configured scope."
+commands.allow = ["thread_load"]
+
+[[permission]]
+identifier = "deny-thread-load"
+description = "Denies the thread_load command without any pre-configured scope."
+commands.deny = ["thread_load"]

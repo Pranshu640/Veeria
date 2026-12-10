@@ -12,6 +12,7 @@ export function AgentPanel() {
   const width = useStore((s) => s.agentWidth);
   const feed = useStore((s) => s.feed);
   const thread = useStore((s) => s.thread);
+  const origin = useStore((s) => s.threadOrigin);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -27,7 +28,10 @@ export function AgentPanel() {
         <Lumi mood={thread.mood} />
         <span className="vx-ellipsis" style={{ flex: 1, fontWeight: 500 }}>{thread.title}</span>
         <span className="px" style={{ fontSize: 12, color: thread.mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>{thread.line}</span>
+        <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>
+        <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
+      {origin === 'history' && <div className="vx-history-banner"><Icon name="history" size={12} /> Opened from history. Send a message to carry on where it left off.</div>}
       <div
         className="vx-feed"
         ref={scroller}
