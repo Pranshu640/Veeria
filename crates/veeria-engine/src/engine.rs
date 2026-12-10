@@ -182,7 +182,12 @@ fn gate_err(e: GateError) -> anyhow::Error {
 impl Engine {
     pub async fn start(cfg: EngineConfig) -> Result<Engine> {
         std::fs::create_dir_all(&cfg.data_dir)?;
-        opencode::Isolation::sweep(&cfg.data_dir);
+        let reaped = opencode::Isolation::sweep(&cfg.data_dir);
+        if reaped > 0 {
+            tracing::warn!(
+                "stopped {reaped} OpenCode sidecar(s) left running by an earlier veeria"
+            );
+        }
         let store = Store::open(&cfg.data_dir.join("veeria.db"))?;
         match store.import_legacy(&cfg.data_dir) {
             Ok(0) => {}
@@ -823,6 +828,41 @@ impl Engine {
             let _ = p._child.lock().await.kill().await;
             drop(p);
         }
+    }
+
+    /// Stops the sidecars and language servers when the process is told to quit by a
+    /// signal (SIGTERM, SIGINT, SIGHUP; Ctrl+C on Windows), then exits. A window close
+    /// goes through `shutdown` on the app's exit event; this covers `kill`, a logout
+    /// and a terminal closing under `tauri dev`. Call once, inside the runtime.
+    pub fn stop_on_signals(&self) {
+        let e = self.clone();
+        tokio::spawn(async move {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
+                let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
+                    signal(SignalKind::terminate()),
+                    signal(SignalKind::interrupt()),
+                    signal(SignalKind::hangup()),
+                ) else {
+                    return;
+                };
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = int.recv() => {}
+                    _ = hup.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                if tokio::signal::ctrl_c().await.is_err() {
+                    return;
+                }
+            }
+            tracing::info!("signal received: stopping OpenCode and language servers");
+            e.shutdown().await;
+            std::process::exit(0);
+        });
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
