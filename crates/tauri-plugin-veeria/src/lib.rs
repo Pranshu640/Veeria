@@ -57,12 +57,30 @@ async fn thread_send(
     mode: ThreadMode,
     context: Option<EditorContext>,
 ) -> Res<()> {
-    engine.send(&thread_id, &text, mode, context).await.map_err(e)
+    engine
+        .send(&thread_id, &text, mode, context)
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
 async fn thread_cancel(engine: State<'_, Engine>, thread_id: String) -> Res<()> {
     engine.cancel(&thread_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn thread_rename(engine: State<'_, Engine>, thread_id: String, title: String) -> Res<Thread> {
+    engine.thread_rename(&thread_id, &title).map_err(e)
+}
+
+#[tauri::command]
+async fn thread_delete(engine: State<'_, Engine>, thread_id: String) -> Res<()> {
+    engine.thread_delete(&thread_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn projects_forget(engine: State<'_, Engine>, project_id: String) -> Res<()> {
+    engine.projects_forget(&project_id).map_err(e)
 }
 
 #[tauri::command]
@@ -569,6 +587,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             thread_create,
             thread_send,
             thread_cancel,
+            thread_rename,
+            thread_delete,
+            projects_forget,
             clarify_answer,
             plan_update,
             plan_approve,

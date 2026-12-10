@@ -859,6 +859,18 @@
           "markdownDescription": "Denies the project_settings_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the projects_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-projects-forget",
+          "markdownDescription": "Enables the projects_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the projects_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-projects-forget",
+          "markdownDescription": "Denies the projects_forget command without any pre-configured scope."
+        },
+        {
           "description": "Enables the projects_recent command without any pre-configured scope.",
           "type": "string",
           "const": "allow-projects-recent",
@@ -967,6 +979,18 @@
           "markdownDescription": "Denies the thread_create command without any pre-configured scope."
         },
         {
+          "description": "Enables the thread_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-delete",
+          "markdownDescription": "Enables the thread_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-delete",
+          "markdownDescription": "Denies the thread_delete command without any pre-configured scope."
+        },
+        {
           "description": "Enables the thread_load command without any pre-configured scope.",
           "type": "string",
           "const": "allow-thread-load",
@@ -977,6 +1001,18 @@
           "type": "string",
           "const": "deny-thread-load",
           "markdownDescription": "Denies the thread_load command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the thread_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-rename",
+          "markdownDescription": "Enables the thread_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-rename",
+          "markdownDescription": "Denies the thread_rename command without any pre-configured scope."
         },
         {
           "description": "Enables the thread_send command without any pre-configured scope.",
@@ -1063,10 +1099,10 @@
           "markdownDescription": "Denies the walkthrough_quiz command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`",
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-thread-rename`\n- `allow-thread-delete`\n- `allow-projects-forget`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-thread-rename`\n- `allow-thread-delete`\n- `allow-projects-forget`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`"
         }
       ]
     }
