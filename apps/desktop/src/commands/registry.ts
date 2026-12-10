@@ -125,7 +125,10 @@ export const COMMANDS: Command[] = [
   { id: 'lumi.newThread', title: 'New thread', category: 'lumi', keys: ['mod+alt+n'], icon: 'plus', menu: 'lumi', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
   { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'lumi', keys: ['mod+enter'], icon: 'check', menu: 'lumi', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
   { id: 'lumi.explain', title: 'Explain this function', category: 'lumi', icon: 'ask', menu: 'lumi', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
-  { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'lumi', icon: 'play', menu: 'lumi', when: hasProject, run: () => st().send('How does this project start?') },
+  { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'lumi', icon: 'play', hint: 'how this project starts', menu: 'lumi', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
+  { id: 'tour.next', title: 'Walkthrough: next stop', category: 'lumi', keys: ['alt+shift+right'], when: () => !!st().tour, run: () => { const t = st().tour!; if (t.index < t.walk.stops.length - 1) st().tourGo(t.index + 1); else st().endTour(); } },
+  { id: 'tour.prev', title: 'Walkthrough: previous stop', category: 'lumi', keys: ['alt+shift+left'], when: () => !!st().tour, run: () => st().tourGo(st().tour!.index - 1) },
+  { id: 'tour.end', title: 'End walkthrough', category: 'lumi', when: () => !!st().tour, run: () => st().endTour() },
   {
     id: 'lumi.mode', title: 'Switch between Review and Coach mode', category: 'lumi', icon: 'coach', menu: 'lumi', sep: true, when: hasProject,
     run: () => st().setMode(st().thread.mode === 'coach' ? 'review' : 'coach'),
