@@ -153,7 +153,10 @@ fn tokenize(s: &str) -> std::result::Result<Vec<Tok>, String> {
                 if chars.peek() == Some(&'&') {
                     // `2>&1`: fd duplication, not a file.
                     chars.next();
-                    while chars.peek().is_some_and(|c| c.is_ascii_digit() || *c == '-') {
+                    while chars
+                        .peek()
+                        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
+                    {
                         chars.next();
                     }
                     continue;
@@ -259,14 +262,43 @@ fn program(words: &[String]) -> Option<(String, Vec<String>)> {
 fn is_wrapper(b: &str) -> bool {
     matches!(
         b,
-        "env" | "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "ionice" | "xargs"
-            | "timeout" | "stdbuf" | "npx" | "pnpx" | "bunx" | "uvx" | "watch"
+        "env"
+            | "command"
+            | "builtin"
+            | "exec"
+            | "nohup"
+            | "time"
+            | "nice"
+            | "ionice"
+            | "xargs"
+            | "timeout"
+            | "stdbuf"
+            | "npx"
+            | "pnpx"
+            | "bunx"
+            | "uvx"
+            | "watch"
     )
 }
 
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"];
+const SHELLS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "pwsh",
+    "powershell",
+    "cmd",
+];
 
-fn check_segment(words: &[String], op_before: Option<&str>, prev: Option<&str>, depth: u32) -> Option<String> {
+fn check_segment(
+    words: &[String],
+    op_before: Option<&str>,
+    prev: Option<&str>,
+    depth: u32,
+) -> Option<String> {
     // A redirect target: writes outside the project are not allowed.
     if op_before == Some(">") {
         let target = words.first()?;
@@ -297,20 +329,25 @@ fn check_segment(words: &[String], op_before: Option<&str>, prev: Option<&str>, 
             blocked("it can overwrite disks")
         }
         p if p.starts_with("mkfs") => blocked("it can overwrite disks"),
-        "shutdown" | "reboot" | "halt" | "poweroff" | "killall" | "pkill" | "launchctl" | "systemctl" => {
-            blocked("it affects the whole machine")
-        }
+        "shutdown" | "reboot" | "halt" | "poweroff" | "killall" | "pkill" | "launchctl"
+        | "systemctl" => blocked("it affects the whole machine"),
         "chmod" | "chown" | "chgrp" if short_flag('R') || has("--recursive") => {
             blocked("it changes permissions recursively")
         }
-        "find" if has("-delete") || args.iter().any(|a| a == "-exec" || a == "-execdir" || a == "-ok") => {
+        "find"
+            if has("-delete")
+                || args
+                    .iter()
+                    .any(|a| a == "-exec" || a == "-execdir" || a == "-ok") =>
+        {
             blocked("it deletes or runs commands on every file it finds")
         }
         "git" => git_rule(&args),
         "npm" | "pnpm" | "yarn" | "bun" => match sub().as_deref() {
-            Some("publish" | "unpublish" | "deprecate" | "owner" | "dist-tag" | "adduser" | "login" | "logout" | "token") => {
-                blocked("it publishes or changes a package registry account")
-            }
+            Some(
+                "publish" | "unpublish" | "deprecate" | "owner" | "dist-tag" | "adduser" | "login"
+                | "logout" | "token",
+            ) => blocked("it publishes or changes a package registry account"),
             _ => None,
         },
         "cargo" => match sub().as_deref() {
@@ -326,9 +363,10 @@ fn check_segment(words: &[String], op_before: Option<&str>, prev: Option<&str>, 
             }
         }
         "gh" | "glab" => match sub().as_deref() {
-            Some("pr" | "release" | "repo" | "issue" | "api" | "secret" | "auth" | "workflow" | "gist") => {
-                blocked("it acts on your account on a code host")
-            }
+            Some(
+                "pr" | "release" | "repo" | "issue" | "api" | "secret" | "auth" | "workflow"
+                | "gist",
+            ) => blocked("it acts on your account on a code host"),
             _ => None,
         },
         "cd" | "pushd" => match args.first() {
@@ -359,7 +397,11 @@ fn check_segment(words: &[String], op_before: Option<&str>, prev: Option<&str>, 
                 None => None,
             }
         }
-        "curl" | "wget" if args.iter().any(|a| a == "-o" || a == "-O" || a.starts_with("--output")) => {
+        "curl" | "wget"
+            if args
+                .iter()
+                .any(|a| a == "-o" || a == "-O" || a.starts_with("--output")) =>
+        {
             // Downloads are fine into the project; check the target.
             let target = args
                 .iter()
@@ -370,12 +412,11 @@ fn check_segment(words: &[String], op_before: Option<&str>, prev: Option<&str>, 
                 _ => None,
             }
         }
-        "mv" | "cp" | "tee" | "ln" | "install" | "rsync" => {
-            args.iter()
-                .filter(|a| !a.starts_with('-'))
-                .find(|a| escapes(a))
-                .map(|a| format!("it touches {a}, outside the project"))
-        }
+        "mv" | "cp" | "tee" | "ln" | "install" | "rsync" => args
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .find(|a| escapes(a))
+            .map(|a| format!("it touches {a}, outside the project")),
         _ => None,
     }
 }
@@ -493,10 +534,14 @@ pub async fn run(
         .kill_on_drop(true);
     #[cfg(unix)]
     c.process_group(0);
-    let mut child = c.spawn().map_err(|e| anyhow!("could not start the shell: {e}"))?;
+    let mut child = c
+        .spawn()
+        .map_err(|e| anyhow!("could not start the shell: {e}"))?;
     let pid = child.id();
     let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-    let pump = |r: Box<dyn AsyncRead + Unpin + Send>, s: Stream, tx: mpsc::UnboundedSender<(Stream, String)>| {
+    let pump = |r: Box<dyn AsyncRead + Unpin + Send>,
+                s: Stream,
+                tx: mpsc::UnboundedSender<(Stream, String)>| {
         tokio::spawn(async move {
             let mut r = r;
             let mut buf = vec![0u8; 8192];
@@ -525,7 +570,11 @@ pub async fn run(
             }
         })
     };
-    let a = pump(Box::new(child.stdout.take().unwrap()), Stream::Stdout, tx.clone());
+    let a = pump(
+        Box::new(child.stdout.take().unwrap()),
+        Stream::Stdout,
+        tx.clone(),
+    );
     let b = pump(Box::new(child.stderr.take().unwrap()), Stream::Stderr, tx);
     let mut kept = String::new();
     let mut stop = stop;
@@ -533,6 +582,7 @@ pub async fn run(
     tokio::pin!(deadline);
     let mut timed_out = false;
     let mut cancelled = false;
+    let mut stop_done = false;
     let mut status = None;
     let mut open = true;
     loop {
@@ -550,11 +600,16 @@ pub async fn run(
             st = child.wait(), if status.is_none() => {
                 status = Some(st?);
             }
-            _ = &mut stop, if status.is_none() => {
+            r = &mut stop, if status.is_none() && !stop_done => {
+                stop_done = true;
+                if r.is_err() {
+                    // The sender went away without asking to stop.
+                    continue;
+                }
                 cancelled = true;
                 kill_tree(pid, &mut child).await;
             }
-            _ = &mut deadline, if status.is_none() => {
+            _ = &mut deadline, if status.is_none() && !timed_out => {
                 timed_out = true;
                 kill_tree(pid, &mut child).await;
             }
@@ -577,7 +632,11 @@ pub async fn run(
     b.abort();
     let status = status.unwrap();
     Ok(Finished {
-        exit_code: if cancelled || timed_out { None } else { status.code() },
+        exit_code: if cancelled || timed_out {
+            None
+        } else {
+            status.code()
+        },
         output: tail(&kept, KEEP_BYTES).to_string(),
         timed_out,
         cancelled,
@@ -640,7 +699,10 @@ mod tests {
         assert_eq!(classify(c), Verdict::Ask, "{c}");
     }
     fn no(c: &str) {
-        assert!(matches!(classify(c), Verdict::Blocked(_)), "should block: {c}");
+        assert!(
+            matches!(classify(c), Verdict::Blocked(_)),
+            "should block: {c}"
+        );
     }
 
     #[test]
@@ -753,9 +815,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (_stop_tx, stop) = oneshot::channel();
-        let f = run("echo out; echo err 1>&2; exit 3", d.path(), tx, stop).await.unwrap();
+        let f = run("echo out; echo err 1>&2; exit 3", d.path(), tx, stop)
+            .await
+            .unwrap();
         assert_eq!(f.exit_code, Some(3));
-        assert!(f.output.contains("out") && f.output.contains("err"), "{}", f.output);
+        assert!(
+            f.output.contains("out") && f.output.contains("err"),
+            "{}",
+            f.output
+        );
         let mut streams = vec![];
         while let Ok(m) = rx.try_recv() {
             streams.push(m.0);
