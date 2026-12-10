@@ -103,15 +103,28 @@ ticket ends in a real pull request.
    - Assignee: `Pranshu640`.
    - Keep the PR green: fix CI and answer review comments on the branch. Start the
      next ticket meanwhile, branching off this one if it depends on it.
+   - If review adds commits or tasks, record their hashes in the ticket again
+     (step 3) and push, so the ticket is complete before Pranshu merges.
 6. **Pranshu reviews and merges every PR** (decided 2026-12-10). Threads never merge
    their own or each other's PRs. Pranshu merges with **"Create a merge commit"**;
    never squash or rebase-merge, because the per-task commits are the history we keep.
 7. After Pranshu merges, the thread that opened the PR updates main:
    `git checkout main && git pull --ff-only`, set the ticket's `status: done` with a
    Log line, run `node scripts/tickets.mjs index`, commit
-   `VEE-015: mark done, update index`, and push. If the push is rejected because
-   main moved, pull again, regenerate the index, and push. Leave the branch in place;
-   it is the record.
+   `VEE-015: mark done, update index`, and push. Leave the branch in place; it is
+   the record.
+
+   If that push is rejected because main moved, your status commit is still local
+   and unpushed, so it is safe to replay it on the new main:
+
+   ```sh
+   git pull --rebase origin main
+   # if docs/tickets/README.md conflicts:
+   node scripts/tickets.mjs index && git add docs/tickets/README.md && git rebase --continue
+   node scripts/tickets.mjs index        # regenerate against the new main
+   git commit -am "tickets: update index" # only if the index changed
+   git push origin main
+   ```
 
 `git log --first-parent main` reads like a list of merged PRs.
 
@@ -127,6 +140,21 @@ git config user.email 178651419+Pranshu640@users.noreply.github.com
 
 All history was rewritten to this author on 2026-12-10 in a one-time force-push
 that Pranshu asked for. That was the only exception: never force-push again.
+
+**Clones from before the rewrite** have old hashes and cannot push to the rewritten
+branches. The safest fix is a fresh clone. To carry over unpushed work from an
+old clone without force-pushing:
+
+```sh
+git fetch --prune origin                 # remote branches now point at rewritten history
+git branch backup/<branch> <branch>      # keep a copy of your local work
+git log --oneline <branch>@{u}@{1}..<branch>   # your commits the remote never had
+git checkout -B <branch> origin/<branch> # start from the rewritten branch
+git cherry-pick <those commits, oldest first>
+git push origin <branch>
+```
+
+A branch that never reached GitHub can simply be pushed as a new branch.
 
 ## 5. Working alongside other threads
 
