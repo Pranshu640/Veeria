@@ -1030,6 +1030,145 @@ mod tests {
         );
     }
 
+    async fn ts_fixture() -> Option<(tempfile::TempDir, Arc<LspClient>)> {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        let cmd = find_typescript_server(&root)?;
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"target":"es2022","module":"nodenext"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("lib.ts"),
+            "/** Doubles a number. */\nexport function total(n: number, label: string): number {\n  return n * 2;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("use.ts"),
+            "import { total } from \"./lib.js\";\nexport const a = total(1, \"a\");\n",
+        )
+        .unwrap();
+        let c = LspClient::start(&cmd, &root, |_, _| {}).await.unwrap();
+        Some((d, c))
+    }
+
+    #[tokio::test]
+    async fn typescript_completion_signature_references_rename() {
+        let Some((_d, c)) = ts_fixture().await else {
+            eprintln!("no TypeScript 7 language server found; skipping");
+            return;
+        };
+        // Auto-import: `tota` in a file that doesn't import it yet.
+        let main = "export const b = tota\n";
+        c.set_text("main.ts", main).await.unwrap();
+        let list = c.completion("main.ts", 1, 21).await.unwrap();
+        let item = list
+            .items
+            .iter()
+            .find(|i| i.label == "total")
+            .unwrap_or_else(|| {
+                panic!(
+                    "no `total` in {:?}",
+                    list.items
+                        .iter()
+                        .map(|i| &i.label)
+                        .take(30)
+                        .collect::<Vec<_>>()
+                )
+            });
+        let item = match (&item.resolve, item.additional_edits.is_empty()) {
+            (Some(r), true) => c.completion_resolve(r).await.unwrap(),
+            _ => item.clone(),
+        };
+        assert!(
+            item.additional_edits
+                .iter()
+                .any(|e| e.new_text.contains("import") && e.new_text.contains("./lib")),
+            "{item:?}"
+        );
+
+        // Signature help inside `total(1, ` on use.ts line 2.
+        let use_ts = "import { total } from \"./lib.js\";\nexport const a = total(1, \"a\");\n";
+        c.set_text("use.ts", use_ts).await.unwrap();
+        let sh = c
+            .signature_help("use.ts", 2, 27)
+            .await
+            .unwrap()
+            .expect("signature help");
+        let sig = &sh.signatures[sh.active_signature as usize];
+        assert_eq!(
+            sig.parameters
+                .iter()
+                .map(|p| p.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["n: number", "label: string"],
+            "{sh:?}"
+        );
+        assert_eq!(sh.active_parameter, 1, "{sh:?}");
+
+        // References to `total` from its use: the definition, the import and the call.
+        let refs = c.references("use.ts", 2, 20).await.unwrap();
+        assert!(refs.iter().any(|r| r.path == "lib.ts"), "{refs:?}");
+        assert!(
+            refs.iter().filter(|r| r.path == "use.ts").count() >= 2,
+            "{refs:?}"
+        );
+
+        // Rename: edits in both files, nothing written.
+        let r = c.rename("use.ts", 2, 20, "sum").await.unwrap();
+        let files: Vec<&str> = r.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(
+            files.contains(&"lib.ts") && files.contains(&"use.ts"),
+            "{r:?}"
+        );
+        assert!(r
+            .files
+            .iter()
+            .flat_map(|f| &f.edits)
+            .all(|e| e.new_text.contains("sum")));
+        let on_disk = std::fs::read_to_string(_d.path().join("lib.ts")).unwrap();
+        assert!(on_disk.contains("function total"));
+    }
+
+    #[tokio::test]
+    async fn python_completion_and_rename() {
+        let Some(cmd) = find_python_server() else {
+            eprintln!("no Python language server installed; skipping");
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        std::fs::write(
+            root.join("lib.py"),
+            "def total(n: int, label: str) -> int:\n    return n * 2\n",
+        )
+        .unwrap();
+        let main = "from lib import total\n\nx = total(1, \"a\")\ny = tot\n";
+        std::fs::write(root.join("main.py"), main).unwrap();
+        let c = LspClient::start(&cmd, &root, |_, _| {}).await.unwrap();
+        c.set_text("main.py", main).await.unwrap();
+        let list = c.completion("main.py", 4, 8).await.unwrap();
+        assert!(
+            list.items.iter().any(|i| i.label == "total"),
+            "{:?}",
+            list.items
+                .iter()
+                .map(|i| &i.label)
+                .take(30)
+                .collect::<Vec<_>>()
+        );
+        if let Some(sh) = c.signature_help("main.py", 3, 14).await.unwrap() {
+            assert!(sh.signatures[0].label.contains("label"), "{sh:?}");
+        }
+        let refs = c.references("main.py", 3, 6).await.unwrap();
+        assert!(refs.iter().any(|r| r.path == "lib.py"), "{refs:?}");
+        match c.rename("main.py", 3, 6, "sum_up").await {
+            Ok(r) => assert!(r.files.iter().any(|f| f.path == "lib.py"), "{r:?}"),
+            Err(e) => eprintln!("rename not supported by this server: {e:#}"),
+        }
+    }
+
     /// Runs against a real server when one is installed (ty or basedpyright).
     #[tokio::test]
     async fn python_server_diagnostics_hover_definition() {
