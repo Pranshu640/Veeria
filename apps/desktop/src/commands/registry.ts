@@ -26,6 +26,8 @@ export interface Command {
   /** Starts a new group in its menu. */
   sep?: boolean;
   when?: () => boolean;
+  /** Its shortcut only fires with focus in the terminal panel, where it wins over the shell (find, as in VS Code). */
+  scope?: 'terminal';
   run: () => void;
 }
 
@@ -97,6 +99,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.problems', title: 'Problems', category: 'View', keys: ['mod+shift+m'], icon: 'ask', menu: 'view', when: hasProject, run: () => { const s = st(); if (s.termOpen && s.bottom === 'problems') s.setTerm(false); else s.setBottom('problems'); } },
   { id: 'view.output', title: 'Output', category: 'View', keys: ['mod+shift+u'], icon: 'code', menu: 'view', when: hasProject, run: () => { const s = st(); if (s.termOpen && s.bottom === 'output') s.setTerm(false); else s.setBottom('output'); } },
   { id: 'terminal.new', title: 'New terminal', category: 'Terminal', keys: ['ctrl+shift+`'], icon: 'code', when: hasProject, run: () => { st().setBottom('terminal'); window.dispatchEvent(new Event('vx-terminal-new')); } },
+  { id: 'terminal.find', title: 'Find in terminal', category: 'Terminal', keys: ['mod+f'], icon: 'search', scope: 'terminal', when: () => { const s = st(); return !!s.project && s.termOpen && s.bottom === 'terminal'; }, run: () => window.dispatchEvent(new Event('vx-terminal-find')) },
   { id: 'view.split', title: 'Split editor right', category: 'View', keys: ['mod+\\'], icon: 'split', menu: 'view', sep: true, when: () => !!st().active, run: () => st().splitRight() },
   { id: 'view.group1', title: 'Focus first editor group', category: 'View', keys: ['mod+1'], when: () => st().groups.length > 1, run: () => st().focusGroup(0) },
   { id: 'view.group2', title: 'Focus second editor group', category: 'View', keys: ['mod+2'], when: () => st().groups.length > 1, run: () => st().focusGroup(1) },
@@ -276,9 +279,11 @@ export function commandForKey(e: KeyboardEvent): Command | undefined {
   if (recorder.on) return undefined;
   // Off macOS "mod" is Ctrl, which shells need (Ctrl+W, Ctrl+K ...): in a terminal only
   // chords with Shift or the backquote reach veeria.
-  const inTerm = !isMac && !!(e.target as HTMLElement | null)?.closest?.('.xterm');
+  const target = e.target as HTMLElement | null;
+  const inTerm = !isMac && !!target?.closest?.('.xterm');
+  const inPanel = !!target?.closest?.('.vx-term');
   for (const c of COMMANDS) {
-    if (inTerm && !keysOf(c).some((k) => k.includes('shift') || k.includes('`'))) continue;
+    if (c.scope === 'terminal' ? !inPanel : inTerm && !keysOf(c).some((k) => k.includes('shift') || k.includes('`'))) continue;
     if (keysOf(c).some((k) => matches(e, k)) && (!c.when || c.when())) return c;
   }
   return undefined;
