@@ -11,3 +11,6 @@ target/
 apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/resources/opencode-deps/
 apps/desktop/src-tauri/resources/typescript/
+
+# Tickets are tracked locally, outside the repo
+docs/tickets/

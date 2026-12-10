@@ -78,6 +78,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | plan_update | planId, steps, comment? | Plan |
 | plan_approve | planId | Plan |
 | hunk_decide | hunkId, decision, userText?, reason? | Hunk |
+| hunk_reject_with_dependents | hunkId, reason? | Hunk[] (that hunk, then every hunk of the step that uses what it defines, transitively; each emits `hunk.updated`) |
 | hunk_confirm_symbol | stepId, symbol | Hunk[] (one confirm per routine function; skips risky) |
 | hunk_ask | hunkId, question | string (also emits hunk.answered) |
 | hunk_raise | hunkId | Hunk |
@@ -178,6 +179,16 @@ pager, for at most 10 minutes; the agent gets the exit code and the last 12 KB
 of output. Cancelling the turn stops the command's whole process group. A
 message typed while a command card is open declines it, with the message as
 the note. OpenCode's own bash tool stays limited to read-only git and ls.
+
+## Hunks that depend on each other (VEE-031)
+
+Each hunk carries `dependsOn?: [{hunkId, names}]`: other hunks of the same step
+whose new definitions (functions, classes, constants, imports) it reads.
+Before a reject, the UI can check which kept hunks list the rejected one and
+offer "reject those too" (`hunk_reject_with_dependents`) or "keep them and let
+veeria fix it". If the person keeps them, the agent's step report says which
+kept change uses which rejected name, and the undefined-name check after apply
+turns a real break into a fix step.
 
 ## Models
 

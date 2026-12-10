@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useStore, stepHunks, reviewUnits } from './store';
+import { useStore, stepHunks, reviewUnits, dependentsOf } from './store';
 import { unitDecision } from '../editor/HunkCard';
 import { commandForKey, runCommand } from '../commands/registry';
 
@@ -62,7 +62,13 @@ export function useGlobalKeys() {
         if (n) setTimeout(() => useStore.getState().focusHunk(n), 120);
         return;
       }
-      if (k === 'r') { handled(); decideAll('rejected'); return; }
+      if (k === 'r') {
+        handled();
+        // Kept changes that use what this one adds: ask first (VEE-031).
+        if (dependentsOf(st.hunks, cur.hunkIds).length) useStore.setState({ cardCmd: { unitId: cur.id, cmd: 'deps', n: Date.now() } });
+        else decideAll('rejected');
+        return;
+      }
       if (k === '?' || k === 'e') {
         handled();
         useStore.setState({ cardCmd: { unitId: cur.id, cmd: k === '?' ? 'ask' : 'edit', n: Date.now() } });
