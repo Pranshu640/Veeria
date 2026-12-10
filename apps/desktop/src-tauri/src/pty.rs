@@ -35,17 +35,38 @@ fn default_shell() -> String {
     if cfg!(windows) {
         std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into())
     } else {
-        std::env::var("SHELL").unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() })
+        std::env::var("SHELL").unwrap_or_else(|_| {
+            if cfg!(target_os = "macos") {
+                "/bin/zsh".into()
+            } else {
+                "/bin/bash".into()
+            }
+        })
     }
 }
 
 #[tauri::command]
 /// `shell` is the Settings choice; None or empty means the login shell.
-pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, rows: u16, shell: Option<String>) -> Result<u32, String> {
+pub fn pty_open(
+    app: AppHandle,
+    ptys: State<'_, Ptys>,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+    shell: Option<String>,
+) -> Result<u32, String> {
     let pair = native_pty_system()
-        .openpty(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows: rows.max(2),
+            cols: cols.max(10),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| e.to_string())?;
-    let shell = shell.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(default_shell);
+    let shell = shell
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(default_shell);
     let mut cmd = CommandBuilder::new(&shell);
     if !cfg!(windows) {
         cmd.arg("-l");
@@ -60,7 +81,14 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let id = ptys.next.fetch_add(1, Ordering::Relaxed) + 1;
-    ptys.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child });
+    ptys.sessions.lock().unwrap().insert(
+        id,
+        Session {
+            master: pair.master,
+            writer,
+            child,
+        },
+    );
 
     // Reader thread: raw bytes into a channel. Emitter thread: coalesces whatever arrived in the
     // last few milliseconds into one event, so a flood (`yes`, a big build log) costs the window a
@@ -98,7 +126,10 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
                 match rx.recv_timeout(left) {
                     Ok(chunk) => carry.extend_from_slice(&chunk),
                     Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => { open = false; break; }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        open = false;
+                        break;
+                    }
                 }
             }
             let valid = match std::str::from_utf8(&carry) {
@@ -109,10 +140,24 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
             if valid > 0 {
                 let data = String::from_utf8_lossy(&carry[..valid]).into_owned();
                 carry.drain(..valid);
-                let _ = app.emit("veeria://pty", PtyEvent { id, data: Some(data), exit: None });
+                let _ = app.emit(
+                    "veeria://pty",
+                    PtyEvent {
+                        id,
+                        data: Some(data),
+                        exit: None,
+                    },
+                );
             }
         }
-        let _ = app.emit("veeria://pty", PtyEvent { id, data: None, exit: Some(true) });
+        let _ = app.emit(
+            "veeria://pty",
+            PtyEvent {
+                id,
+                data: None,
+                exit: Some(true),
+            },
+        );
     });
     Ok(id)
 }
@@ -121,7 +166,9 @@ pub fn pty_open(app: AppHandle, ptys: State<'_, Ptys>, cwd: String, cols: u16, r
 pub fn pty_write(ptys: State<'_, Ptys>, id: u32, data: String) -> Result<(), String> {
     let mut s = ptys.sessions.lock().unwrap();
     let sess = s.get_mut(&id).ok_or("terminal is closed")?;
-    sess.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+    sess.writer
+        .write_all(data.as_bytes())
+        .map_err(|e| e.to_string())?;
     sess.writer.flush().map_err(|e| e.to_string())
 }
 
@@ -130,7 +177,12 @@ pub fn pty_resize(ptys: State<'_, Ptys>, id: u32, cols: u16, rows: u16) -> Resul
     let s = ptys.sessions.lock().unwrap();
     let sess = s.get(&id).ok_or("terminal is closed")?;
     sess.master
-        .resize(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
+        .resize(PtySize {
+            rows: rows.max(2),
+            cols: cols.max(10),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -161,8 +213,13 @@ pub fn adopt_login_path() {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < std::time::Duration::from_secs(3) => std::thread::sleep(std::time::Duration::from_millis(20)),
-            _ => { let _ = child.kill(); return; }
+            Ok(None) if start.elapsed() < std::time::Duration::from_secs(3) => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                return;
+            }
         }
     }
     let out = child.wait_with_output();
