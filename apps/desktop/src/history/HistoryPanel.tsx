@@ -37,11 +37,15 @@ export function HistoryPanel() {
     return () => { live = false; };
   }, [project, threadId, status, title]);
 
+  // Until the core names a thread, the open one shows the title made from its first message.
+  const nameOf = (t: ThreadSummary) => (t.id === threadId && t.title === 'New thread' ? title : t.title === 'New thread' ? 'Untitled thread' : t.title);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // An empty thread nobody wrote in is noise, unless it is the one open now.
-    return (list ?? []).filter((t) => (t.id === threadId || t.title !== 'New thread') && (!needle || t.title.toLowerCase().includes(needle)));
-  }, [list, q, threadId]);
+    // A thread nobody wrote in was never touched after it was made: noise, unless it is the open one.
+    const empty = (t: ThreadSummary) => t.id !== threadId && t.title === 'New thread' && t.updatedAt <= t.createdAt;
+    return (list ?? []).filter((t) => !empty(t) && (!needle || nameOf(t).toLowerCase().includes(needle)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, q, threadId, title]);
 
   const groups = useMemo(() => {
     const day = 86400000;
@@ -75,9 +79,9 @@ export function HistoryPanel() {
           <div key={label} className="vx-history-group">
             <div className="vx-learn-sec">{label}</div>
             {items.map((t) => (
-              <button key={t.id} className={`vx-history-row ${t.id === threadId ? 'on' : ''}`} onClick={() => void open(t.id)} disabled={loading} title={t.title}>
+              <button key={t.id} className={`vx-history-row ${t.id === threadId ? 'on' : ''}`} onClick={() => void open(t.id)} disabled={loading} title={nameOf(t)}>
                 <span className={`vx-history-dot st-${t.status}`} aria-hidden="true" />
-                <span className="vx-history-title">{t.title}</span>
+                <span className={`vx-history-title ${nameOf(t) === 'Untitled thread' ? 'muted' : ''}`}>{nameOf(t)}</span>
                 <span className="vx-history-meta muted">
                   {t.mode === 'coach' && <span>Coach · </span>}
                   <span>{t.id === threadId ? 'open' : STATUS[t.status] === 'Idle' ? ago(t.updatedAt) : `${STATUS[t.status]} · ${ago(t.updatedAt)}`}</span>

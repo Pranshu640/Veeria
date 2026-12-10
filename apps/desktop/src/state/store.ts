@@ -594,12 +594,11 @@ export const useStore = create<State>((set, get) => ({
     try {
       const tf = (await call('thread_load', { threadId: id })) as ThreadFeed;
       const t = tf.thread;
-      const done = t.status === 'done';
       set({
         ...FRESH_THREAD,
         threadId: t.id,
         threadOrigin: 'history',
-        thread: { title: t.title, status: t.status, mood: done ? 'happy' : t.status === 'awaiting-you' ? 'look' : 'sleep', line: done ? 'done' : t.status === 'awaiting-you' ? 'your turn' : 'resting', mode: t.mode },
+        thread: { title: t.title, status: t.status, mode: t.mode, ...MOOD_OF[t.status] },
       });
       replaying = true;
       try {
@@ -612,7 +611,9 @@ export const useStore = create<State>((set, get) => ({
       } finally { replaying = false; }
       // The saved plan carries every decision made since, so it wins over the replayed one.
       if (tf.plan) set({ plan: tf.plan });
-      set((s) => ({ feed: settleTools(s.feed), thread: { ...s.thread, title: t.title, status: t.status, mode: t.mode } }));
+      const first = tf.items.find((i) => i.kind === 'message' && i.role === 'user');
+      const title = t.title === 'New thread' && first?.kind === 'message' ? titleFrom(stripContext(first.text)) : t.title;
+      set((s) => ({ feed: settleTools(s.feed), thread: { ...s.thread, title, status: t.status, mode: t.mode } }));
     } finally {
       set({ loadingThread: false });
     }
@@ -732,6 +733,14 @@ function eventThread(ev: ServerEvent): string | undefined {
 }
 
 // When the agent hands over (plan, step, hints, idle), nothing it was doing is still running.
+/** How lumi looks for a thread opened in a given state. */
+const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
+  idle: { mood: 'sleep', line: 'resting' },
+  working: { mood: 'awake', line: 'working' },
+  'awaiting-you': { mood: 'look', line: 'your turn' },
+  done: { mood: 'happy', line: 'done' },
+};
+
 /** Thread state that a new or loaded thread starts from. */
 const FRESH_THREAD = { feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
 
@@ -844,7 +853,8 @@ function reduce(ev: ServerEvent) {
       set({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: ev.message, done: true }] });
       break;
     case 'thread.updated':
-      set({ thread: { ...s.thread, title: ev.thread.title, mode: ev.thread.mode, status: ev.thread.status } });
+      // The core keeps "New thread" until it names the thread; the title made from the first message stays until then.
+      set({ thread: { ...s.thread, title: ev.thread.title === 'New thread' ? s.thread.title : ev.thread.title, mode: ev.thread.mode, status: ev.thread.status } });
       break;
     case 'plan.updated':
       set({ plan: ev.plan });
