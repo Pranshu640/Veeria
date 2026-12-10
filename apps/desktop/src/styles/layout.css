@@ -609,3 +609,19 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-tl-warn { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
 .vx-tl-err { color: var(--removed); font-size: 11.5px; }
 .vx-tl-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+
+/* Commands the agent asks to run (VEE-032) */
+.vx-cmd.lamp { border-color: var(--lamp-edge); box-shadow: inset 3px 0 0 var(--lamp); }
+.vx-cmd.bad { box-shadow: inset 3px 0 0 var(--removed); }
+.vx-cmd-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.vx-cmd-status.pending { color: var(--accent-text); }
+.vx-cmd-status.blocked, .vx-cmd-status.failed, .vx-cmd-status.timed-out { color: var(--removed); }
+.vx-cmd-status.done { color: var(--added); }
+.vx-cmd-line { margin: 0; padding: 8px 10px; background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-2); white-space: pre-wrap; word-break: break-all; font-size: 12px; user-select: text; }
+.vx-cmd-meta { font-size: 11.5px; }
+.vx-cmd-why { margin: 0; font-size: 12.5px; color: var(--text); }
+.vx-cmd-hint { font-size: 11.5px; }
+.vx-cmd-decline { display: flex; gap: 8px; align-items: center; }
+.vx-cmd-decline .vx-input { flex: 1; }
+.vx-cmd-toggle { align-self: flex-start; }
+.vx-cmd-out { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; background: var(--chrome); color: var(--text-2); border: 1px solid var(--line); border-radius: var(--r-2); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
