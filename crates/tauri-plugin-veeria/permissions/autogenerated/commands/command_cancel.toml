@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-command-cancel"
+description = "Enables the command_cancel command without any pre-configured scope."
+commands.allow = ["command_cancel"]
+
+[[permission]]
+identifier = "deny-command-cancel"
+description = "Denies the command_cancel command without any pre-configured scope."
+commands.deny = ["command_cancel"]

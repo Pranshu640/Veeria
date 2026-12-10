@@ -274,14 +274,7 @@ export function Explorer() {
                 {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
                 {n?.file && targets.length === 1 && item('Duplicate', () => {
                   const base = n.name.replace(/(\.[^.]+)?$/, ' copy$1');
-                  const st = useStore.getState();
-                  const text = st.files[n.path];
-                  void run(async () => {
-                    const body = text ?? (st.core ? ((await (await import('../core/bridge')).call('fs_read', { path: n.path })) as string) : '');
-                    await st.createPath(join(dir, base), false);
-                    st.setFile(join(dir, base), body);
-                    await st.saveFile(join(dir, base));
-                  });
+                  void run(() => useStore.getState().copyPath(n.path, join(dir, base)));
                 })}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} paths` : 'Copy path', () => void navigator.clipboard.writeText(targets.map((p) => join(root, p)).join('\n')))}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} relative paths` : 'Copy relative path', () => void navigator.clipboard.writeText(targets.join('\n')))}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
 import { useProblems, useLangs, type Problem } from '../editor/langs';
-import { useLog } from '../state/log';
+import { useLog, type LogLine } from '../state/log';
 import { Icon } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 
@@ -72,9 +72,18 @@ export function ProblemsView() {
   );
 }
 
+const CHANNELS: ['all' | LogLine['channel'], string][] = [['all', 'All'], ['engine', 'Engine'], ['opencode', 'OpenCode'], ['core', 'Calls'], ['app', 'App']];
+const NOTES: Record<'all' | LogLine['channel'], string> = {
+  all: 'Everything below, in time order.',
+  engine: "veeria's engine: plans, checks, storage and the files it watches.",
+  opencode: 'The model runner. Look here when a model is slow or a provider refuses.',
+  core: 'Calls from this window to the engine and the events it sends back.',
+  app: "This window's own warnings and errors.",
+};
+
 export function OutputView() {
   const lines = useLog((s) => s.lines);
-  const [channel, setChannel] = useState<'all' | 'core' | 'app'>('all');
+  const [channel, setChannel] = useState<'all' | LogLine['channel']>('all');
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const shown = channel === 'all' ? lines : lines.filter((l) => l.channel === channel);
@@ -83,14 +92,14 @@ export function OutputView() {
     <div className="vx-problems">
       <div className="vx-problems-bar">
         <div className="vx-seg">
-          {(['all', 'core', 'app'] as const).map((c) => <button key={c} className={channel === c ? 'on' : ''} onClick={() => setChannel(c)}>{c === 'all' ? 'All' : c === 'core' ? 'veeria core' : 'App'}</button>)}
+          {CHANNELS.map(([c, name]) => <button key={c} className={channel === c ? 'on' : ''} onClick={() => setChannel(c)}>{name}</button>)}
         </div>
-        <span className="muted vx-problems-note">Calls to the core and the events it sends. OpenCode's own log comes with the engine's log stream.</span>
+        <span className="muted vx-problems-note">{NOTES[channel]}</span>
       </div>
       <div ref={box} className="vx-output mono" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
         {shown.map((l) => (
           <div key={l.n} className={`vx-output-line ${l.level}`}>
-            <span className="muted">{new Date(l.at).toLocaleTimeString([], { hour12: false })}</span> {l.text}
+            <span className="muted">{new Date(l.at).toLocaleTimeString([], { hour12: false })}</span>{channel === 'all' && l.channel !== 'core' && <span className="muted"> [{l.channel}]</span>} {l.text}
           </div>
         ))}
         {!shown.length && <p className="muted">Nothing yet.</p>}
