@@ -8,6 +8,11 @@ export const DIFF_PREFIX = 'diff://';
 
 const COLORS: Record<string, string> = { M: 'var(--accent-text)', A: 'var(--added)', U: 'var(--added)', D: 'var(--removed)', R: 'var(--accent-text)' };
 
+/** Like the core's review lock: a file with a step in review can't be thrown away under veeria. */
+function reviewLock(plan: ReturnType<typeof useStore.getState>['plan']): string | null {
+  return plan?.steps.find((x) => x.status === 'reviewing' || x.status === 'proposed')?.file ?? null;
+}
+
 export function SourceControl() {
   const status = useGit((s) => s.status);
   const log = useGit((s) => s.log);
@@ -21,8 +26,7 @@ export function SourceControl() {
   useEffect(() => { if (draft) { setMsg(draft); useGit.setState({ draft: null }); } }, [draft]);
   const plan = useStore((s) => s.plan);
   const applied = plan?.steps.filter((x) => x.status === 'applied').length ?? 0;
-  // Like the core's review lock: a file with a step in review can't be thrown away under veeria.
-  const inReview = plan?.steps.find((x) => x.status === 'reviewing' || x.status === 'proposed')?.file ?? null;
+  const inReview = reviewLock(plan);
 
   const files = status?.files ?? [];
   const staged = files.filter(isStaged);
@@ -33,13 +37,19 @@ export function SourceControl() {
     await useGit.getState().refresh();
   };
   const discard = (paths: string[]) => op(async () => {
-    const st = useStore.getState();
+    // Check the review lock again now: a step may have reached review since the confirmation opened.
+    const locked = reviewLock(useStore.getState().plan);
+    if (locked && paths.includes(locked)) throw new Error(`veeria is reviewing a step in ${locked}, so its changes can't be discarded right now.`);
     await git.discard(paths);
-    // The person asked for the last committed text, so open buffers drop their edits too.
+    // The person asked for the last committed text, so open buffers drop their edits too, and
+    // deleted (never committed) files leave the editor so a later save can't bring them back.
+    const gone: string[] = [];
     for (const p of paths) {
+      const st = useStore.getState();
       if (st.saved[p] == null || !st.core) continue;
-      try { useStore.getState().setDisk(p, (await call('fs_read', { path: p })) as string); } catch { /* deleted: the tree refresh closes it */ }
+      try { st.setDisk(p, (await call('fs_read', { path: p })) as string); } catch (e) { if (/os error 2\b|not found|no such file/i.test(String(e))) gone.push(p); }
     }
+    if (gone.length) useStore.getState().forgetPaths(gone);
     await useStore.getState().loadTree();
   });
   const commit = async () => {
@@ -128,9 +138,11 @@ function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
   title: string; files: GitFile[]; staged: boolean; onAll: () => void; onOne: (f: GitFile) => void;
   onDiscard?: (paths: string[]) => void; locked?: string | null;
 }) {
-  // Discarding can't be undone, so it asks once, in place: a path, or '*' for every change.
-  const [ask, setAsk] = useState<string | null>(null);
+  // Discarding can't be undone, so it asks once, in place: one file, or every change.
+  const [ask, setAsk] = useState<{ kind: 'all' } | { kind: 'file'; path: string } | null>(null);
   const free = files.filter((f) => f.path !== locked).map((f) => f.path);
+  // A file that becomes locked for review while its confirmation is open loses the confirmation.
+  useEffect(() => { if (ask?.kind === 'file' && ask.path === locked) setAsk(null); }, [ask, locked]);
   const confirm = (what: string, paths: string[]) => (
     <div className="vx-scm-confirm" role="group" aria-label="Confirm discard">
       <span>{what}</span>
@@ -145,10 +157,10 @@ function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
         <span>{title}</span>
         <span className="muted mono">{files.length}</span>
         <span style={{ flex: 1 }} />
-        {onDiscard && free.length > 0 && <button className="btn ghost xs vx-scm-all" onClick={() => setAsk('*')}>Discard all</button>}
+        {onDiscard && free.length > 0 && <button className="btn ghost xs vx-scm-all" onClick={() => setAsk({ kind: 'all' })}>Discard all</button>}
         {files.length > 0 && <button className="btn ghost xs vx-scm-all" onClick={onAll}>{staged ? 'Unstage all' : 'Stage all'}</button>}
       </div>
-      {ask === '*' && confirm(`Throw away changes to ${free.length} file${free.length === 1 ? '' : 's'}? New files are deleted. This can't be undone.`, free)}
+      {ask?.kind === 'all' && confirm(`Throw away changes to ${free.length} file${free.length === 1 ? '' : 's'}? New files are deleted. This can't be undone.`, free)}
       {files.length === 0 && !staged && <p className="muted vx-scm-empty">No changes since the last commit.</p>}
       {files.map((f) => {
         const l = label(f, staged);
@@ -166,7 +178,7 @@ function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
                 disabled={f.path === locked}
                 title={f.path === locked ? 'veeria is reviewing a step in this file' : 'Discard changes'}
                 aria-label={`Discard changes to ${name}`}
-                onClick={(e) => { e.stopPropagation(); setAsk(f.path); }}
+                onClick={(e) => { e.stopPropagation(); setAsk({ kind: 'file', path: f.path }); }}
               >
                 <Icon name="undo" size={12} />
               </button>
@@ -176,7 +188,7 @@ function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
             </button>
             <span className="mono vx-scm-letter" style={{ color: COLORS[l] ?? 'var(--text-3)' }}>{l}</span>
           </div>
-          {ask === f.path && confirm(l === 'U' ? `Delete ${name}? It was never committed, so this can't be undone.` : `Throw away your changes to ${name}? This can't be undone.`, [f.path])}
+          {ask?.kind === 'file' && ask.path === f.path && confirm(l === 'U' ? `Delete ${name}? It was never committed, so this can't be undone.` : `Throw away your changes to ${name}? This can't be undone.`, [f.path])}
           </div>
         );
       })}
@@ -244,7 +256,8 @@ function SyncBar({ status, onError }: { status: GitStatus; onError: (e: string |
       if (op === 'pull') {
         const st = useStore.getState();
         await st.loadTree();
-        await st.checkDisk();
+        // Every cached file, open or not: closed ones keep their text and the watcher skips ignored paths.
+        await st.checkDisk(Object.keys(useStore.getState().saved));
       }
     } catch (e) {
       onError(String(e).replace(/^Error: /, ''));
