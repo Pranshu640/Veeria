@@ -57,8 +57,9 @@ export interface State {
   files: Record<string, string>;
   /** Text as last read from or written to disk. A file whose text differs has unsaved edits. */
   saved: Record<string, string>;
-  /** Context the next message carries (terminal output, a selection). */
-  attachments: { id: string; label: string; text: string }[];
+  /** Context the next message carries: text (terminal output, a selection) or, with
+   * path set, a file from anywhere on disk that the core reads and sends. */
+  attachments: Attachment[];
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
   /** Files that are not text: path -> size in bytes. They open as a short description. */
@@ -133,6 +134,8 @@ export interface State {
   moveToGroup(path: string, to: number, index?: number): void;
   setFile(path: string, text: string): void;
   attach(label: string, text: string): void;
+  /** Attaches files from disk (absolute paths) to the next message. */
+  attachFiles(paths: string[]): void;
   detach(id: string): void;
   setPicker(open: boolean, role?: 'strong' | 'fast'): void;
   createPath(path: string, dir: boolean): Promise<void>;
@@ -258,6 +261,8 @@ const savedTheme = (typeof localStorage !== 'undefined' && localStorage.getItem(
 const DEMO_PROJECT: OpenProject = { id: 'demo', name: 'taskly', rootPath: '/demo/taskly' };
 
 /** Calls the core and reports failures in the thread instead of dropping them. */
+export type Attachment = { id: string; label: string; text: string; path?: string };
+
 function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
   return call(name, args).catch((err: unknown) => {
     const s = useStore.getState();
@@ -709,6 +714,14 @@ export const useStore = create<State>((set, get) => ({
   attach(label, text) {
     set((s) => ({ attachments: [...s.attachments, { id: nid('a'), label, text: text.length > 20000 ? text.slice(-20000) : text }], agentOpen: true }));
   },
+  attachFiles(paths) {
+    if (!paths.length) return;
+    set((s) => {
+      const have = new Set(s.attachments.map((a) => a.path).filter(Boolean));
+      const add = paths.filter((p) => !have.has(p)).map((p) => ({ id: nid('a'), label: p.split(/[\\/]/).pop() || p, text: '', path: p }));
+      return { attachments: [...s.attachments, ...add], agentOpen: true };
+    });
+  },
   detach(id) {
     set((s) => ({ attachments: s.attachments.filter((a) => a.id !== id) }));
   },
@@ -823,7 +836,9 @@ export const useStore = create<State>((set, get) => ({
     if (walk) { void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
-    const t = atts.length ? `${t0}\n\n${atts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
+    const texts = atts.filter((a) => !a.path);
+    const paths = atts.flatMap((a) => (a.path ? [a.path] : []));
+    const t = texts.length ? `${t0}\n\n${texts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
     set((s) => ({
       attachments: [],
       feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: atts.length ? atts.map((a) => a.label) : undefined }],
@@ -834,7 +849,7 @@ export const useStore = create<State>((set, get) => ({
     const { files, saved } = get();
     const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
     void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
-      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
+      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, ...(paths.length ? { files: paths } : {}) });
     });
   },
   answerQuestions(setId, answers) {
