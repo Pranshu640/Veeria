@@ -53,6 +53,11 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-lsp-close`
 - `allow-lsp-hover`
 - `allow-lsp-definition`
+- `allow-lsp-completion`
+- `allow-lsp-completion-resolve`
+- `allow-lsp-signature-help`
+- `allow-lsp-references`
+- `allow-lsp-rename`
 - `allow-command-answer`
 - `allow-command-cancel`
 - `allow-commands-list`
@@ -749,6 +754,58 @@ Denies the lsp_close command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-lsp-completion`
+
+</td>
+<td>
+
+Enables the lsp_completion command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-completion`
+
+</td>
+<td>
+
+Denies the lsp_completion command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-completion-resolve`
+
+</td>
+<td>
+
+Enables the lsp_completion_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-completion-resolve`
+
+</td>
+<td>
+
+Denies the lsp_completion_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-lsp-definition`
 
 </td>
@@ -794,6 +851,84 @@ Enables the lsp_hover command without any pre-configured scope.
 <td>
 
 Denies the lsp_hover command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-references`
+
+</td>
+<td>
+
+Enables the lsp_references command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-references`
+
+</td>
+<td>
+
+Denies the lsp_references command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-rename`
+
+</td>
+<td>
+
+Enables the lsp_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-rename`
+
+</td>
+<td>
+
+Denies the lsp_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-signature-help`
+
+</td>
+<td>
+
+Enables the lsp_signature_help command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-signature-help`
+
+</td>
+<td>
+
+Denies the lsp_signature_help command without any pre-configured scope.
 
 </td>
 </tr>

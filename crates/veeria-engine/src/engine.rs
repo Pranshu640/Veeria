@@ -372,6 +372,76 @@ impl Engine {
             .await
     }
 
+    async fn lsp_for(
+        &self,
+        project_id: &str,
+        path: &str,
+    ) -> Result<(String, Arc<crate::lsp::LspClient>)> {
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        Ok((rel, self.lsp_client(project_id, lang).await?))
+    }
+
+    pub async fn lsp_completion(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<LspCompletionList> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.completion(&rel, line, col).await
+    }
+
+    pub async fn lsp_completion_resolve(
+        &self,
+        project_id: &str,
+        path: &str,
+        resolve: &str,
+    ) -> Result<LspCompletion> {
+        let (_, c) = self.lsp_for(project_id, path).await?;
+        c.completion_resolve(resolve).await
+    }
+
+    pub async fn lsp_signature_help(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Option<LspSignatureHelp>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.signature_help(&rel, line, col).await
+    }
+
+    pub async fn lsp_references(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Vec<LspLocation>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.references(&rel, line, col).await
+    }
+
+    /// The edits renaming the symbol at `line:col` would make. Nothing is written: the
+    /// UI applies them like the person's own edits.
+    pub async fn lsp_rename(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+        new_name: &str,
+    ) -> Result<LspRenameResult> {
+        let name = new_name.trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            bail!("a new name can't be empty or contain spaces");
+        }
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.rename(&rel, line, col, name).await
+    }
+
     // ---------------------------------------------------------------- walkthroughs
 
     /// Builds a tour over the call graph and saves it; veeria's notes are added in

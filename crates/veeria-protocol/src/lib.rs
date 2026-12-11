@@ -66,6 +66,12 @@ wire_enum! {
     pub enum CommandStatus { Pending, Blocked, Rejected, Running, Done, Failed, Cancelled, TimedOut }
     pub enum CommandStream { Stdout, Stderr }
     pub enum Severity { Info, Warning, Error }
+    /// What a completion item is (LSP CompletionItemKind, by name).
+    pub enum LspCompletionKind {
+        Text, Method, Function, Constructor, Field, Variable, Class, Interface, Module,
+        Property, Unit, Value, Enum, Keyword, Snippet, Color, File, Reference, Folder,
+        EnumMember, Constant, Struct, Event, Operator, TypeParameter
+    }
 }
 
 wire! {
@@ -481,6 +487,85 @@ wire! {
         pub path: String,
         pub start: TextPos,
         pub end: TextPos,
+    }
+
+    /// Replace `start..end` (end exclusive) with `newText`. Positions are 1-based.
+    pub struct LspTextEdit {
+        pub start: TextPos,
+        pub end: TextPos,
+        pub new_text: String,
+    }
+
+    pub struct LspFileEdit {
+        /// Project-relative.
+        pub path: String,
+        pub edits: Vec<LspTextEdit>,
+    }
+
+    pub struct LspCompletion {
+        pub label: String,
+        pub kind: LspCompletionKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub detail: Option<String>,
+        /// Markdown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub documentation: Option<String>,
+        pub insert_text: String,
+        /// `insertText` is a snippet (`$1`, `${2:name}`), as Monaco's insertAsSnippet.
+        pub snippet: bool,
+        /// The text the item replaces; absent means the word at the cursor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub range: Option<LspTextEdit>,
+        /// Other edits applied with the item, e.g. an auto-import at the top of the file.
+        pub additional_edits: Vec<LspTextEdit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub sort_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub filter_text: Option<String>,
+        /// Opaque: pass back to `lsp_completion_resolve` for docs and auto-import edits
+        /// the server fills in lazily. Absent when there is nothing to resolve.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub resolve: Option<String>,
+    }
+
+    pub struct LspCompletionList {
+        pub items: Vec<LspCompletion>,
+        /// More items exist: ask again as the person types.
+        pub incomplete: bool,
+    }
+
+    pub struct LspParameter {
+        pub label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub documentation: Option<String>,
+    }
+
+    pub struct LspSignature {
+        pub label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub documentation: Option<String>,
+        pub parameters: Vec<LspParameter>,
+    }
+
+    pub struct LspSignatureHelp {
+        pub signatures: Vec<LspSignature>,
+        pub active_signature: u32,
+        pub active_parameter: u32,
+    }
+
+    /// A rename's edits, not yet applied. `skipped` counts edits outside the project
+    /// (stdlib, node_modules), which veeria never changes.
+    pub struct LspRenameResult {
+        pub files: Vec<LspFileEdit>,
+        pub skipped: u32,
     }
 
     /// One line for the Output panel: the core's own notes or the OpenCode sidecar's log.
@@ -903,6 +988,12 @@ pub mod calls {
         /// `line`/`col` are 1-based.
         pub struct LspHover { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
         pub struct LspDefinition { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
+        pub struct LspCompletionArgs { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
+        pub struct LspCompletionResolve { pub project_id: Id, pub path: String, pub resolve: String }
+        pub struct LspSignatureHelpArgs { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
+        pub struct LspReferences { pub project_id: Id, pub path: String, pub line: u32, pub col: u32 }
+        /// Returns the edits; nothing is written.
+        pub struct LspRename { pub project_id: Id, pub path: String, pub line: u32, pub col: u32, pub new_name: String }
         pub struct CheckpointPreview { pub step_id: Id }
         /// Puts back the files and step states from before the latest rewind to this step.
         pub struct CheckpointUndoRewind { pub step_id: Id }

@@ -267,12 +267,56 @@ export type LogSource = "engine" | "opencode";
 
 export type LspClose = { projectId: string, path: string, };
 
+export type LspCompletion = { label: string, kind: LspCompletionKind, detail?: string, 
+/**
+ * Markdown.
+ */
+documentation?: string, insertText: string, 
+/**
+ * `insertText` is a snippet (`$1`, `${2:name}`), as Monaco's insertAsSnippet.
+ */
+snippet: boolean, 
+/**
+ * The text the item replaces; absent means the word at the cursor.
+ */
+range?: LspTextEdit, 
+/**
+ * Other edits applied with the item, e.g. an auto-import at the top of the file.
+ */
+additionalEdits: Array<LspTextEdit>, sortText?: string, filterText?: string, 
+/**
+ * Opaque: pass back to `lsp_completion_resolve` for docs and auto-import edits
+ * the server fills in lazily. Absent when there is nothing to resolve.
+ */
+resolve?: string, };
+
+export type LspCompletionArgs = { projectId: string, path: string, line: number, col: number, };
+
+/**
+ * What a completion item is (LSP CompletionItemKind, by name).
+ */
+export type LspCompletionKind = "text" | "method" | "function" | "constructor" | "field" | "variable" | "class" | "interface" | "module" | "property" | "unit" | "value" | "enum" | "keyword" | "snippet" | "color" | "file" | "reference" | "folder" | "enum-member" | "constant" | "struct" | "event" | "operator" | "type-parameter";
+
+export type LspCompletionList = { items: Array<LspCompletion>, 
+/**
+ * More items exist: ask again as the person types.
+ */
+incomplete: boolean, };
+
+export type LspCompletionResolve = { projectId: string, path: string, resolve: string, };
+
 export type LspDefinition = { projectId: string, path: string, line: number, col: number, };
 
 /**
  * A problem reported by the language server.
  */
 export type LspDiagnostic = { start: TextPos, end: TextPos, severity: Severity, message: string, code?: string, source?: string, };
+
+export type LspFileEdit = { 
+/**
+ * Project-relative.
+ */
+path: string, edits: Array<LspTextEdit>, };
 
 /**
  * `line`/`col` are 1-based.
@@ -285,7 +329,33 @@ export type LspLocation = {
  */
 path: string, start: TextPos, end: TextPos, };
 
+export type LspParameter = { label: string, documentation?: string, };
+
+export type LspReferences = { projectId: string, path: string, line: number, col: number, };
+
+/**
+ * Returns the edits; nothing is written.
+ */
+export type LspRename = { projectId: string, path: string, line: number, col: number, newName: string, };
+
+/**
+ * A rename's edits, not yet applied. `skipped` counts edits outside the project
+ * (stdlib, node_modules), which veeria never changes.
+ */
+export type LspRenameResult = { files: Array<LspFileEdit>, skipped: number, };
+
+export type LspSignature = { label: string, documentation?: string, parameters: Array<LspParameter>, };
+
+export type LspSignatureHelp = { signatures: Array<LspSignature>, activeSignature: number, activeParameter: number, };
+
+export type LspSignatureHelpArgs = { projectId: string, path: string, line: number, col: number, };
+
 export type LspSync = { projectId: string, path: string, text: string, };
+
+/**
+ * Replace `start..end` (end exclusive) with `newText`. Positions are 1-based.
+ */
+export type LspTextEdit = { start: TextPos, end: TextPos, newText: string, };
 
 export type LumiMood = "awake" | "look" | "happy" | "sleep";
 
