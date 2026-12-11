@@ -2995,12 +2995,19 @@ impl Engine {
             "Grade a developer's answers to comprehension questions about {about}. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
             lines.join("\n")
         );
-        let graded: Vec<AnswerFeedback> = match self
-            .oneshot(&pid, &prompt)
-            .await
-            .ok()
-            .and_then(|a| extract_json(&a))
-        {
+        let answer = match self.oneshot(&pid, &prompt).await {
+            Ok(a) => Some(a),
+            Err(e) => {
+                self.log(
+                    Some(&pid),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("grading failed: {e}"),
+                );
+                None
+            }
+        };
+        let graded: Vec<AnswerFeedback> = match answer.as_deref().and_then(extract_json) {
             Some(Value::Array(items)) => items
                 .iter()
                 .map(|i| AnswerFeedback {
@@ -3896,10 +3903,12 @@ impl Engine {
         let client = self.client(project_id).ok();
         let mut configured: Option<HashSet<String>> = None;
         let mut last = anyhow!("no model available");
-        for m in chain {
-            if self.is_limited(&m) {
-                continue;
-            }
+        // Models that hit a limit lately go last instead of being skipped: one
+        // slow answer marks a free model for an hour, and grading should still
+        // get an answer when every free model was busy a minute ago.
+        let (fresh, busy): (Vec<String>, Vec<String>) =
+            chain.into_iter().partition(|m| !self.is_limited(m));
+        for m in fresh.into_iter().chain(busy) {
             let r = ModelRef::parse(&m);
             if let Some(kind) = crate::agents::Kind::from_provider(&r.provider) {
                 // A CLI that the last check found missing or signed out is skipped.
@@ -3927,6 +3936,7 @@ impl Engine {
                         if opencode::is_limit_error(&e.to_string()) {
                             self.mark_limited(&m, opencode::is_provider_wide_limit(&e.to_string()));
                         }
+                        tracing::warn!("asking {m} failed: {e}");
                         last = e;
                     }
                 }
@@ -3969,14 +3979,19 @@ impl Engine {
             .await;
             match out {
                 Ok(Ok(t)) if !t.trim().is_empty() => return Ok(t.trim().to_string()),
-                Ok(Ok(_)) => last = anyhow!("{m} returned nothing"),
+                Ok(Ok(_)) => {
+                    tracing::warn!("asking {m}: empty answer");
+                    last = anyhow!("{m} returned nothing")
+                }
                 Ok(Err(e)) => {
                     if opencode::is_limit_error(&e.to_string()) {
                         self.mark_limited(&m, opencode::is_provider_wide_limit(&e.to_string()));
                     }
+                    tracing::warn!("asking {m} failed: {e}");
                     last = e;
                 }
                 Err(_) => {
+                    tracing::warn!("asking {m}: no answer within 45 s");
                     let _ = client.abort(&session).await;
                     self.mark_limited(&m, false);
                     last = anyhow!("{m} did not answer within 45 s");
