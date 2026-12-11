@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime exceptions for the signed macOS build (VEE-065).
+  Tauri applies these to the app and to the bundled OpenCode sidecar.
+  OpenCode is a Bun-compiled binary: Bun's JavaScriptCore JIT needs
+  allow-jit and allow-unsigned-executable-memory, and it loads native
+  modules that are not signed with our Team ID, hence
+  disable-library-validation. Without these the sidecar dies at launch
+  under the hardened runtime that notarization requires.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
