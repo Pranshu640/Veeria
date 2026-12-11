@@ -9,15 +9,19 @@ interface TreeNode { name: string; path: string; children: TreeNode[]; file: boo
 
 function buildTree(files: string[], dirs: string[]): TreeNode[] {
   const root: TreeNode = { name: '', path: '', children: [], file: false };
+  // Path -> node, so a project of tens of thousands of files builds in linear time.
+  const byPath = new Map<string, TreeNode>([['', root]]);
   const add = (p: string, isFile: boolean) => {
     const parts = p.split('/').filter(Boolean);
     let cur = root;
+    let path = '';
     parts.forEach((part, i) => {
-      const path = parts.slice(0, i + 1).join('/');
-      let n = cur.children.find((c) => c.name === part);
+      path = path ? `${path}/${part}` : part;
+      let n = byPath.get(path);
       if (!n) {
         n = { name: part, path, children: [], file: isFile && i === parts.length - 1 };
         cur.children.push(n);
+        byPath.set(path, n);
       }
       cur = n;
     });
@@ -60,6 +64,31 @@ export function Explorer() {
   const name = useStore((s) => s.project?.name ?? 'no project');
   const active = useStore((s) => s.active);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const ignored = useStore((s) => s.ignored);
+  const truncated = useStore((s) => s.treeTruncated);
+  const root = useStore((s) => s.project?.rootPath);
+  // Folders with something listed inside. An ignored folder starts unlisted (VEE-043) and is
+  // read from disk the first time it is opened.
+  const listed = useMemo(() => {
+    const out = new Set<string>();
+    for (const p of [...tree, ...dirs]) { const i = p.lastIndexOf('/'); if (i > 0) out.add(p.slice(0, i)); }
+    return out;
+  }, [tree, dirs]);
+  const closed = useMemo(() => {
+    const c = new Set(collapsed);
+    for (const d of dirs) if (ignored.has(d) && !listed.has(d)) c.add(d);
+    return c;
+  }, [collapsed, dirs, ignored, listed]);
+  // A big project opens with its folders closed; a small one opens fully, as before.
+  const initFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!root || !tree.length || initFor.current === root) return;
+    initFor.current = root;
+    if (tree.length > 300) {
+      const keep = new Set(active ? ancestors(active) : []);
+      setCollapsed(new Set(dirs.filter((d) => !keep.has(d))));
+    } else setCollapsed(new Set());
+  }, [root, tree.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [edit, setEdit] = useState<Edit | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [confirmDel, setConfirmDel] = useState<string[] | null>(null);
@@ -72,10 +101,10 @@ export function Explorer() {
   // Rows in screen order, for arrows and shift-click.
   const visible = useMemo(() => {
     const out: TreeNode[] = [];
-    const walk = (ns: TreeNode[]) => ns.forEach((n) => { out.push(n); if (!n.file && !collapsed.has(n.path)) walk(n.children); });
+    const walk = (ns: TreeNode[]) => ns.forEach((n) => { out.push(n); if (!n.file && !closed.has(n.path)) walk(n.children); });
     walk(nodes);
     return out;
-  }, [nodes, collapsed]);
+  }, [nodes, closed]);
   const isDir = (p: string) => dirs.includes(p) || visible.some((n) => n.path === p && !n.file);
 
   const here = () => {
@@ -87,7 +116,10 @@ export function Explorer() {
     setErr(null);
     try { await fn(); } catch (e) { setErr(String(e).replace(/^Error: /, '')); }
   };
-  const expand = (paths: string[]) => setCollapsed((c) => { const n = new Set(c); paths.forEach((p) => n.delete(p)); return n; });
+  const expand = (paths: string[]) => {
+    for (const p of paths) if (ignored.has(p) && !listed.has(p)) void run(() => useStore.getState().loadDir(p));
+    setCollapsed((c) => { const n = new Set(c); paths.forEach((p) => n.delete(p)); return n; });
+  };
   const commit = (value: string) => {
     const e = edit;
     setEdit(null);
@@ -158,7 +190,8 @@ export function Explorer() {
     setSel([n.path]);
     setAnchor(n.path);
     if (n.file) useStore.getState().open(n.path, undefined, true);
-    else setCollapsed((c) => { const s = new Set(c); if (s.has(n.path)) s.delete(n.path); else s.add(n.path); return s; });
+    else if (closed.has(n.path)) expand([n.path]);
+    else setCollapsed((c) => new Set(c).add(n.path));
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -178,10 +211,10 @@ export function Explorer() {
     };
     if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); go(i < 0 ? 0 : i - 1); }
-    else if (e.key === 'ArrowRight' && node && !node.file) { e.preventDefault(); if (collapsed.has(node.path)) expand([node.path]); else go(i + 1); }
+    else if (e.key === 'ArrowRight' && node && !node.file) { e.preventDefault(); if (closed.has(node.path)) expand([node.path]); else go(i + 1); }
     else if (e.key === 'ArrowLeft' && node) {
       e.preventDefault();
-      if (!node.file && !collapsed.has(node.path)) setCollapsed((c) => new Set(c).add(node.path));
+      if (!node.file && !closed.has(node.path)) setCollapsed((c) => new Set(c).add(node.path));
       else { const p = parentOf(node.path); if (p) { setSel([p]); setAnchor(p); } }
     } else if (e.key === 'Enter' && node) { e.preventDefault(); if (node.file) useStore.getState().open(node.path); else click({} as React.MouseEvent, node); }
     else if (e.key === 'F2' && node) { e.preventDefault(); setEdit({ kind: 'rename', path: node.path }); }
@@ -191,7 +224,7 @@ export function Explorer() {
   };
 
   const rowProps = {
-    collapsed, sel, edit, commit, dropTo,
+    collapsed: closed, ignored, sel, edit, commit, dropTo,
     cancel: () => { setEdit(null); treeRef.current?.focus(); },
     onClick: click,
     onMenu: (e: React.MouseEvent, node: TreeNode) => { e.preventDefault(); setConfirmDel(null); if (!sel.includes(node.path)) setSel([node.path]); setMenu({ x: e.clientX, y: e.clientY, node }); },
@@ -246,6 +279,7 @@ export function Explorer() {
       >
         {edit && edit.kind !== 'rename' && edit.parent === '' && <NewRow depth={0} dir={edit.kind === 'new-dir'} commit={commit} cancel={rowProps.cancel} />}
         {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} {...rowProps} />)}
+        {truncated && <p className="muted vx-tree-note">This project has more files than veeria lists. Use search or quick open (⌘P) for the rest.</p>}
       </div>
       {menu && (
         <div className="vx-menu card" style={{ left: Math.min(menu.x, window.innerWidth - 290), top: Math.min(menu.y, window.innerHeight - 320) }} onPointerDown={(e) => e.stopPropagation()} role="menu">
@@ -298,14 +332,15 @@ function openTerminalAt(rel: string) {
 }
 
 type RowProps = {
-  node: TreeNode; depth: number; collapsed: Set<string>; sel: string[]; dropTo: string | null;
+  node: TreeNode; depth: number; collapsed: Set<string>; ignored: Set<string>; sel: string[]; dropTo: string | null;
   edit: Edit | null; commit: (v: string) => void; cancel: () => void;
   onClick: (e: React.MouseEvent, n: TreeNode) => void; onMenu: (e: React.MouseEvent, n: TreeNode) => void;
   onDrag: (e: React.DragEvent, n: TreeNode) => void; onDragOver: (e: React.DragEvent, n: TreeNode) => void; onDrop: (e: React.DragEvent) => void;
 };
 
 function TreeRow(p: RowProps) {
-  const { node, depth, collapsed, sel, edit, commit, cancel, dropTo } = p;
+  const { node, depth, collapsed, ignored, sel, edit, commit, cancel, dropTo } = p;
+  const dim = ignored.has(node.path) ? ' ignored' : '';
   const active = useStore((s) => s.active === node.path);
   const dirty = useStore((s) => node.file && s.files[node.path] != null && s.saved[node.path] != null && s.files[node.path] !== s.saved[node.path]);
   const badgeKey = useStore((s) => {
@@ -346,7 +381,7 @@ function TreeRow(p: RowProps) {
     return (
       <div className={dropTo === node.path ? 'vx-tree-drop' : undefined}>
         {renaming ? <NewRow depth={depth} dir initial={node.name} commit={commit} cancel={cancel} /> : (
-          <div role="treeitem" aria-expanded={open} aria-selected={selected} className={`vx-tree-row dir ${selected ? 'sel' : ''}`} style={pad} {...common}>
+          <div role="treeitem" aria-expanded={open} aria-selected={selected} className={`vx-tree-row dir ${selected ? 'sel' : ''}${dim}`} title={dim ? 'Ignored by .gitignore' : undefined} style={pad} {...common}>
             <span className="vx-tree-chev" style={{ transform: open ? 'rotate(90deg)' : 'none' }}><Icon name="chev" size={11} /></span>
             <Icon name="folder" size={14} color="var(--text-3)" />
             <span className="vx-ellipsis">{node.name}</span>
@@ -361,7 +396,7 @@ function TreeRow(p: RowProps) {
   if (renaming) return <NewRow depth={depth} dir={false} initial={node.name} commit={commit} cancel={cancel} />;
   const fi = fileIcon(node.name);
   return (
-    <div role="treeitem" aria-selected={selected} className={`vx-tree-row ${active ? 'on' : ''} ${selected ? 'sel' : ''}`} style={pad} {...common}>
+    <div role="treeitem" aria-selected={selected} className={`vx-tree-row ${active ? 'on' : ''} ${selected ? 'sel' : ''}${dim}`} style={pad} {...common}>
       <span className="vx-tree-chev" />
       <Icon name={fi.icon} size={14} color={fi.color} />
       <span className="vx-ellipsis" style={nameColor ? { color: nameColor } : undefined}>{node.name}</span>

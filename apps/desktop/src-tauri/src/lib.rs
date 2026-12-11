@@ -1,6 +1,7 @@
 //! veeria desktop shell. The window renders the web UI in apps/desktop/src; all project state,
 //! the agent and file writes live in the veeria core, reached through the veeria Tauri plugin.
 
+mod files;
 mod git;
 mod pty;
 mod sample;
@@ -27,6 +28,7 @@ pub fn run() {
             git::git_checkout,
             git::git_discard,
             git::git_sync,
+            files::files_index,
             sample::sample_create
         ])
         .run(tauri::generate_context!())

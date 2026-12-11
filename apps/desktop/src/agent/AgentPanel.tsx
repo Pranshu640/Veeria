@@ -70,6 +70,8 @@ function Resizer() {
 function TourCard({ walk }: { walk: Walkthrough }) {
   const tour = useStore((s) => s.tour);
   const playing = tour?.walk.id === walk.id;
+  const quizzing = useStore((s) => s.quizzing === walk.id);
+  const quizzed = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.walkthroughId === walk.id));
   const st = useStore.getState;
   return (
     <div className="vx-card vx-tour-card">
@@ -94,6 +96,9 @@ function TourCard({ walk }: { walk: Walkthrough }) {
         {playing
           ? <button className="btn sm ghost" onClick={() => st().endTour()}>End walkthrough</button>
           : <button className="btn sm" onClick={() => st().playWalkthrough(walk)}><Icon name="play" size={12} /> Play again</button>}
+        {quizzing
+          ? <span className="muted px" style={{ fontSize: 12 }}>writing questions…</span>
+          : !quizzed && walk.notesReady && <button className="btn sm ghost" onClick={() => void st().quizTour(walk.id)}><Icon name="ask" size={12} /> Check my understanding</button>}
       </div>
     </div>
   );
@@ -253,7 +258,7 @@ function QuestionsCard({ item }: { item: Extract<FeedItem, { kind: 'questions' }
     return (
       <div className="vx-check">
         <Icon name="ask" size={14} color="var(--text-4)" />
-        <span className="muted">Skipped {set.questions.length} question{set.questions.length === 1 ? '' : 's'} about this change.</span>
+        <span className="muted">Skipped {set.questions.length} question{set.questions.length === 1 ? '' : 's'} about this {set.walkthroughId ? 'walkthrough' : 'change'}.</span>
         <button className="btn ghost xs" style={{ marginLeft: 'auto' }} onClick={() => useStore.setState((s) => ({ feed: s.feed.map((f) => (f.id === item.id && f.kind === 'questions' ? { ...f, skipped: false } : f)) }))}>Answer now</button>
       </div>
     );
