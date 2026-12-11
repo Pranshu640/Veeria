@@ -1,6 +1,7 @@
 import { useStore, FLOW_TAB, SETTINGS_TAB, stepHunks, isViewTab } from '../state/store';
 import { toggleTheme, usePrefs } from '../state/prefs';
 import { openFolder } from '../state/workspace';
+import { pickAndImport } from '../shell/importFiles';
 import { useOnboarding, openSample } from '../onboarding/sample';
 import type { IconName } from '../shell/Icon';
 import { MD_PREFIX, isMarkdown } from '../preview/kinds';
@@ -63,6 +64,7 @@ const tabJumps: Command[] = Array.from({ length: 9 }, (_, i) => ({
 export const COMMANDS: Command[] = [
   // File
   { id: 'file.openFolder', title: 'Open folder…', category: 'File', keys: ['mod+o'], icon: 'folder', menu: 'file', when: () => st().core, run: () => void openFolder() },
+  { id: 'file.import', title: 'Import files…', category: 'File', keys: ['mod+i'], icon: 'plus', menu: 'file', when: () => st().core && !!st().project, run: () => { st().setPanel('files'); void pickAndImport().catch((e) => window.dispatchEvent(new CustomEvent('vx-explorer-error', { detail: String(e).replace(/^Error: /, '') }))); } },
   { id: 'file.save', title: 'Save', category: 'File', keys: ['mod+s'], icon: 'files', menu: 'file', sep: true, when: hasFile, run: () => { const a = st().active; if (a) void st().saveFile(a); } },
   {
     id: 'file.saveAll', title: 'Save all', category: 'File', keys: ['mod+alt+s'], icon: 'files', menu: 'file',
