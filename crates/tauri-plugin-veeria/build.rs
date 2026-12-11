@@ -69,6 +69,7 @@ const COMMANDS: &[&str] = &[
     "models_set_key",
     "models_keys",
     "models_remove_key",
+    "agents_status",
 ];
 
 fn main() {

@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
-  ModelInfo, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
+  ModelInfo, AgentCli, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
   ThreadFeed, ThreadSummary, Walkthrough, CommandRun,
 } from '@veeria/contracts';
 import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
-import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
+import { DEMO_MODELS, DEMO_SETTINGS, DEMO_AGENTS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
 import { isImage, absPath } from '../preview/kinds';
 
@@ -107,6 +107,8 @@ export interface State {
   usage: UsageInfo;
   settings: ProjectSettings | null;
   models: ModelInfo[];
+  /** Agent CLIs that bring the person's own plan (Codex, Claude Code, Gemini CLI, Antigravity). */
+  agents: AgentCli[];
   modelsState: 'idle' | 'loading' | 'ready' | 'error';
   modelsError: string | null;
   pickerOpen: boolean;
@@ -152,7 +154,8 @@ export interface State {
   /** Opens the bottom panel on one of its views. */
   setBottom(view: 'terminal' | 'problems' | 'output'): void;
   setTermHeight(h: number): void;
-  loadModels(): Promise<void>;
+  /** refreshAgents asks the agent CLIs again (after the person signed in). */
+  loadModels(refreshAgents?: boolean): Promise<void>;
   /** role "strong" plans and writes code; "fast" explains and grades. Value is "provider/model". */
   setModel(role: 'strong' | 'fast', full: string): Promise<void>;
   setKey(provider: string, key: string): Promise<void>;
@@ -342,6 +345,7 @@ export const useStore = create<State>((set, get) => ({
   usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
+  agents: [],
   modelsState: 'idle',
   modelsError: null,
   pickerOpen: false,
@@ -644,14 +648,16 @@ export const useStore = create<State>((set, get) => ({
     set({ pickerOpen: open, pickerRole: role });
     if (open && get().modelsState !== 'ready') void get().loadModels();
   },
-  async loadModels() {
+  async loadModels(refreshAgents = false) {
     const { project, core } = get();
-    if (!core) { set({ models: DEMO_MODELS, modelsState: 'ready' }); return; }
+    if (!core) { set({ models: DEMO_MODELS, agents: DEMO_AGENTS, modelsState: 'ready' }); return; }
     if (!project) return;
     set({ modelsState: 'loading', modelsError: null });
     try {
+      // The CLI check first: models_list reuses it for the CLIs' models.
+      const agents = (await call('agents_status', { refresh: refreshAgents }).catch(() => [])) as AgentCli[];
       const models = (await call('models_list', { projectId: project.id })) as ModelInfo[];
-      set({ models, modelsState: 'ready' });
+      set({ models, agents, modelsState: 'ready' });
     } catch (err) {
       set({ modelsState: 'error', modelsError: String(err) });
     }

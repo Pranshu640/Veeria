@@ -65,6 +65,8 @@ wire_enum! {
     /// `blocked` is never run (see `blockedReason`).
     pub enum CommandStatus { Pending, Blocked, Rejected, Running, Done, Failed, Cancelled, TimedOut }
     pub enum CommandStream { Stdout, Stderr }
+    /// An agent CLI (Codex, Claude Code, Gemini CLI, Antigravity) on this computer.
+    pub enum AgentCliState { Ready, NotInstalled, SignedOut, Error }
     pub enum Severity { Info, Warning, Error }
     /// What a document symbol is (LSP SymbolKind, by name).
     pub enum LspSymbolKind {
@@ -274,6 +276,21 @@ wire! {
         pub provider: String,
         /// "keychain", or "file" on a system without one.
         pub stored_in: String,
+    }
+
+    /// An agent CLI that brings the person's own plan (VEE-064). Its models show in
+    /// the picker under provider `id` once it is ready.
+    pub struct AgentCli {
+        /// Provider id in model ids: "codex", "claude-code", "gemini-cli", "antigravity".
+        pub id: String,
+        pub name: String,
+        /// The plan it uses, e.g. "ChatGPT plan".
+        pub plan: String,
+        pub state: AgentCliState,
+        /// The account when ready, else what went wrong.
+        pub detail: Option<String>,
+        /// A terminal command that fixes it (install or sign in).
+        pub fix: Option<String>,
     }
 
     pub struct ModelInfo {
@@ -1017,6 +1034,9 @@ pub mod calls {
         /// One confirm for a routine function: accepts its pending routine hunks.
         pub struct HunkConfirmSymbol { pub step_id: Id, pub symbol: String }
         pub struct ModelsList { pub project_id: Id }
+        /// The agent CLIs and whether each is installed and signed in. `refresh`
+        /// asks them again instead of answering from the last minute's check.
+        pub struct AgentsStatus { pub refresh: Option<bool> }
         pub struct ModelsSetKey { pub project_id: Id, pub provider: String, pub key: String }
         /// Deletes a saved key from the keychain.
         pub struct ModelsRemoveKey { pub provider: String }

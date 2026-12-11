@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ModelInfo } from '@veeria/contracts';
+import type { AgentCli, ModelInfo } from '@veeria/contracts';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../state/store';
 import { Icon } from '../shell/Icon';
@@ -16,7 +16,15 @@ export const KEY_PROVIDERS: { id: string; name: string; where: string; note?: st
   { id: 'xai', name: 'xAI', where: 'console.x.ai' },
 ];
 
-const NAMES: Record<string, string> = { opencode: 'OpenCode', ...Object.fromEntries(KEY_PROVIDERS.map((p) => [p.id, p.name])) };
+/** Agent CLIs that run on the person's own plan. id is the provider part of a model id. */
+export const AGENT_PROVIDERS: Record<string, string> = {
+  codex: 'Codex',
+  'claude-code': 'Claude Code',
+  'gemini-cli': 'Gemini CLI',
+  antigravity: 'Antigravity',
+};
+
+const NAMES: Record<string, string> = { opencode: 'OpenCode', ...AGENT_PROVIDERS, ...Object.fromEntries(KEY_PROVIDERS.map((p) => [p.id, p.name])) };
 export const providerName = (id: string) => NAMES[id] ?? id;
 export const shortModel = (model: string) => model.split('/').pop()!.replace(/[-:]free$/, '');
 export function splitFull(full: string) {
@@ -66,7 +74,7 @@ export function ModelPicker() {
 
 /** Provider and model list with key entry. Used in the popover and the Models side panel. */
 export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPicked?: () => void }) {
-  const { models, modelsState, modelsError, settings, project, core } = useStore(useShallow((s) => ({ models: s.models, modelsState: s.modelsState, modelsError: s.modelsError, settings: s.settings, project: s.project, core: s.core })));
+  const { models, agents, modelsState, modelsError, settings, project, core } = useStore(useShallow((s) => ({ models: s.models, agents: s.agents, modelsState: s.modelsState, modelsError: s.modelsError, settings: s.settings, project: s.project, core: s.core })));
   const [role, setRole] = useState<'strong' | 'fast'>(() => useStore.getState().pickerRole);
   const [q, setQ] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -89,8 +97,9 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
   const groups = useMemo(() => {
     const g = new Map<string, ModelInfo[]>();
     for (const m of shown) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
-    // OpenCode's free models first, then the order the engine gave.
-    return [...g.entries()].sort((a, b) => (a[0] === 'opencode' ? -1 : b[0] === 'opencode' ? 1 : 0));
+    // OpenCode's free models first, then the person's own plans, then the order the engine gave.
+    const rank = (p: string) => (p === 'opencode' ? 0 : p in AGENT_PROVIDERS ? 1 : 2);
+    return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
   }, [shown]);
   const flat = groups.flatMap(([, ms]) => ms);
   useEffect(() => setCursor(0), [q, role]);
@@ -133,7 +142,7 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
           <div key={prov} className="vx-mgroup">
             <div className="vx-mgroup-head">
               <span>{providerName(prov)}</span>
-              <span className="muted">{prov === 'opencode' ? 'free, no key needed' : `${ms.length} models`}</span>
+              <span className="muted">{groupNote(prov, ms.length, agents)}</span>
             </div>
             {ms.map((m) => {
               const full = `${m.provider}/${m.model}`;
@@ -150,9 +159,9 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
                   <span className="vx-mrow-name">{m.name}</span>
                   <span className="mono muted vx-mrow-id">{m.model}</span>
                   <span style={{ flex: 1 }} />
-                  {m.privacy !== 'private' && <span className="vx-mrow-warn" title={m.privacy === 'may-train' ? 'The provider may train on your code' : 'The provider keeps prompts for a while'}>{m.privacy === 'may-train' ? 'may train' : 'keeps logs'}</span>}
+                  {m.privacy !== 'private' && !(m.provider in AGENT_PROVIDERS) && <span className="vx-mrow-warn" title={m.privacy === 'may-train' ? 'The provider may train on your code' : 'The provider keeps prompts for a while'}>{m.privacy === 'may-train' ? 'may train' : 'keeps logs'}</span>}
                   {m.role === 'fast' && <span className="muted vx-mrow-tag">fast</span>}
-                  {m.free ? <span className="vx-free">free</span> : <span className="muted vx-mrow-tag">paid</span>}
+                  {m.free ? <span className="vx-free">free</span> : m.provider in AGENT_PROVIDERS ? <span className="muted vx-mrow-tag">your plan</span> : <span className="muted vx-mrow-tag">paid</span>}
                 </button>
               );
             })}
@@ -162,7 +171,53 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
           <div className="vx-mlist-empty muted">Current: <span className="mono">{current}</span> (its provider isn't connected)</div>
         )}
       </div>
+      <Subscriptions agents={agents} />
       <Keys connected={connected} disabled={core && !project} />
+    </div>
+  );
+}
+
+function groupNote(prov: string, count: number, agents: AgentCli[]) {
+  if (prov === 'opencode') return 'free, no key needed';
+  const a = agents.find((x) => x.id === prov);
+  if (a) return `your ${a.plan}${a.detail && a.detail !== a.plan ? ` (${a.detail})` : ''}`;
+  return `${count} models`;
+}
+
+const STATE_LINE: Record<string, string> = {
+  'not-installed': 'not installed',
+  'signed-out': 'not signed in',
+  error: "couldn't check",
+};
+
+/** The person's own plans through their agent CLIs: what is missing and the command that fixes it. */
+function Subscriptions({ agents }: { agents: AgentCli[] }) {
+  const [busy, setBusy] = useState(false);
+  const notReady = agents.filter((a) => a.state !== 'ready');
+  if (agents.length === 0) return null;
+  const recheck = async () => {
+    setBusy(true);
+    try { await useStore.getState().loadModels(true); } finally { setBusy(false); }
+  };
+  return (
+    <div className="vx-keys vx-subs">
+      <div className="vx-mgroup-head">
+        <span>Your subscriptions</span>
+        <span className="muted">Each app signs in with its own login.</span>
+      </div>
+      {notReady.map((a) => (
+        <div key={a.id} className="vx-sub-row" title={a.detail ?? undefined}>
+          <div className="vx-sub-line">
+            <span className="vx-sub-name">{a.name}</span>
+            <span className="muted">{a.plan}, {STATE_LINE[a.state] ?? a.state}</span>
+          </div>
+          {a.fix && <div className="mono vx-sub-fix">{a.fix}</div>}
+        </div>
+      ))}
+      <div className="vx-sub-foot">
+        <span className="muted">{notReady.length === 0 ? 'All four are ready. Their models are listed above.' : 'Run the command in a terminal, then check again.'}</span>
+        <button className="btn sm" disabled={busy} onClick={() => void recheck()}>{busy ? 'Checking…' : 'Check again'}</button>
+      </div>
     </div>
   );
 }

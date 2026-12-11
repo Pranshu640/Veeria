@@ -51,6 +51,10 @@ struct Inner {
     logs: Mutex<std::collections::VecDeque<LogLine>>,
     /// Provider keys (VEE-034): the OS keychain, or keys.json without one.
     secrets: Box<dyn crate::keys::SecretStore>,
+    /// Where agent CLI sessions report (VEE-064).
+    agent_events: crate::agents::Events,
+    /// The last check of the agent CLIs, reused for a minute.
+    probes: tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::agents::Probe>)>>,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -89,6 +93,10 @@ struct ThreadRt {
     last_files: Vec<FilePart>,
     /// Told to the agent with the next message (e.g. after a rewind).
     note: Option<String>,
+    /// The agent CLI session when the thread runs on Codex, Claude Code and the like.
+    cli: Option<Arc<crate::agents::Session>>,
+    /// The model the person chose when `model_idx` was last reset.
+    chosen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -214,6 +222,7 @@ impl Engine {
         let secrets = pick_secret_store(&cfg.data_dir);
         let (bridge, mut calls, mut cancels) = Bridge::start().await?;
         let (events, _) = broadcast::channel(1024);
+        let (agent_events, mut agent_rx) = tokio::sync::mpsc::unbounded_channel();
         let engine = Engine(Arc::new(Inner {
             cfg,
             events,
@@ -224,6 +233,8 @@ impl Engine {
             logs: Mutex::new(Default::default()),
             lsp: Default::default(),
             secrets,
+            agent_events,
+            probes: Default::default(),
         }));
         engine.migrate_keys();
         let e = engine.clone();
@@ -231,6 +242,13 @@ impl Engine {
             while let Some(call) = calls.recv().await {
                 let e = e.clone();
                 tokio::spawn(async move { e.handle_call(call).await });
+            }
+        });
+        let e = engine.clone();
+        tokio::spawn(async move {
+            // In order, one at a time: deltas must not overtake each other.
+            while let Some((session, ev)) = agent_rx.recv().await {
+                e.on_cli_event(&session, ev).await;
             }
         });
         let e = engine.clone();
@@ -1443,7 +1461,8 @@ impl Engine {
             let thread_ids: Vec<Id> = st
                 .threads
                 .values()
-                .filter(|t| t.thread.project_id == project_id)
+                // Threads on an agent CLI keep their session: only OpenCode restarts.
+                .filter(|t| t.thread.project_id == project_id && t.cli.is_none())
                 .map(|t| t.thread.id.clone())
                 .collect();
             for id in &thread_ids {
@@ -1659,6 +1678,8 @@ impl Engine {
                 last_prompt: None,
                 last_files: Vec::new(),
                 note: None,
+                cli: None,
+                chosen: None,
             });
         Ok(pid)
     }
@@ -1753,6 +1774,8 @@ impl Engine {
                 last_prompt: None,
                 last_files: Vec::new(),
                 note: None,
+                cli: None,
+                chosen: None,
             },
         );
         self.emit(ServerEvent::ThreadUpdated {
@@ -1853,7 +1876,71 @@ impl Engine {
         if let Some(set) = self.blocking_questions(&pid) {
             bail!("Answers required is on: answer veeria's questions first (question set {set})");
         }
-        let client = self.client(&pid)?;
+        // The model this message goes to, skipping models limited right now.
+        let model = {
+            let chain = self.model_chain(&pid);
+            // Fallback progress belongs to the chosen model: a new choice starts over.
+            let start = {
+                let mut st = self.0.st.lock().unwrap();
+                match st.threads.get_mut(thread_id) {
+                    Some(t) if t.chosen.as_deref() == Some(chain[0].as_str()) => t.model_idx,
+                    Some(t) => {
+                        t.chosen = Some(chain[0].clone());
+                        t.model_idx = 0;
+                        0
+                    }
+                    None => 0,
+                }
+            };
+            let mut idx = start.min(chain.len() - 1);
+            while idx + 1 < chain.len() && self.is_limited(&chain[idx]) {
+                idx += 1;
+            }
+            if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(thread_id) {
+                t.model_idx = idx;
+            }
+            ModelRef::parse(&chain[idx])
+        };
+        let cli_kind = crate::agents::Kind::from_provider(&model.provider);
+        // A thread that switched between OpenCode and a CLI (or between CLIs)
+        // starts a fresh session there, with its history handed over.
+        let stale = {
+            let mut st = self.0.st.lock().unwrap();
+            let t = st
+                .threads
+                .get_mut(thread_id)
+                .ok_or_else(|| anyhow!("unknown thread"))?;
+            let keep = match (&t.session, cli_kind) {
+                (None, _) => true,
+                (Some(s), None) => !crate::agents::is_cli_session(s),
+                (Some(_), Some(k)) => t.cli.as_ref().is_some_and(|c| c.kind() == k),
+            };
+            if keep {
+                None
+            } else {
+                let old = t.session.take();
+                let cli = t.cli.take();
+                if let Some(o) = &old {
+                    st.session_thread.remove(o);
+                }
+                Some((old, cli))
+            }
+        };
+        if let Some((old, cli)) = stale {
+            match (old, cli) {
+                (_, Some(cli)) => cli.abort().await,
+                (Some(old), None) => {
+                    if let Ok(c) = self.client(&pid) {
+                        let _ = c.delete_session(&old).await;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let client = match cli_kind {
+            None => Some(self.client(&pid)?),
+            Some(_) => None,
+        };
         let mut fresh = false;
         let session = {
             let existing = self
@@ -1866,7 +1953,37 @@ impl Engine {
                 .and_then(|t| t.session.clone());
             match existing {
                 Some(s) => s,
+                None if cli_kind.is_some() => {
+                    let kind = cli_kind.unwrap();
+                    let s = new_id(crate::agents::SESSION_PREFIX.trim_end_matches('_'));
+                    let root = self.gate(&pid)?.lock().unwrap().root.clone();
+                    let project_rules =
+                        std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
+                    let agent_md =
+                        opencode::agent_prompt(&risk::guidelines_for(project_rules.as_deref()));
+                    let cli = crate::agents::Session::start(
+                        kind,
+                        crate::agents::Start {
+                            session: s.clone(),
+                            cwd: root,
+                            model: model.model.clone(),
+                            instructions: crate::agents::instructions(&agent_md),
+                            mcp_url: self.0.bridge.mcp_url(&s),
+                            events: self.0.agent_events.clone(),
+                        },
+                    )
+                    .await?;
+                    fresh = true;
+                    let mut st = self.0.st.lock().unwrap();
+                    st.session_thread.insert(s.clone(), thread_id.into());
+                    if let Some(t) = st.threads.get_mut(thread_id) {
+                        t.session = Some(s.clone());
+                        t.cli = Some(cli);
+                    }
+                    s
+                }
                 None => {
+                    let client = client.as_ref().expect("an OpenCode thread has a client");
                     let title = self
                         .0
                         .st
@@ -1896,8 +2013,7 @@ impl Engine {
         } else {
             None
         };
-        let (prompt, model) = {
-            let chain = self.model_chain(&pid);
+        let prompt = {
             let mut st = self.0.st.lock().unwrap();
             let t = st
                 .threads
@@ -1917,21 +2033,17 @@ impl Engine {
             prompt.push_str(&context_note);
             prompt.push_str(text);
             prompt.push_str(&attached.inline);
+            if cli_kind.is_some() && !attached.parts.is_empty() {
+                let names: Vec<&str> = attached.parts.iter().map(|p| p.filename.as_str()).collect();
+                prompt.push_str(&format!(
+                    "\n\n[veeria] The person also attached {} that veeria cannot pass to this agent: {}.",
+                    if names.len() == 1 { "a file" } else { "files" },
+                    names.join(", ")
+                ));
+            }
             t.last_prompt = Some(prompt.clone());
             t.last_files = attached.parts.clone();
-            let idx = t.model_idx.min(chain.len() - 1);
-            (prompt, idx)
-        };
-        let model = {
-            let chain = self.model_chain(&pid);
-            let mut idx = model.min(chain.len() - 1);
-            while idx + 1 < chain.len() && self.is_limited(&chain[idx]) {
-                idx += 1;
-            }
-            if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(thread_id) {
-                t.model_idx = idx;
-            }
-            ModelRef::parse(&chain[idx])
+            prompt
         };
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
         self.0
@@ -1940,11 +2052,62 @@ impl Engine {
             .unwrap()
             .last_activity
             .insert(thread_id.into(), now_ms());
-        client
-            .prompt_async(&session, "veeria", &model, &prompt, &attached.parts)
-            .await?;
+        match &client {
+            Some(client) => {
+                client
+                    .prompt_async(&session, "veeria", &model, &prompt, &attached.parts)
+                    .await?
+            }
+            None => {
+                let cli = self
+                    .0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .threads
+                    .get(thread_id)
+                    .and_then(|t| t.cli.clone())
+                    .ok_or_else(|| anyhow!("the agent session ended"))?;
+                if let Err(err) = cli.prompt(&model.model, &prompt).await {
+                    self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+                    return Err(err);
+                }
+            }
+        }
         self.spawn_watchdog(thread_id);
         Ok(())
+    }
+
+    /// Stops the running turn, on OpenCode or on the thread's agent CLI.
+    async fn abort_turn(&self, thread_id: &str) -> Result<()> {
+        let (session, cli) = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .get(thread_id)
+            .map(|t| (t.session.clone(), t.cli.clone()))
+            .unwrap_or_default();
+        match (session, cli) {
+            (_, Some(cli)) => cli.abort().await,
+            (Some(s), None) => {
+                let pid = self.thread_project(thread_id)?;
+                self.client(&pid)?.abort(&s).await?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn thread_on_cli(&self, thread_id: &str) -> Option<crate::agents::Kind> {
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .get(thread_id)
+            .and_then(|t| t.cli.as_ref().map(|c| c.kind()))
     }
 
     /// The "[veeria editor context]" block put before a message (VEE-051): the focused
@@ -2040,6 +2203,7 @@ impl Engine {
     /// turn and continue on the next free model.
     fn spawn_watchdog(&self, thread_id: &str) {
         const STALL_MS: u64 = 90_000;
+        const CLI_STALL_MS: u64 = 300_000;
         if !self
             .0
             .st
@@ -2105,29 +2269,27 @@ impl Engine {
                     let last = st.last_activity.get(&tid).copied().unwrap_or(0);
                     (status, waiting, now_ms().saturating_sub(last))
                 };
-                if status != ThreadStatus::Working || waiting || idle_for < STALL_MS {
+                // An agent CLI can work quietly for a while (a long read or search).
+                let stall = if e.thread_on_cli(&tid).is_some() {
+                    CLI_STALL_MS
+                } else {
+                    STALL_MS
+                };
+                if status != ThreadStatus::Working || waiting || idle_for < stall {
                     continue;
                 }
-                let Ok(pid) = e.thread_project(&tid) else {
-                    return;
-                };
-                let session =
-                    e.0.st
-                        .lock()
-                        .unwrap()
-                        .threads
-                        .get(&tid)
-                        .and_then(|t| t.session.clone());
-                if let (Some(s), Ok(c)) = (session, e.client(&pid)) {
-                    let _ = c.abort(&s).await;
-                }
+                let _ = e.abort_turn(&tid).await;
                 e.0.st
                     .lock()
                     .unwrap()
                     .last_activity
                     .insert(tid.clone(), now_ms());
-                e.on_agent_error(&tid, "model unavailable: no response for 90 s")
-                    .await;
+                let msg = if stall == STALL_MS {
+                    "model unavailable: no response for 90 s"
+                } else {
+                    "the agent stopped responding: no response for 5 minutes"
+                };
+                e.on_agent_error(&tid, msg).await;
             }
         });
     }
@@ -2159,9 +2321,10 @@ impl Engine {
             );
         }
         self.stop_thread_commands(thread_id);
-        if let Some(s) = session {
-            self.client(&pid)?.abort(&s).await?;
+        if session.is_some() {
+            self.abort_turn(thread_id).await?;
         }
+        let _ = pid;
         self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
         Ok(())
     }
@@ -3414,7 +3577,11 @@ impl Engine {
         self.stop_thread_commands(thread_id);
         {
             let mut st = self.0.st.lock().unwrap();
-            st.threads.remove(thread_id);
+            if let Some(t) = st.threads.remove(thread_id) {
+                if let Some(s) = &t.session {
+                    st.session_thread.remove(s);
+                }
+            }
             st.last_activity.remove(thread_id);
         }
         if !self.0.store.delete_thread(thread_id)? {
@@ -3570,7 +3737,63 @@ impl Engine {
                 .then(a.provider.cmp(&b.provider))
                 .then(a.model.cmp(&b.model))
         });
+        // Agent CLIs that are installed and signed in (VEE-064), in their own order.
+        for p in self.agent_probes(false).await {
+            if p.status.state != AgentCliState::Ready {
+                continue;
+            }
+            for (model, name) in p.models {
+                out.push(ModelInfo {
+                    provider: p.status.id.clone(),
+                    model,
+                    name,
+                    free: false,
+                    privacy: Privacy::Retained,
+                    role: "strong".into(),
+                });
+            }
+        }
         Ok(out)
+    }
+
+    /// Asks every agent CLI at once whether it is installed and signed in; the
+    /// answer is reused for a minute unless `refresh`.
+    async fn agent_probes(&self, refresh: bool) -> Vec<crate::agents::Probe> {
+        let mut cache = self.0.probes.lock().await;
+        if let Some((at, probes)) = &*cache {
+            if !refresh && at.elapsed() < Duration::from_secs(60) {
+                return probes.clone();
+            }
+        }
+        let probes = futures_util::future::join_all(
+            crate::agents::ALL.into_iter().map(crate::agents::probe),
+        )
+        .await;
+        for p in &probes {
+            if p.status.state == AgentCliState::Error {
+                self.log(
+                    None,
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!(
+                        "{}: {}",
+                        p.status.name,
+                        p.status.detail.clone().unwrap_or_default()
+                    ),
+                );
+            }
+        }
+        *cache = Some((std::time::Instant::now(), probes.clone()));
+        probes
+    }
+
+    /// The agent CLIs on this computer and whether each can be used.
+    pub async fn agents_status(&self, refresh: bool) -> Vec<AgentCli> {
+        self.agent_probes(refresh)
+            .await
+            .into_iter()
+            .map(|p| p.status)
+            .collect()
     }
 
     /// Saves the key in veeria (used for every later OpenCode run) and hands it
@@ -4364,31 +4587,135 @@ impl Engine {
                     );
                 }
             }
-            "session.idle" => {
-                let waiting = {
-                    let st = self.0.st.lock().unwrap();
-                    st.waits
-                        .keys()
-                        .any(|w| self.wait_thread(&st, w).as_deref() == Some(thread_id.as_str()))
-                };
-                if waiting {
-                    self.status(
-                        &thread_id,
-                        ThreadStatus::AwaitingYou,
-                        LumiMood::Look,
-                        "your turn",
+            "session.idle" => self.turn_idle(&thread_id),
+            _ => {}
+        }
+    }
+
+    /// The agent's turn ended: the person's turn if a card waits on them, else rest.
+    fn turn_idle(&self, thread_id: &str) {
+        let waiting = {
+            let st = self.0.st.lock().unwrap();
+            st.waits
+                .keys()
+                .any(|w| self.wait_thread(&st, w).as_deref() == Some(thread_id))
+        };
+        if waiting {
+            self.status(
+                thread_id,
+                ThreadStatus::AwaitingYou,
+                LumiMood::Look,
+                "your turn",
+            );
+        } else {
+            self.emit(ServerEvent::AgentDelta {
+                thread_id: thread_id.into(),
+                message_id: String::new(),
+                text: String::new(),
+                done: Some(true),
+            });
+            self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+        }
+    }
+
+    /// An event from an agent CLI session (VEE-064), handled like OpenCode's.
+    async fn on_cli_event(&self, session: &str, ev: crate::agents::AgentEvent) {
+        use crate::agents::AgentEvent;
+        let found = {
+            let st = self.0.st.lock().unwrap();
+            st.session_thread.get(session).cloned().and_then(|t| {
+                st.threads
+                    .get(&t)
+                    .and_then(|r| r.cli.as_ref().map(|c| c.kind()))
+                    .map(|k| (t, k))
+            })
+        };
+        let Some((thread_id, kind)) = found else {
+            return;
+        };
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .last_activity
+            .insert(thread_id.clone(), now_ms());
+        match ev {
+            AgentEvent::Busy => {
+                self.status(
+                    &thread_id,
+                    ThreadStatus::Working,
+                    LumiMood::Awake,
+                    "working",
+                );
+            }
+            AgentEvent::Thinking => {}
+            AgentEvent::Delta { message_id, text } => {
+                self.emit(ServerEvent::AgentDelta {
+                    thread_id,
+                    message_id,
+                    text,
+                    done: None,
+                });
+            }
+            AgentEvent::Tool { id, label, state } => {
+                self.emit(ServerEvent::AgentTool {
+                    thread_id,
+                    activity: ToolActivity { id, label, state },
+                });
+            }
+            AgentEvent::MessageDone { message_id, model } => {
+                if !self
+                    .0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .counted_messages
+                    .insert(message_id.clone())
+                {
+                    return;
+                }
+                let provider = kind.id().to_string();
+                let full = format!("{provider}/{model}");
+                let count = self
+                    .0
+                    .store
+                    .bump_usage(&full, now_ms() / 86_400_000)
+                    .unwrap_or(0);
+                let draft = self.0.persist.lock().unwrap().drafts.remove(&message_id);
+                if let Some((t, text)) = draft.filter(|d| !d.1.trim().is_empty()) {
+                    let _ = self.0.store.add_message(
+                        &message_id,
+                        &t,
+                        "assistant",
+                        &text,
+                        Some(&full),
+                        now_ms(),
                     );
-                } else {
-                    self.emit(ServerEvent::AgentDelta {
-                        thread_id: thread_id.clone(),
-                        message_id: String::new(),
-                        text: String::new(),
-                        done: Some(true),
-                    });
-                    self.status(&thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+                }
+                self.emit(ServerEvent::UsageUpdated {
+                    usage: UsageInfo {
+                        provider,
+                        model,
+                        free: false,
+                        privacy: Privacy::Retained,
+                        requests_today: count,
+                        limit_today: None,
+                    },
+                });
+            }
+            AgentEvent::Error(msg) => self.on_agent_error(&thread_id, &msg).await,
+            AgentEvent::Idle => self.turn_idle(&thread_id),
+            AgentEvent::Closed => {
+                // The CLI process ended: the next message starts a new one with the history.
+                let mut st = self.0.st.lock().unwrap();
+                st.session_thread.remove(session);
+                if let Some(t) = st.threads.get_mut(&thread_id) {
+                    if t.session.as_deref() == Some(session) {
+                        t.session = None;
+                        t.cli = None;
+                    }
                 }
             }
-            _ => {}
         }
     }
 
@@ -4405,6 +4732,19 @@ impl Engine {
             format!("thread {thread_id}: {msg}"),
         );
         if msg.trim() == "Aborted" {
+            return;
+        }
+        // A CLI runs on the person's own plan: no silent switch to another model.
+        if let Some(kind) = self.thread_on_cli(thread_id) {
+            let message = if opencode::is_limit_error(msg) {
+                format!("{} says its {} limit is reached: {msg}. Pick another model, or wait for the limit to reset.", kind.name(), kind.plan())
+            } else {
+                format!("{}: {msg}", kind.name())
+            };
+            self.emit(ServerEvent::AgentError {
+                thread_id: thread_id.into(),
+                message,
+            });
             return;
         }
         if !opencode::is_limit_error(msg) {

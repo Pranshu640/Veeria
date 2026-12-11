@@ -1,6 +1,10 @@
 //! The tool bridge: a tiny HTTP server on 127.0.0.1 that veeria's OpenCode
 //! custom tools call. A call starts with POST /call and is then long-polled with
 //! GET /wait/:id until the engine has an answer (usually after the person decides).
+//!
+//! The same tools are served over MCP (streamable HTTP, JSON responses) at
+//! POST /mcp/:token/:session for agent CLIs such as Codex and Claude Code
+//! (VEE-064). A tools/call request stays open until the engine answers.
 
 use axum::{
     extract::{Path, State},
@@ -73,6 +77,7 @@ impl Bridge {
             .route("/call", post(call))
             .route("/wait/{id}", get(wait))
             .route("/cancel/{id}", post(cancel))
+            .route("/mcp/{token}/{session}", post(mcp).get(mcp_get))
             .with_state(state);
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -86,6 +91,12 @@ impl Bridge {
             // send_replace stores the value even when no poller is currently waiting.
             tx.send_replace(Some(output));
         }
+    }
+
+    /// The MCP endpoint for one agent session. The token is in the path because
+    /// not every CLI can send custom headers to an MCP server.
+    pub fn mcp_url(&self, session_id: &str) -> String {
+        format!("{}/mcp/{}/{}", self.url, self.token, session_id)
     }
 
     fn authorised(&self, h: &HeaderMap) -> bool {
@@ -158,4 +169,203 @@ async fn cancel(
     }
     let _ = s.cancel_tx.send(id);
     StatusCode::OK
+}
+
+/// veeria's tools as MCP tool definitions (kept in step with assets/tools/*.ts).
+pub const MCP_TOOLS: &str = include_str!("../assets/mcp/tools.json");
+const MCP_PROTOCOL: &str = "2025-06-18";
+
+async fn mcp_get() -> StatusCode {
+    // No server-initiated stream: every answer comes back on its POST.
+    StatusCode::METHOD_NOT_ALLOWED
+}
+
+/// Sends a cancel for a tool call whose HTTP request went away before it was answered.
+struct CancelOnDrop {
+    id: String,
+    tx: mpsc::UnboundedSender<String>,
+    done: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.tx.send(self.id.clone());
+        }
+    }
+}
+
+async fn mcp(
+    State(s): State<AppState>,
+    Path((token, session)): Path<(String, String)>,
+    Json(req): Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if token != s.bridge.token {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(id) = req.get("id").cloned() else {
+        // A notification (e.g. notifications/initialized): nothing to answer.
+        return StatusCode::ACCEPTED.into_response();
+    };
+    let method = req["method"].as_str().unwrap_or("");
+    let reply = |result: Value| Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    let error = |code: i64, message: &str| {
+        Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
+    };
+    match method {
+        "initialize" => {
+            let version = req["params"]["protocolVersion"]
+                .as_str()
+                .unwrap_or(MCP_PROTOCOL)
+                .to_string();
+            reply(json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": "veeria", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "veeria's review tools. Change files only with veeria_propose, after veeria_plan is approved. Run commands only with veeria_run."
+            }))
+            .into_response()
+        }
+        "ping" => reply(json!({})).into_response(),
+        "tools/list" => {
+            let tools: Value = serde_json::from_str(MCP_TOOLS).unwrap_or(json!([]));
+            reply(json!({"tools": tools})).into_response()
+        }
+        "tools/call" => {
+            let tool = req["params"]["name"].as_str().unwrap_or("").to_string();
+            let known: Value = serde_json::from_str(MCP_TOOLS).unwrap_or(json!([]));
+            if !known
+                .as_array()
+                .is_some_and(|t| t.iter().any(|t| t["name"] == tool.as_str()))
+            {
+                return error(-32602, &format!("unknown tool {tool}")).into_response();
+            }
+            let args = req["params"]["arguments"].clone();
+            let call_id = format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+            let (wtx, mut rx) = watch::channel(None);
+            s.bridge.calls.lock().unwrap().insert(call_id.clone(), wtx);
+            let mut guard = CancelOnDrop {
+                id: call_id.clone(),
+                tx: s.cancel_tx.clone(),
+                done: false,
+            };
+            let _ = s.tx.send(ToolCall {
+                id: call_id.clone(),
+                tool,
+                session_id: session,
+                args: if args.is_null() { json!({}) } else { args },
+            });
+            let out = loop {
+                if let Some(out) = rx.borrow().clone() {
+                    break out;
+                }
+                if rx.changed().await.is_err() {
+                    break "veeria stopped before answering.".to_string();
+                }
+            };
+            guard.done = true;
+            s.bridge.calls.lock().unwrap().remove(&call_id);
+            reply(json!({"content": [{"type": "text", "text": out}], "isError": false}))
+                .into_response()
+        }
+        _ => error(-32601, &format!("method not found: {method}")).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_tools_match_the_opencode_tools() {
+        let tools: Vec<Value> = serde_json::from_str(MCP_TOOLS).unwrap();
+        let mut names: Vec<String> = tools
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/tools");
+        let mut ts: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .strip_suffix(".ts")
+                    .map(String::from)
+            })
+            .collect();
+        ts.sort();
+        assert_eq!(names, ts);
+        for t in &tools {
+            assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_serves_tools_and_waits_for_the_answer() {
+        let (bridge, mut calls, mut cancels) = Bridge::start().await.unwrap();
+        let http = reqwest::Client::new();
+        let url = bridge.mcp_url("sess_1");
+        let post = |body: Value| http.post(&url).json(&body).send();
+
+        let r: Value = post(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}))
+            .await.unwrap().json().await.unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(r["result"]["serverInfo"]["name"], "veeria");
+        let n = post(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await
+            .unwrap();
+        assert_eq!(n.status(), 202);
+        let r: Value = post(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 5);
+
+        // A call blocks until the engine resolves it.
+        let pending = tokio::spawn(post(json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
+            "params":{"name":"veeria_run","arguments":{"command":"ls","reason":"look"}}})));
+        let call = calls.recv().await.unwrap();
+        assert_eq!(
+            (call.tool.as_str(), call.session_id.as_str()),
+            ("veeria_run", "sess_1")
+        );
+        assert_eq!(call.args["command"], "ls");
+        bridge.resolve(&call.id, "exit 0".into());
+        let r: Value = pending.await.unwrap().unwrap().json().await.unwrap();
+        assert_eq!(r["id"], 3);
+        assert_eq!(r["result"]["content"][0]["text"], "exit 0");
+
+        // Unknown tools and methods are errors; a wrong token is refused.
+        let r: Value =
+            post(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rm"}}))
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+        assert_eq!(r["error"]["code"], -32602);
+        let bad = http
+            .post(format!("{}/mcp/wrong/sess_1", bridge.url))
+            .json(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), 401);
+
+        // A client that gives up on a call cancels it.
+        let pending = tokio::spawn(post(json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
+            "params":{"name":"veeria_clarify","arguments":{"questions":[]}}})));
+        let call = calls.recv().await.unwrap();
+        pending.abort();
+        let cancelled = tokio::time::timeout(Duration::from_secs(5), cancels.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cancelled, call.id);
+    }
 }

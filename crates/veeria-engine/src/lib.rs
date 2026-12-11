@@ -1,5 +1,6 @@
 //! veeria core engine. See engine::Engine for the API the Tauri plugin exposes.
 
+pub mod agents;
 pub mod attach;
 pub mod bridge;
 pub mod checks;

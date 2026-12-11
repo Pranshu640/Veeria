@@ -1,0 +1,134 @@
+[
+  {
+    "name": "veeria_clarify",
+    "description": "Ask the person up to three clarifying questions in one card, each with suggested answers they can click. Only use it when the request is genuinely ambiguous. Blocks until they answer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": { "type": "string" },
+              "suggestions": { "type": "array", "items": { "type": "string" }, "description": "Two to four likely answers" }
+            },
+            "required": ["question", "suggestions"]
+          }
+        }
+      },
+      "required": ["questions"]
+    }
+  },
+  {
+    "name": "veeria_plan",
+    "description": "Post a Change Plan for the person to approve before any code is written. Every step edits exactly ONE file. Blocks until the person approves, edits or comments. Returns the approved steps with their stepIds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "goal": { "type": "string", "description": "What the change achieves, one sentence" },
+        "entrySymbol": { "type": "string", "description": "Where the flow starts: a route like 'POST /login', a function, or a component" },
+        "steps": {
+          "type": "array",
+          "description": "Ordered steps, one file each",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string", "description": "Exactly one project-relative file path" },
+              "intent": { "type": "string", "description": "What this step does to the file" },
+              "why": { "type": "string", "description": "Why this step is needed" },
+              "plannedSymbols": { "type": "array", "items": { "type": "string" }, "description": "Functions/methods/components this step adds or changes" },
+              "tier": { "type": "string", "enum": ["routine", "risky"], "description": "Expected review tier per the veeria risk guidelines" }
+            },
+            "required": ["file", "intent", "why", "plannedSymbols", "tier"]
+          }
+        }
+      },
+      "required": ["goal", "entrySymbol", "steps"]
+    }
+  },
+  {
+    "name": "veeria_propose",
+    "description": "Propose the edits for ONE plan step (one file). This is the only way to change files. Give either 'content' (the whole new file) or 'edits' (exact search/replace pairs), plus one entry in 'changes' per function/method/component you touch, each with a review tier and a one-line tier reason that follows the veeria risk guidelines. Blocks until the person has reviewed the step; returns what they accepted, rejected (with reasons) or rewrote, and check results.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "stepId": { "type": "string", "description": "The stepId from the approved plan" },
+        "file": { "type": "string", "description": "The step's file (must match the plan)" },
+        "content": { "type": "string", "description": "Whole new file content. Use for new files or large rewrites" },
+        "edits": {
+          "type": "array",
+          "description": "Search/replace edits on the current file",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldString": { "type": "string", "description": "Exact text currently in the file (copy it exactly, with enough lines to be unique)" },
+              "newString": { "type": "string", "description": "Replacement text" },
+              "replaceAll": { "type": "boolean" }
+            },
+            "required": ["oldString", "newString"]
+          }
+        },
+        "changes": {
+          "type": "array",
+          "description": "One annotation per changed function",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": { "type": "string", "description": "Function, method (Class.method), component or route this change is in; '(top level)' for imports" },
+              "title": { "type": "string", "description": "Short title, sentence case" },
+              "reason": { "type": "string", "description": "Why, in plain words, one or two sentences" },
+              "tier": { "type": "string", "enum": ["routine", "risky"] },
+              "tierReason": { "type": "string", "description": "One line naming the guideline, e.g. 'new SQL query on users (rule 3)'" },
+              "concepts": { "type": "array", "items": { "type": "string" }, "description": "Concepts a reader should know, e.g. 'JWT expiry'" },
+              "tags": { "type": "array", "items": { "type": "string" }, "description": "Short tags like 'SQL', 'auth'" }
+            },
+            "required": ["symbol", "title", "reason", "tier", "tierReason"]
+          }
+        }
+      },
+      "required": ["stepId", "file", "changes"]
+    }
+  },
+  {
+    "name": "veeria_questions",
+    "description": "After the last step of a plan, ask one to three short comprehension questions about what changed, so the person can check they understand it (e.g. 'What happens if the session expires?'). Returns immediately; veeria grades the answers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": { "type": "string" },
+              "expected": { "type": "string", "description": "What a good answer mentions (for grading, not shown up front)" },
+              "choices": { "type": "array", "items": { "type": "string" }, "description": "Optional multiple-choice options" },
+              "file": { "type": "string" },
+              "startLine": { "type": "number" },
+              "endLine": { "type": "number" }
+            },
+            "required": ["question", "expected"]
+          }
+        }
+      },
+      "required": ["questions"]
+    }
+  },
+  {
+    "name": "veeria_run",
+    "description": "Run a shell command in the project (tests, builds, linters, installs). The person sees the exact command and approves or declines it every time; it then runs through sh -c and you get the exit code and the end of the output. Never use it to change code (use veeria_propose). veeria refuses commands that delete files, discard work, publish, need sudo or leave the project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string", "description": "The exact command line, as you would type it in a terminal" },
+        "cwd": { "type": "string", "description": "Folder relative to the project root; omit for the root" },
+        "reason": { "type": "string", "description": "One short sentence: why you want to run it" }
+      },
+      "required": ["command", "reason"]
+    }
+  }
+]
