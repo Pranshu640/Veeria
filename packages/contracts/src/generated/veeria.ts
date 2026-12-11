@@ -149,6 +149,24 @@ export type ExplanationDepth = "brief" | "detailed";
  */
 export type FeedItem = { "kind": "message", role: string, text: string, at: number, } | { "kind": "event", at: number, event: ServerEvent, };
 
+/**
+ * Ownership of one file, scored from veeria.db: decided hunks, applied Coach steps
+ * and cleared questions.
+ */
+export type FileOwnership = { file: string, wrote: number, reviewed: number, skimmed: number, answered: number, 
+/**
+ * The strongest level seen per function, by name.
+ */
+symbols: Array<SymbolOwnership>, 
+/**
+ * 0 to 100.
+ */
+score: number, level: OwnLevel, 
+/**
+ * Last activity, ms since the epoch.
+ */
+at: number, };
+
 export type FsCopy = { from: string, to: string, };
 
 export type FsCreate = { path: string, dir: boolean, };
@@ -286,9 +304,65 @@ export type ModelsRemoveKey = { provider: string, };
 
 export type ModelsSetKey = { projectId: string, provider: string, key: string, };
 
+/**
+ * `from` calls into `to`.
+ */
+export type ModuleEdge = { from: string, to: string, 
+/**
+ * Distinct call sites resolved from `from` into `to`.
+ */
+calls: number, 
+/**
+ * True when at least one call resolves unambiguously.
+ */
+certain: boolean, };
+
+export type ModuleGraph = { modules: Array<ModuleNode>, edges: Array<ModuleEdge>, 
+/**
+ * True when the project has more files than the map shows.
+ */
+truncated: boolean, };
+
+/**
+ * File-level code map from the call graph. `folder` limits it to one subtree.
+ */
+export type ModuleGraphGet = { projectId: string, folder: string | null, };
+
+/**
+ * One file in the code map.
+ */
+export type ModuleNode = { 
+/**
+ * Project-relative path.
+ */
+id: string, name: string, 
+/**
+ * Folder, "" for the project root.
+ */
+folder: string, language?: string, 
+/**
+ * Functions, methods, components and routes in the file.
+ */
+symbols: number, 
+/**
+ * Your ownership score, 0 to 100.
+ */
+score: number, };
+
 export type NodeKind = "function" | "method" | "component" | "route" | "class";
 
 export type NodeStatus = "added" | "review" | "planned" | "removed" | "modified" | "unchanged";
+
+/**
+ * How well you know a piece of code: you wrote it (Coach), reviewed it hunk by hunk,
+ * let it apply on its own (mechanical), or never saw it in veeria.
+ */
+export type OwnLevel = "wrote" | "reviewed" | "skimmed" | "unseen";
+
+/**
+ * How well you know this project, from veeria.db.
+ */
+export type OwnershipGet = { projectId: string, };
 
 export type Plan = { id: string, threadId: string, goal: string, entrySymbol: string, steps: Array<Step>, status: PlanStatus, };
 
@@ -309,6 +383,16 @@ export type ProjectOpened = { project: Project, settings: ProjectSettings,
  * True when veeria ran `git init` because the folder was not a repository.
  */
 gitInitialised: boolean, };
+
+export type ProjectOwnership = { projectId: string, 
+/**
+ * 0 to 100: the average over every code file in the project (unseen files count 0).
+ */
+score: number, codeFiles: number, 
+/**
+ * Only files you touched in veeria; the rest are unseen.
+ */
+files: Array<FileOwnership>, };
 
 export type ProjectSettings = { 
 /**
@@ -368,6 +452,10 @@ export type ProviderKey = { provider: string,
 storedIn: string, };
 
 export type QuestionSet = { id: string, threadId: string, planId?: string, 
+/**
+ * Set when the questions are about a walkthrough (the end-of-tour quiz).
+ */
+walkthroughId?: string, 
 /**
  * True when the project setting "Answers required" is on: the next task waits.
  */
@@ -463,6 +551,12 @@ export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, gra
 export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
+
+export type SymbolOwnership = { 
+/**
+ * Qualified name, e.g. `Cart.total`.
+ */
+symbol: string, level: OwnLevel, };
 
 /**
  * A position in a file: 1-based line and column (UTF-16 units, as Monaco counts).
@@ -564,3 +658,8 @@ export type WalkthroughCreate = { projectId: string, entry: string, title: strin
 export type WalkthroughGet = { walkthroughId: string, };
 
 export type WalkthroughList = { projectId: string, };
+
+/**
+ * Asks 2 or 3 questions about a tour's stops; answers go through `questions_answer`.
+ */
+export type WalkthroughQuiz = { walkthroughId: string, threadId: string, };

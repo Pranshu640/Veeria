@@ -161,6 +161,28 @@ impl ProjectIndex {
         resolve(&self.by_short(), file, sym.class.as_deref(), &sym.calls)
     }
 
+    /// Cross-file calls, per (caller file, callee file): (distinct call targets, any certain).
+    pub fn file_calls(&self) -> Vec<((String, String), (u32, bool))> {
+        let idx = self.by_short();
+        let mut m: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+        for (f, fs) in self.files() {
+            for s in &fs.symbols {
+                for (id, certain) in resolve(&idx, f, s.class.as_deref(), &s.calls) {
+                    let Some((to, _)) = id.split_once("::") else {
+                        continue;
+                    };
+                    if to == f {
+                        continue;
+                    }
+                    let e = m.entry((f.clone(), to.to_string())).or_insert((0, false));
+                    e.0 += 1;
+                    e.1 |= certain;
+                }
+            }
+        }
+        m.into_iter().collect()
+    }
+
     /// Who calls `short`? Returns (caller file, caller symbol, certain).
     pub fn callers_of(&self, target_file: &str, target: &Symbol) -> Vec<(String, Symbol, bool)> {
         let idx = self.by_short();

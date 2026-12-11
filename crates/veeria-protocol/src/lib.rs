@@ -44,6 +44,9 @@ wire_enum! {
     pub enum StepStatus { Planned, Proposed, Reviewing, Applied, Skipped }
     pub enum PlanStatus { Draft, Approved, InProgress, Done, Abandoned }
     pub enum ThreadMode { Review, Coach }
+    /// How well you know a piece of code: you wrote it (Coach), reviewed it hunk by hunk,
+    /// let it apply on its own (mechanical), or never saw it in veeria.
+    pub enum OwnLevel { Wrote, Reviewed, Skimmed, Unseen }
     pub enum ThreadStatus { Idle, Working, AwaitingYou, Done }
     pub enum LumiMood { Awake, Look, Happy, Sleep }
     pub enum NodeStatus { Added, Review, Planned, Removed, Modified, Unchanged }
@@ -296,6 +299,10 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub plan_id: Option<Id>,
+        /// Set when the questions are about a walkthrough (the end-of-tour quiz).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub walkthrough_id: Option<Id>,
         /// True when the project setting "Answers required" is on: the next task waits.
         pub required: bool,
         pub questions: Vec<ComprehensionQuestion>,
@@ -385,6 +392,71 @@ wire! {
         /// True once every stop has its note (or the explain model gave up).
         pub notes_ready: bool,
         pub created_at: u64,
+    }
+
+    pub struct SymbolOwnership {
+        /// Qualified name, e.g. `Cart.total`.
+        pub symbol: String,
+        pub level: OwnLevel,
+    }
+
+    /// Ownership of one file, scored from veeria.db: decided hunks, applied Coach steps
+    /// and cleared questions.
+    pub struct FileOwnership {
+        pub file: String,
+        pub wrote: u32,
+        pub reviewed: u32,
+        pub skimmed: u32,
+        pub answered: u32,
+        /// The strongest level seen per function, by name.
+        pub symbols: Vec<SymbolOwnership>,
+        /// 0 to 100.
+        pub score: u32,
+        pub level: OwnLevel,
+        /// Last activity, ms since the epoch.
+        pub at: u64,
+    }
+
+    pub struct ProjectOwnership {
+        pub project_id: Id,
+        /// 0 to 100: the average over every code file in the project (unseen files count 0).
+        pub score: u32,
+        pub code_files: u32,
+        /// Only files you touched in veeria; the rest are unseen.
+        pub files: Vec<FileOwnership>,
+    }
+
+    /// One file in the code map.
+    pub struct ModuleNode {
+        /// Project-relative path.
+        pub id: String,
+        pub name: String,
+        /// Folder, "" for the project root.
+        pub folder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub language: Option<String>,
+        /// Functions, methods, components and routes in the file.
+        pub symbols: u32,
+        /// Your ownership score, 0 to 100.
+        pub score: u32,
+    }
+
+    /// `from` calls into `to`.
+    pub struct ModuleEdge {
+        pub from: String,
+        pub to: String,
+        /// Distinct call sites resolved from `from` into `to`.
+        pub calls: u32,
+        /// True when at least one call resolves unambiguously.
+        pub certain: bool,
+    }
+
+    pub struct ModuleGraph {
+        pub modules: Vec<ModuleNode>,
+        pub edges: Vec<ModuleEdge>,
+        /// True when the project has more files than the map shows.
+        pub truncated: bool,
     }
 
     /// A position in a file: 1-based line and column (UTF-16 units, as Monaco counts).
@@ -812,6 +884,12 @@ pub mod calls {
         pub struct WalkthroughCreate { pub project_id: Id, pub entry: String, pub title: Option<String> }
         pub struct WalkthroughList { pub project_id: Id }
         pub struct WalkthroughGet { pub walkthrough_id: Id }
+        /// Asks 2 or 3 questions about a tour's stops; answers go through `questions_answer`.
+        pub struct WalkthroughQuiz { pub walkthrough_id: Id, pub thread_id: Id }
+        /// How well you know this project, from veeria.db.
+        pub struct OwnershipGet { pub project_id: Id }
+        /// File-level code map from the call graph. `folder` limits it to one subtree.
+        pub struct ModuleGraphGet { pub project_id: Id, pub folder: Option<String> }
         pub struct CheckpointsList { pub thread_id: Id }
         /// Python files only for now. Send the whole text on open and on each change.
         /// Approve (runs it now) or reject a pending command. `note` goes to the agent.
