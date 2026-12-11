@@ -34,8 +34,11 @@ other.
   you choose another model. It never moves your chat to a free model on its own.
 - Images and PDFs attached to a message are not passed to a CLI yet. veeria
   tells the agent which files it could not send.
-- Explanations and grading (the "Explains and grades" model) still use
-  OpenCode.
+- Explanations and grading follow the service that writes code (the
+  "Explains and grades" model is "Same service as Writes code" by default).
+  On a plan they run on that CLI; if it can't answer, veeria tries your other
+  signed-in CLIs, then OpenCode's free models. Pick a model in the picker to
+  pin one instead.
 - Claude Code has no model list, so veeria offers its aliases: opus, sonnet
   and haiku, which always point at the latest model of each family.
 

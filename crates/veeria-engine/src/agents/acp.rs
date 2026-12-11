@@ -596,6 +596,31 @@ mod tests {
         assert_eq!(evs.first(), Some(&AgentEvent::Busy));
     }
 
+    #[tokio::test]
+    async fn ask_once_returns_the_answer_on_a_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-agy");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        std::fs::write(&bin, format!("#!/bin/sh\nexec python3 {script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Gemini's override: no other test touches it (tests share the environment).
+        std::env::set_var("VEERIA_GEMINI_BIN", &bin);
+        let answer = super::super::ask_once(
+            Kind::Gemini,
+            dir.path().into(),
+            "fake-pro",
+            "http://127.0.0.1:1/mcp/t/cli_2".into(),
+            "cli_2".into(),
+            "grade this",
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        std::env::remove_var("VEERIA_GEMINI_BIN");
+        assert_eq!(answer, "instructions:True edit:no");
+    }
+
     #[test]
     fn gemini_model_list_is_parsed() {
         let out = "Available Gemini Models:\n\nauto (Auto)\n  Description:   Let Gemini CLI decide\n  Context limit: 1\n\ngemini-2.5-pro (gemini-2.5-pro)\n  Context limit: 1\n";
