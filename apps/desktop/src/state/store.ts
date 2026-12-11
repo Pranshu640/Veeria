@@ -137,6 +137,8 @@ export interface State {
   /** Duplicates a file on disk (fs_copy) and opens the copy. */
   copyPath(from: string, to: string): Promise<void>;
   deletePath(path: string): Promise<void>;
+  /** Drops paths (and anything under them) that are gone from disk: buffers, tabs and the tree. */
+  forgetPaths(paths: string[]): void;
   /** Re-read open files from disk: reload clean ones, flag edited ones. */
   checkDisk(paths?: string[]): Promise<void>;
   resolveConflict(path: string, keep: 'disk' | 'mine'): void;
@@ -452,7 +454,10 @@ export const useStore = create<State>((set, get) => ({
   },
   async deletePath(path) {
     await call('fs_delete', { path });
-    const gone = (p: string) => p === path || p.startsWith(path + '/');
+    get().forgetPaths([path]);
+  },
+  forgetPaths(paths) {
+    const gone = (p: string) => paths.some((path) => p === path || p.startsWith(path + '/'));
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
