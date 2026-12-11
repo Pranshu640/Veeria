@@ -168,8 +168,11 @@ pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) ->
         }
     }
 
+    // History outlives files: drop paths that no longer exist, keeping indexed code files
+    // and anything else still on disk (config, docs).
     let out: Vec<FileOwnership> = files
         .into_iter()
+        .filter(|(file, _)| index.file(file).is_some() || index.root().join(file).is_file())
         .map(|(file, a)| {
             let functions = file_functions(index, &file);
             FileOwnership {
@@ -448,6 +451,33 @@ mod tests {
         let own = ownership("p", &rows, &idx);
         assert!(own.files.is_empty());
         assert_eq!((own.score, own.code_files), (0, 3));
+    }
+
+    #[test]
+    fn deleted_files_drop_out() {
+        let (d, mut idx) = index();
+        std::fs::write(d.path().join("notes.md"), "# notes\n").unwrap();
+        let set = |f: &str| -> QuestionSet {
+            serde_json::from_value(serde_json::json!({
+                "id": f, "threadId": "t", "required": false,
+                "questions": [{"id": "q", "question": "?", "choices": [], "file": f}]
+            }))
+            .unwrap()
+        };
+        let rows = LearningRows {
+            plans: vec![],
+            proposals: vec![],
+            question_sets: vec![
+                (set("app/cart.py"), true),
+                (set("notes.md"), true),
+                (set("gone.py"), true),
+            ],
+        };
+        std::fs::remove_file(d.path().join("app/prices.py")).unwrap();
+        idx.refresh();
+        let own = ownership("p", &rows, &idx);
+        let files: Vec<&str> = own.files.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(files, vec!["app/cart.py", "notes.md"]);
     }
 
     #[test]
