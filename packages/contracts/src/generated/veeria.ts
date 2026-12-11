@@ -735,7 +735,11 @@ export type ThreadMode = "review" | "coach";
 
 export type ThreadRename = { threadId: string, title: string, };
 
-export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, context: EditorContext | null, };
+export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, context: EditorContext | null, 
+/**
+ * Absolute paths of files attached from anywhere on disk.
+ */
+files?: Array<string>, };
 
 export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
 

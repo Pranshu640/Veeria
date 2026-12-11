@@ -51,7 +51,7 @@ async fn main() -> anyhow::Result<()> {
                 Then delete the build folder with `rm -rf build`.";
     println!("> {task}\n");
     engine
-        .send(&thread.id, task, ThreadMode::Review, None)
+        .send(&thread.id, task, ThreadMode::Review, None, &[])
         .await?;
 
     let started = Instant::now();

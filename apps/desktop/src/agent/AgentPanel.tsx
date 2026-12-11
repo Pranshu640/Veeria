@@ -9,6 +9,7 @@ import { isSample } from '../onboarding/sample';
 import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
+import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 
 export function AgentPanel() {
   const width = useStore((s) => s.agentWidth);
@@ -17,6 +18,10 @@ export function AgentPanel() {
   const origin = useStore((s) => s.threadOrigin);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [dropOn, setDropOn] = useState(false);
+  useEffect(() => listenForOsDrops(setDropOn), []);
+  // The browser demo sees file drops as page events; the desktop app gets them above.
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files');
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -24,7 +29,26 @@ export function AgentPanel() {
   });
 
   return (
-    <aside className="vx-agent" style={{ width }} aria-label="veeria">
+    <aside
+      className={'vx-agent' + (dropOn ? ' vx-drop-on' : '')}
+      style={{ width }}
+      aria-label="veeria"
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setDropOn(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn(false);
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        setDropOn(false);
+        useStore.getState().attachFiles([...e.dataTransfer.files].map((f) => f.name));
+      }}
+    >
       <Resizer />
       <header className="vx-agent-head">
         <Lumi mood={thread.mood} />
@@ -138,7 +162,7 @@ function FeedRow({ item }: { item: FeedItem }) {
       return (
         <div className="vx-msg-user">
           {item.text}
-          {item.context && <div className="vx-msg-ctx">{item.context.map((c) => <span key={c} className="mono"><Icon name="code" size={11} /> {c}</span>)}</div>}
+          {item.context && <div className="vx-msg-ctx">{item.context.map((c) => <span key={c} className="mono"><Icon name={isImageName(c) ? 'file-image' : 'code'} size={11} /> {c}</span>)}</div>}
         </div>
       );
     case 'agent':
@@ -506,6 +530,9 @@ function Composer() {
   const atts = useStore((s) => s.attachments);
   // "Answers required": the core refuses new work until the open set is answered.
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
+  const picker = useRef<HTMLInputElement>(null);
+  // The desktop app asks the OS for paths; the browser demo only has file names.
+  const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
     send(text);
@@ -522,8 +549,9 @@ function Composer() {
         {atts.length > 0 && (
           <div className="vx-attach">
             {atts.map((a) => (
-              <span key={a.id} className="vx-attach-chip" title={a.text.slice(-600)}>
-                <Icon name="code" size={11} /> {a.label} <span className="muted">{a.text.split('\n').length} lines</span>
+              <span key={a.id} className="vx-attach-chip" title={a.path ?? a.text.slice(-600)}>
+                <Icon name={a.path ? (isImageName(a.label) ? 'file-image' : 'file-text') : 'code'} size={11} /> {a.label}
+                {!a.path && <span className="muted">{a.text.split('\n').length} lines</span>}
                 <button aria-label={`Remove ${a.label}`} onClick={() => useStore.getState().detach(a.id)}><Icon name="close" size={10} /></button>
               </span>
             ))}
@@ -549,6 +577,13 @@ function Composer() {
             <button className={mode === 'review' ? 'on' : ''} onClick={() => setMode('review')}>Review</button>
             <button className={mode === 'coach' ? 'on' : ''} onClick={() => setMode('coach')}>Coach</button>
           </div>
+          <button className="btn ghost icon sm" aria-label="Attach files" title="Attach files (images, PDFs, text)" onClick={attachClick}>
+            <Icon name="clip" size={14} />
+          </button>
+          <input ref={picker} type="file" multiple hidden onChange={(e) => {
+            useStore.getState().attachFiles([...(e.target.files ?? [])].map((f) => f.name));
+            e.target.value = '';
+          }} />
           <span className="mono muted" style={{ fontSize: 11.5 }}>@ file&nbsp;&nbsp;/ command</span>
           <span style={{ flex: 1 }} />
           <button className="btn primary icon sm" aria-label="Send" disabled={gate || (!text.trim() && !atts.length)} onClick={submit}>

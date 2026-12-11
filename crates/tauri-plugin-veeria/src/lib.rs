@@ -56,9 +56,10 @@ async fn thread_send(
     text: String,
     mode: ThreadMode,
     context: Option<EditorContext>,
+    files: Option<Vec<String>>,
 ) -> Res<()> {
     engine
-        .send(&thread_id, &text, mode, context)
+        .send(&thread_id, &text, mode, context, &files.unwrap_or_default())
         .await
         .map_err(e)
 }

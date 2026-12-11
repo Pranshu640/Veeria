@@ -84,7 +84,9 @@ async fn main() -> anyhow::Result<()> {
                 (codes: SAVE10 = 10% off, HALF = 50% off; unknown codes raise ValueError), and make cart_total in app/cart.py \
                 accept an optional code argument and apply it.";
     println!("\n> {task}\n");
-    engine.send(&thread.id, task, thread.mode, None).await?;
+    engine
+        .send(&thread.id, task, thread.mode, None, &[])
+        .await?;
 
     let started = Instant::now();
     let mut rejected = false;

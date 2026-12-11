@@ -72,7 +72,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | project_open | rootPath | ProjectOpened |
 | project_settings_update | projectId, settings | ProjectSettings |
 | thread_create | projectId, title?, mode | Thread |
-| thread_send | threadId, text, mode, context? | – (a message while a plan/clarify card is open answers it; `context` = {activeFile?, selection?: {start, end, text}, openFiles, problems?} adds a "[veeria editor context]" block before the text) |
+| thread_send | threadId, text, mode, context?, files? | – (a message while a plan/clarify card is open answers it; `context` = {activeFile?, selection?: {start, end, text}, openFiles, problems?} adds a "[veeria editor context]" block before the text; `files` are absolute paths: images and PDFs go to the model as file parts, text files are inlined) |
 | thread_cancel | threadId | – |
 | thread_rename | threadId, title | Thread (whitespace collapsed, max 120 chars; also sent as thread.updated) |
 | thread_delete | threadId | – (cancels a working thread and abandons its unfinished plans; refused while one of its steps is under review; then `thread.deleted {threadId, projectId}`. Plans, proposals, quiz results and checkpoints stay, so ownership doesn't change) |

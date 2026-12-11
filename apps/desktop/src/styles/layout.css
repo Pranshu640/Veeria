@@ -100,6 +100,7 @@
 
 /* Agent panel */
 .vx-agent { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+.vx-agent.vx-drop-on::after { content: "Drop to attach to your message"; position: absolute; inset: 8px; z-index: 20; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-strong); border-radius: var(--r-2); background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text-2); font-size: 13px; pointer-events: none; }
 .vx-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .vx-resizer:hover { background: linear-gradient(to right, transparent 2px, var(--line-strong) 2px, var(--line-strong) 4px, transparent 4px); }
 .vx-agent-head { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); }
