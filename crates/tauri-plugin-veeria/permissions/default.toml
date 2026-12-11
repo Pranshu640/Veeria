@@ -72,4 +72,5 @@ permissions = [
   "allow-models-set-key",
   "allow-models-keys",
   "allow-models-remove-key",
+  "allow-agents-status",
 ]

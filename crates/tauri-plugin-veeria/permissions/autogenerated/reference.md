@@ -73,6 +73,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-models-set-key`
 - `allow-models-keys`
 - `allow-models-remove-key`
+- `allow-agents-status`
 
 ## Permission Table
 
@@ -82,6 +83,32 @@ Everything the veeria desktop UI needs: all veeria commands.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`veeria:allow-agents-status`
+
+</td>
+<td>
+
+Enables the agents_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-agents-status`
+
+</td>
+<td>
+
+Denies the agents_status command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

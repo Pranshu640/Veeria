@@ -193,6 +193,11 @@ pub fn seed_plugin_deps(config_dir: &Path, deps: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// veeria's agent definition (front matter and prompt) with the risk guidelines filled in.
+pub fn agent_prompt(guidelines: &str) -> String {
+    AGENT_PROMPT.replace("{{GUIDELINES}}", guidelines)
+}
+
 /// Writes the config directory OpenCode loads through OPENCODE_CONFIG_DIR.
 pub fn write_config_dir(dir: &Path, guidelines: &str) -> Result<()> {
     std::fs::create_dir_all(dir.join("tools"))?;
@@ -232,7 +237,7 @@ pub fn write_config_dir(dir: &Path, guidelines: &str) -> Result<()> {
     std::fs::write(dir.join("tools/veeria_clarify.ts"), TOOL_CLARIFY)?;
     std::fs::write(dir.join("tools/veeria_questions.ts"), TOOL_QUESTIONS)?;
     std::fs::write(dir.join("tools/veeria_run.ts"), TOOL_RUN)?;
-    let agent = AGENT_PROMPT.replace("{{GUIDELINES}}", guidelines);
+    let agent = agent_prompt(guidelines);
     std::fs::write(dir.join("agents/veeria.md"), agent)?;
     std::fs::write(
         dir.join("agents/veeria-explain.md"),

@@ -583,6 +583,11 @@ async fn models_remove_key(engine: State<'_, Engine>, provider: String) -> Res<(
 }
 
 #[tauri::command]
+async fn agents_status(engine: State<'_, Engine>, refresh: Option<bool>) -> Res<Vec<AgentCli>> {
+    Ok(engine.agents_status(refresh.unwrap_or(false)).await)
+}
+
+#[tauri::command]
 async fn models_set_key(
     engine: State<'_, Engine>,
     project_id: String,
@@ -668,6 +673,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             models_set_key,
             models_keys,
             models_remove_key,
+            agents_status,
         ])
         .setup(|app, _api| {
             let data_dir = app.path().app_data_dir()?.join("engine");

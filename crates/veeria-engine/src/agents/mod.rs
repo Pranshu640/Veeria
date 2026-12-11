@@ -1,0 +1,466 @@
+//! Agent CLIs as providers next to OpenCode (VEE-064): Codex (a ChatGPT plan),
+//! Claude Code (a Claude plan), Gemini CLI and Antigravity (a Google account).
+//!
+//! veeria never reads or copies their credentials. It starts the person's own
+//! installed CLI, which signs in with its own login, and drives it over that
+//! CLI's documented machine interface:
+//!
+//! - Codex: `codex app-server` (JSON-RPC over stdio);
+//! - Claude Code: `claude -p --output-format stream-json`, one process per turn;
+//! - Gemini CLI and Antigravity: the Agent Client Protocol (`gemini --acp`, `agy acp`).
+//!
+//! Every CLI gets veeria's tools over MCP from the bridge, and its own file
+//! editing and shell tools are turned off or refused, so changes still go
+//! through veeria's plan and one-file-at-a-time review.
+
+pub mod acp;
+pub mod claude;
+pub mod codex;
+pub mod rpc;
+
+use anyhow::Result;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use veeria_protocol::{AgentCli, AgentCliState, ToolState};
+
+/// Which CLI. Its id is the provider part of a model id ("codex/gpt-6.2-sol").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Codex,
+    ClaudeCode,
+    Gemini,
+    Antigravity,
+}
+
+pub const ALL: [Kind; 4] = [Kind::Codex, Kind::ClaudeCode, Kind::Gemini, Kind::Antigravity];
+
+impl Kind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Codex => "codex",
+            Kind::ClaudeCode => "claude-code",
+            Kind::Gemini => "gemini-cli",
+            Kind::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn from_provider(p: &str) -> Option<Kind> {
+        ALL.into_iter().find(|k| k.id() == p)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Codex => "Codex",
+            Kind::ClaudeCode => "Claude Code",
+            Kind::Gemini => "Gemini CLI",
+            Kind::Antigravity => "Antigravity",
+        }
+    }
+
+    /// The plan the person brings.
+    pub fn plan(self) -> &'static str {
+        match self {
+            Kind::Codex => "ChatGPT plan",
+            Kind::ClaudeCode => "Claude plan",
+            Kind::Gemini | Kind::Antigravity => "Google account",
+        }
+    }
+
+    fn bin(self) -> &'static str {
+        match self {
+            Kind::Codex => "codex",
+            Kind::ClaudeCode => "claude",
+            Kind::Gemini => "gemini",
+            Kind::Antigravity => "agy",
+        }
+    }
+
+    /// Overrides where the binary is (tests, unusual installs).
+    fn env_var(self) -> &'static str {
+        match self {
+            Kind::Codex => "VEERIA_CODEX_BIN",
+            Kind::ClaudeCode => "VEERIA_CLAUDE_BIN",
+            Kind::Gemini => "VEERIA_GEMINI_BIN",
+            Kind::Antigravity => "VEERIA_AGY_BIN",
+        }
+    }
+
+    pub fn install_hint(self) -> &'static str {
+        match self {
+            Kind::Codex => "npm install -g @openai/codex",
+            Kind::ClaudeCode => "npm install -g @anthropic-ai/claude-code",
+            Kind::Gemini => "npm install -g @google/gemini-cli",
+            Kind::Antigravity => "Install Antigravity CLI from antigravity.google",
+        }
+    }
+
+    pub fn login_hint(self) -> &'static str {
+        match self {
+            Kind::Codex => "codex login",
+            Kind::ClaudeCode => "claude auth login",
+            Kind::Gemini => "gemini (then choose Log in with Google)",
+            Kind::Antigravity => "agy acp --login",
+        }
+    }
+}
+
+/// Model ids of veeria's own sessions for a CLI start with this, so a session
+/// id says which world it belongs to.
+pub const SESSION_PREFIX: &str = "cli_";
+
+pub fn is_cli_session(s: &str) -> bool {
+    s.starts_with(SESSION_PREFIX)
+}
+
+/// What a CLI session reports, already in veeria's terms.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentEvent {
+    Busy,
+    Delta { message_id: String, text: String },
+    /// Reasoning or other activity that is not shown but proves the agent is alive.
+    Thinking,
+    Tool { id: String, label: String, state: ToolState },
+    /// A finished assistant message, from `model` (the CLI's model id).
+    MessageDone { message_id: String, model: String },
+    Error(String),
+    /// The turn ended.
+    Idle,
+}
+
+/// Events, tagged with veeria's session id.
+pub type Events = mpsc::UnboundedSender<(String, AgentEvent)>;
+
+/// What a session needs to start.
+#[derive(Clone)]
+pub struct Start {
+    /// veeria's session id (also the last part of the MCP URL).
+    pub session: String,
+    pub cwd: PathBuf,
+    pub model: String,
+    pub instructions: String,
+    pub mcp_url: String,
+    pub events: Events,
+}
+
+/// One live CLI conversation for a thread.
+pub enum Session {
+    Codex(codex::Codex),
+    Claude(claude::Claude),
+    Acp(acp::Acp),
+}
+
+impl Session {
+    pub async fn start(kind: Kind, s: Start) -> Result<Arc<Session>> {
+        let bin = find_bin(kind)
+            .ok_or_else(|| anyhow::anyhow!("{} is not installed. Install it with: {}", kind.name(), kind.install_hint()))?;
+        Ok(Arc::new(match kind {
+            Kind::Codex => Session::Codex(codex::Codex::start(&bin, s).await?),
+            Kind::ClaudeCode => Session::Claude(claude::Claude::new(bin, s)),
+            Kind::Gemini | Kind::Antigravity => Session::Acp(acp::Acp::start(kind, &bin, s).await?),
+        }))
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Session::Codex(_) => Kind::Codex,
+            Session::Claude(_) => Kind::ClaudeCode,
+            Session::Acp(a) => a.kind(),
+        }
+    }
+
+    /// Starts a turn; events follow on the channel. Returns once the CLI took it.
+    pub async fn prompt(self: &Arc<Self>, model: &str, text: &str) -> Result<()> {
+        match &**self {
+            Session::Codex(c) => c.prompt(model, text).await,
+            Session::Claude(c) => c.prompt(model, text).await,
+            Session::Acp(_) => {
+                // An ACP prompt answers only when the turn ends: run it in the background.
+                let me = self.clone();
+                let (model, text) = (model.to_string(), text.to_string());
+                tokio::spawn(async move {
+                    if let Session::Acp(a) = &*me {
+                        a.prompt(&model, &text).await;
+                    }
+                });
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn abort(&self) {
+        match self {
+            Session::Codex(c) => c.abort().await,
+            Session::Claude(c) => c.abort().await,
+            Session::Acp(a) => a.abort().await,
+        }
+    }
+}
+
+/// veeria's agent prompt, reworded for a CLI that has its own read tools and
+/// gets veeria's tools over MCP.
+pub fn instructions(agent_md: &str) -> String {
+    let body = match agent_md.strip_prefix("---") {
+        Some(rest) => rest.split_once("\n---").map(|(_, b)| b).unwrap_or(rest),
+        None => agent_md,
+    };
+    body.trim_start_matches('\n')
+        .replace(
+            "You cannot write files directly. OpenCode's edit, write, patch and most shell\ntools are disabled.",
+            "You cannot write files directly. Your own file-editing tools and shell commands\nthat change anything are disabled or refused here.",
+        )
+        .replace(
+            "Use read, grep, glob and list to understand",
+            "Use your read and search tools to understand",
+        )
+        + "\n\n# veeria's tools\n\nveeria's tools (veeria_clarify, veeria_plan, veeria_propose, veeria_questions,\nveeria_run) come from the MCP server named veeria. Their calls can take a long\ntime because they wait for the person: that is expected, keep waiting.\n"
+}
+
+// ---------------------------------------------------------------- finding the CLIs
+
+/// The PATH to search and to give the CLIs. A macOS app started from the Dock
+/// gets a bare PATH, so the person's login shell PATH and the usual install
+/// folders are added (the npm builds of these CLIs also need `node` on it).
+pub fn search_path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect())
+            .unwrap_or_default();
+        #[cfg(unix)]
+        if let Some(shell_path) = login_shell_path() {
+            for d in std::env::split_paths(&shell_path) {
+                if !dirs.contains(&d) {
+                    dirs.push(d);
+                }
+            }
+        }
+        if let Some(home) = home_dir() {
+            for d in [
+                ".local/bin",
+                ".npm-global/bin",
+                ".bun/bin",
+                ".volta/bin",
+                ".claude/local",
+                ".codex/bin",
+                ".antigravity/bin",
+                "Library/pnpm",
+                ".local/share/pnpm",
+            ] {
+                dirs.push(home.join(d));
+            }
+            // nvm: every installed node's bin folder, newest name last.
+            if let Ok(rd) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+                let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("bin")).collect();
+                v.sort();
+                dirs.extend(v.into_iter().rev());
+            }
+        }
+        for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+            dirs.push(PathBuf::from(d));
+        }
+        let mut seen = std::collections::HashSet::new();
+        dirs.retain(|d| seen.insert(d.clone()));
+        std::env::join_paths(dirs)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+#[cfg(unix)]
+fn login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+    let mut cmd = std::process::Command::new(shell);
+    cmd.args(["-ilc", "printf '%s' \"$PATH\""])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    // A shell profile that waits for input must not hang veeria.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(30))
+            }
+            _ => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+pub fn find_bin(kind: Kind) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(kind.env_var()).map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let names: Vec<String> = if cfg!(windows) {
+        ["cmd", "exe", "ps1"]
+            .iter()
+            .map(|e| format!("{}.{e}", kind.bin()))
+            .collect()
+    } else {
+        vec![kind.bin().to_string()]
+    };
+    std::env::split_paths(search_path())
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| is_executable(p))
+}
+
+fn is_executable(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
+}
+
+/// A command for a CLI with veeria's PATH. Killed when dropped.
+pub fn command(bin: &Path) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new(bin);
+    c.env("PATH", search_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    c
+}
+
+/// Keeps the last few KB a child wrote to stderr, for error messages.
+pub fn tail_stderr(stderr: Option<tokio::process::ChildStderr>) -> Arc<std::sync::Mutex<String>> {
+    let tail = Arc::new(std::sync::Mutex::new(String::new()));
+    if let Some(err) = stderr {
+        let t = tail.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::debug!("agent stderr: {line}");
+                let mut s = t.lock().unwrap();
+                s.push_str(&line);
+                s.push('\n');
+                if s.len() > 4000 {
+                    let cut = s.len() - 3000;
+                    let cut = (cut..s.len()).find(|i| s.is_char_boundary(*i)).unwrap_or(0);
+                    s.drain(..cut);
+                }
+            }
+        });
+    }
+    tail
+}
+
+// ---------------------------------------------------------------- status and models
+
+/// One CLI's status and models, as found by asking it.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    pub status: AgentCli,
+    /// (model id, display name), when ready.
+    pub models: Vec<(String, String)>,
+}
+
+fn status(kind: Kind, state: AgentCliState, detail: Option<String>) -> AgentCli {
+    let fix = match state {
+        AgentCliState::NotInstalled => Some(kind.install_hint().to_string()),
+        AgentCliState::SignedOut => Some(kind.login_hint().to_string()),
+        _ => None,
+    };
+    AgentCli {
+        id: kind.id().into(),
+        name: kind.name().into(),
+        plan: kind.plan().into(),
+        state,
+        detail,
+        fix,
+    }
+}
+
+/// Asks one CLI whether it is installed and signed in, and for its models.
+pub async fn probe(kind: Kind) -> Probe {
+    let Some(bin) = find_bin(kind) else {
+        return Probe {
+            status: status(kind, AgentCliState::NotInstalled, None),
+            models: vec![],
+        };
+    };
+    let r = tokio::time::timeout(Duration::from_secs(25), async {
+        match kind {
+            Kind::Codex => codex::probe(&bin).await,
+            Kind::ClaudeCode => claude::probe(&bin).await,
+            Kind::Gemini | Kind::Antigravity => acp::probe(kind, &bin).await,
+        }
+    })
+    .await;
+    match r {
+        Ok(Ok((state, detail, models))) => Probe {
+            status: status(kind, state, detail),
+            models,
+        },
+        Ok(Err(e)) => Probe {
+            status: status(kind, AgentCliState::Error, Some(e.to_string())),
+            models: vec![],
+        },
+        Err(_) => Probe {
+            status: status(
+                kind,
+                AgentCliState::Error,
+                Some(format!("{} did not answer within 25 s", kind.name())),
+            ),
+            models: vec![],
+        },
+    }
+}
+
+/// What a probe found: state, a detail line (account, or why not), models.
+pub type Found = (AgentCliState, Option<String>, Vec<(String, String)>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn providers_round_trip_and_sessions_are_tagged() {
+        for k in ALL {
+            assert_eq!(Kind::from_provider(k.id()), Some(k));
+        }
+        assert_eq!(Kind::from_provider("opencode"), None);
+        assert_eq!(Kind::from_provider("openrouter"), None);
+        assert!(is_cli_session("cli_123"));
+        assert!(!is_cli_session("ses_123"));
+    }
+
+    #[test]
+    fn instructions_drop_opencode_wording() {
+        let md = include_str!("../../assets/agent.md");
+        let s = instructions(md);
+        assert!(!s.starts_with("---"));
+        assert!(!s.contains("mode: primary"));
+        assert!(!s.contains("OpenCode's edit"), "the OpenCode line must be reworded");
+        assert!(s.contains("veeria_propose"));
+        assert!(s.contains("MCP server named veeria"));
+    }
+
+    #[test]
+    fn a_missing_override_means_not_installed() {
+        std::env::set_var("VEERIA_AGY_BIN", "/nonexistent/agy");
+        assert_eq!(find_bin(Kind::Antigravity), None);
+        std::env::remove_var("VEERIA_AGY_BIN");
+    }
+}
