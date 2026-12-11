@@ -217,6 +217,11 @@ async fn fs_copy(engine: State<'_, Engine>, from: String, to: String) -> Res<()>
 }
 
 #[tauri::command]
+async fn fs_import(engine: State<'_, Engine>, paths: Vec<String>, dir: String) -> Res<Vec<String>> {
+    engine.fs_import(&paths, &dir).map_err(e)
+}
+
+#[tauri::command]
 async fn search_text(
     engine: State<'_, Engine>,
     project_id: String,
@@ -449,6 +454,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             fs_rename,
             fs_delete,
             fs_copy,
+            fs_import,
             search_text,
             threads_list,
             thread_load,

@@ -8,7 +8,7 @@ import type {
   CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, FsCreate, FsDelete, FsList, FsRename, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
-  FsCopy, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
+  FsCopy, FsImport, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
   WalkthroughCreate, WalkthroughList, WalkthroughGet,
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents,
@@ -60,6 +60,7 @@ export interface ClientCalls {
   projects_recent: ProjectsRecent;
   usage_summary: UsageSummary;
   fs_copy: FsCopy;
+  fs_import: FsImport;
   settings_get: SettingsGet;
   settings_update: SettingsUpdate;
   log_recent: LogRecent;

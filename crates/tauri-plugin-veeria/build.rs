@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "fs_rename",
     "fs_delete",
     "fs_copy",
+    "fs_import",
     "search_text",
     "threads_list",
     "thread_load",
