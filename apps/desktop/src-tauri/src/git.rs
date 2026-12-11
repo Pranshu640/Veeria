@@ -1,5 +1,6 @@
 //! Source control for the open project: status, the HEAD version of a file, stage, unstage,
-//! commit and recent history, by running the user's git in the project folder.
+//! discard, commit, recent history, branches and sync with the remote, by running the user's
+//! git in the project folder.
 
 use serde::Serialize;
 use std::process::Command;
@@ -14,7 +15,14 @@ fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // Drop git's "hint:" lines: advice for the command line, noise in a panel.
+        let err = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .filter(|l| !l.starts_with("hint:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
         Err(if err.is_empty() {
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         } else {
@@ -42,6 +50,8 @@ pub struct GitStatus {
     upstream: Option<String>,
     ahead: u32,
     behind: u32,
+    /// Configured remotes, so the UI knows whether it can publish a branch.
+    remotes: Vec<String>,
     files: Vec<GitFile>,
 }
 
@@ -63,6 +73,13 @@ pub async fn git_status(cwd: String) -> Result<GitStatus, String> {
         upstream: None,
         ahead: 0,
         behind: 0,
+        remotes: git(&cwd, &["remote"])
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(String::from)
+            .collect(),
         files: vec![],
     };
     if let Some(head) = parts
@@ -218,5 +235,196 @@ pub async fn git_checkout(cwd: String, name: String, create: bool) -> Result<(),
         git(&cwd, &["switch", "-c", &name]).map(|_| ())
     } else {
         git(&cwd, &["switch", &name]).map(|_| ())
+    }
+}
+
+/// Throws away unstaged changes: tracked files go back to their staged (or committed) text,
+/// untracked files are deleted. Staged changes are kept. Paths are literal (a file named `*.txt`
+/// is only that file), and a submodule is refused rather than silently left as it was.
+#[tauri::command]
+pub async fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    discard(&cwd, &paths)
+}
+
+fn discard(cwd: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    // Every command below takes the paths as file names, never as pathspec patterns.
+    let lit = |args: &[&str]| {
+        let mut all = vec!["--literal-pathspecs"];
+        all.extend_from_slice(args);
+        git(cwd, &all)
+    };
+    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    ls.extend(paths.iter().map(String::as_str));
+    let untracked: Vec<String> = lit(&ls)?
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let tracked: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            !untracked
+                .iter()
+                .any(|u| u == p || u.starts_with(&format!("{p}/")))
+        })
+        .collect();
+    if !tracked.is_empty() {
+        // A submodule's own changes live in its repository; checkout would report success
+        // and change nothing.
+        let mut stage = vec!["ls-files", "-s", "-z", "--"];
+        stage.extend(tracked.iter().copied());
+        let subs: Vec<String> = lit(&stage)?
+            .split('\0')
+            .filter(|l| l.starts_with("160000 "))
+            .filter_map(|l| l.split_once('\t').map(|(_, p)| p.to_string()))
+            .collect();
+        if !subs.is_empty() {
+            return Err(format!(
+                "{} {} a submodule. Discard its changes inside the submodule instead.",
+                subs.join(", "),
+                if subs.len() == 1 { "is" } else { "are" }
+            ));
+        }
+        let mut args = vec!["checkout", "--"];
+        args.extend(tracked);
+        lit(&args)?;
+    }
+    if !untracked.is_empty() {
+        let mut args = vec!["clean", "-f", "-q", "--"];
+        args.extend(untracked.iter().map(String::as_str));
+        lit(&args)?;
+    }
+    Ok(())
+}
+
+/// Fetch, pull (fast-forward only, so it never makes a merge the person did not ask for) or
+/// push. A branch with no upstream is published to the first remote (origin when there is
+/// one). Returns git's own short summary.
+#[tauri::command]
+pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
+    match op.as_str() {
+        "fetch" => git(&cwd, &["fetch", "--prune", "-q"]),
+        "pull" => git(&cwd, &["pull", "--ff-only", "-q"]).map_err(|e| {
+            if e.contains("Diverging branches") || e.contains("Not possible to fast-forward") {
+                "This branch and the remote both have new commits, so veeria can't simply move \
+                 forward. Merge or rebase in the terminal, then pull again."
+                    .to_string()
+            } else {
+                e
+            }
+        }),
+        "push" => {
+            let upstream = git(
+                &cwd,
+                &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            );
+            if upstream.is_ok() {
+                git(&cwd, &["push", "-q"])
+            } else {
+                let remotes = git(&cwd, &["remote"])?;
+                let remote = remotes
+                    .lines()
+                    .find(|r| r.trim() == "origin")
+                    .or_else(|| remotes.lines().next())
+                    .map(str::trim)
+                    .ok_or("This repository has no remote to push to.")?
+                    .to_string();
+                let branch = git(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+                git(&cwd, &["push", "-q", "-u", &remote, branch.trim()])
+            }
+        }
+        other => Err(format!("Unknown sync operation: {other}")),
+    }
+    .map(|s| s.trim().to_string())
+    .map_err(|e| {
+        if op == "push" && (e.contains("[rejected]") || e.contains("fetch first")) {
+            "The remote has commits this branch doesn't have yet. Pull first, then push.".into()
+        } else {
+            e
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn repo(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("veeria-git-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let s = d.to_str().unwrap();
+        for a in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            git(s, a).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn discard_takes_paths_literally() {
+        let d = repo("literal");
+        let s = d.to_str().unwrap();
+        for f in ["a.txt", "b.txt", "*.txt"] {
+            fs::write(d.join(f), "base").unwrap();
+        }
+        git(s, &["add", "-A"]).unwrap();
+        git(s, &["commit", "-q", "-m", "base"]).unwrap();
+        for f in ["a.txt", "b.txt", "*.txt"] {
+            fs::write(d.join(f), "edited").unwrap();
+        }
+        fs::write(d.join("keep.txt"), "new").unwrap();
+        fs::write(d.join("*.log"), "new").unwrap();
+
+        discard(s, &["*.txt".into(), "*.log".into()]).unwrap();
+
+        assert_eq!(fs::read_to_string(d.join("*.txt")).unwrap(), "base");
+        assert!(!d.join("*.log").exists());
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "edited");
+        assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "edited");
+        assert!(d.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn discard_refuses_a_submodule() {
+        let d = repo("sub");
+        let s = d.to_str().unwrap();
+        let inner = repo("sub-inner");
+        let i = inner.to_str().unwrap();
+        fs::write(inner.join("f.txt"), "base").unwrap();
+        git(i, &["add", "-A"]).unwrap();
+        git(i, &["commit", "-q", "-m", "base"]).unwrap();
+        git(
+            s,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                i,
+                "sub",
+            ],
+        )
+        .unwrap();
+        git(s, &["commit", "-q", "-m", "sub"]).unwrap();
+        fs::write(d.join("sub/f.txt"), "edited").unwrap();
+
+        let err = discard(s, &["sub".into()]).unwrap_err();
+        assert!(err.contains("submodule"), "{err}");
+        assert_eq!(fs::read_to_string(d.join("sub/f.txt")).unwrap(), "edited");
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&inner);
     }
 }
