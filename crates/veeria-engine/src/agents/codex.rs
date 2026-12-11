@@ -25,7 +25,14 @@ pub struct Codex {
 /// Seconds a veeria tool call may take (it waits for the person's review).
 const TOOL_TIMEOUT_SEC: u64 = 24 * 3600;
 
-async fn spawn(bin: &Path) -> Result<(Child, Arc<Peer>, tokio::sync::mpsc::UnboundedReceiver<Incoming>, Arc<Mutex<String>>)> {
+async fn spawn(
+    bin: &Path,
+) -> Result<(
+    Child,
+    Arc<Peer>,
+    tokio::sync::mpsc::UnboundedReceiver<Incoming>,
+    Arc<Mutex<String>>,
+)> {
     let mut child = super::command(bin).arg("app-server").spawn()?;
     let stderr = super::tail_stderr(child.stderr.take());
     let (peer, rx) = Peer::start(
@@ -57,11 +64,18 @@ pub async fn probe(bin: &Path) -> Result<Found> {
             let plan = account["planType"].as_str().unwrap_or("").to_string();
             let email = account["email"].as_str().unwrap_or("").to_string();
             Some(
-                [email, if plan.is_empty() { String::new() } else { format!("ChatGPT {plan}") }]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                [
+                    email,
+                    if plan.is_empty() {
+                        String::new()
+                    } else {
+                        format!("ChatGPT {plan}")
+                    },
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
             )
         }
         Some("apiKey") => Some("OpenAI API key".into()),
@@ -163,7 +177,10 @@ impl Codex {
         if let (Some(thread), Some(turn)) = (thread, turn) {
             if let Err(e) = self
                 .peer
-                .request("turn/interrupt", json!({"threadId": thread, "turnId": turn}))
+                .request(
+                    "turn/interrupt",
+                    json!({"threadId": thread, "turnId": turn}),
+                )
                 .await
             {
                 tracing::debug!("codex interrupt: {e}");
@@ -199,7 +216,10 @@ async fn pump(
                 let answer = answer_request(&method, &params);
                 let r = match answer {
                     Some(v) => peer.respond(id, v).await,
-                    None => peer.respond_error(id, -32601, "not supported by veeria").await,
+                    None => {
+                        peer.respond_error(id, -32601, "not supported by veeria")
+                            .await
+                    }
                 };
                 if let Err(e) = r {
                     tracing::debug!("answering codex: {e}");
@@ -273,7 +293,8 @@ pub fn map_notification(method: &str, p: &Value, model: &mut String) -> Vec<Agen
                     message_id: id,
                     model: model.clone(),
                 }],
-                ty @ ("commandExecution" | "mcpToolCall" | "webSearch" | "fileChange" | "dynamicToolCall") => {
+                ty @ ("commandExecution" | "mcpToolCall" | "webSearch" | "fileChange"
+                | "dynamicToolCall") => {
                     let state = if !done {
                         ToolState::Run
                     } else {
@@ -331,7 +352,10 @@ fn label(ty: &str, item: &Value) -> String {
             let tool = item["tool"].as_str().unwrap_or("");
             super::claude::veeria_tool_label(tool)
         }
-        "webSearch" => format!("searched the web for {}", item["query"].as_str().unwrap_or("")),
+        "webSearch" => format!(
+            "searched the web for {}",
+            item["query"].as_str().unwrap_or("")
+        ),
         "fileChange" => "tried to edit files directly (refused)".into(),
         _ => item["tool"].as_str().unwrap_or("tool").into(),
     }
@@ -339,7 +363,14 @@ fn label(ty: &str, item: &Value) -> String {
 
 /// `/bin/bash -lc 'cat a.py'` reads better as `cat a.py`.
 fn unwrap_shell(cmd: &str) -> &str {
-    for pre in ["/bin/bash -lc ", "bash -lc ", "/bin/zsh -lc ", "zsh -lc ", "/bin/sh -c ", "sh -c "] {
+    for pre in [
+        "/bin/bash -lc ",
+        "bash -lc ",
+        "/bin/zsh -lc ",
+        "zsh -lc ",
+        "/bin/sh -c ",
+        "sh -c ",
+    ] {
         if let Some(rest) = cmd.strip_prefix(pre) {
             let rest = rest.trim();
             for q in ['\'', '"'] {
@@ -361,40 +392,108 @@ mod tests {
     fn a_turn_maps_to_veeria_events() {
         let mut model = "gpt-6.2-sol".to_string();
         let n = |m: &str, p: Value, model: &mut String| map_notification(m, &p, model);
-        assert_eq!(n("turn/started", json!({"turn": {"id": "t1"}}), &mut model), vec![AgentEvent::Busy]);
         assert_eq!(
-            n("item/agentMessage/delta", json!({"itemId": "m1", "delta": "Hi"}), &mut model),
-            vec![AgentEvent::Delta { message_id: "m1".into(), text: "Hi".into() }]
+            n("turn/started", json!({"turn": {"id": "t1"}}), &mut model),
+            vec![AgentEvent::Busy]
         );
         assert_eq!(
-            n("item/started", json!({"item": {"type": "mcpToolCall", "id": "c1", "server": "veeria", "tool": "veeria_plan", "status": "inProgress"}}), &mut model),
-            vec![AgentEvent::Tool { id: "c1".into(), label: "proposed a plan".into(), state: ToolState::Run }]
+            n(
+                "item/agentMessage/delta",
+                json!({"itemId": "m1", "delta": "Hi"}),
+                &mut model
+            ),
+            vec![AgentEvent::Delta {
+                message_id: "m1".into(),
+                text: "Hi".into()
+            }]
         );
         assert_eq!(
-            n("item/completed", json!({"item": {"type": "commandExecution", "id": "x", "command": "/bin/bash -lc 'rg foo'", "status": "declined"}}), &mut model),
-            vec![AgentEvent::Tool { id: "x".into(), label: "ran rg foo".into(), state: ToolState::Error }]
+            n(
+                "item/started",
+                json!({"item": {"type": "mcpToolCall", "id": "c1", "server": "veeria", "tool": "veeria_plan", "status": "inProgress"}}),
+                &mut model
+            ),
+            vec![AgentEvent::Tool {
+                id: "c1".into(),
+                label: "proposed a plan".into(),
+                state: ToolState::Run
+            }]
         );
         assert_eq!(
-            n("item/completed", json!({"item": {"type": "agentMessage", "id": "m1", "text": "Hi"}}), &mut model),
-            vec![AgentEvent::MessageDone { message_id: "m1".into(), model: "gpt-6.2-sol".into() }]
+            n(
+                "item/completed",
+                json!({"item": {"type": "commandExecution", "id": "x", "command": "/bin/bash -lc 'rg foo'", "status": "declined"}}),
+                &mut model
+            ),
+            vec![AgentEvent::Tool {
+                id: "x".into(),
+                label: "ran rg foo".into(),
+                state: ToolState::Error
+            }]
         );
         assert_eq!(
-            n("turn/completed", json!({"turn": {"id": "t1", "status": "failed", "error": {"message": "Usage limit reached"}}}), &mut model),
-            vec![AgentEvent::Error("Usage limit reached".into()), AgentEvent::Idle]
+            n(
+                "item/completed",
+                json!({"item": {"type": "agentMessage", "id": "m1", "text": "Hi"}}),
+                &mut model
+            ),
+            vec![AgentEvent::MessageDone {
+                message_id: "m1".into(),
+                model: "gpt-6.2-sol".into()
+            }]
         );
         assert_eq!(
-            n("error", json!({"willRetry": true, "error": {"message": "reconnecting"}}), &mut model),
+            n(
+                "turn/completed",
+                json!({"turn": {"id": "t1", "status": "failed", "error": {"message": "Usage limit reached"}}}),
+                &mut model
+            ),
+            vec![
+                AgentEvent::Error("Usage limit reached".into()),
+                AgentEvent::Idle
+            ]
+        );
+        assert_eq!(
+            n(
+                "error",
+                json!({"willRetry": true, "error": {"message": "reconnecting"}}),
+                &mut model
+            ),
             vec![AgentEvent::Thinking]
         );
     }
 
     #[test]
     fn edits_and_commands_are_declined_veeria_tools_allowed() {
-        assert_eq!(answer_request("item/fileChange/requestApproval", &json!({})).unwrap()["decision"], "decline");
-        assert_eq!(answer_request("item/commandExecution/requestApproval", &json!({})).unwrap()["decision"], "decline");
-        assert_eq!(answer_request("applyPatchApproval", &json!({})).unwrap()["decision"], "denied");
-        assert_eq!(answer_request("mcpServer/elicitation/request", &json!({"serverName": "veeria"})).unwrap()["action"], "accept");
-        assert_eq!(answer_request("mcpServer/elicitation/request", &json!({"serverName": "other"})).unwrap()["action"], "decline");
+        assert_eq!(
+            answer_request("item/fileChange/requestApproval", &json!({})).unwrap()["decision"],
+            "decline"
+        );
+        assert_eq!(
+            answer_request("item/commandExecution/requestApproval", &json!({})).unwrap()
+                ["decision"],
+            "decline"
+        );
+        assert_eq!(
+            answer_request("applyPatchApproval", &json!({})).unwrap()["decision"],
+            "denied"
+        );
+        assert_eq!(
+            answer_request(
+                "mcpServer/elicitation/request",
+                &json!({"serverName": "veeria"})
+            )
+            .unwrap()["action"],
+            "accept"
+        );
+        assert_eq!(
+            answer_request(
+                "mcpServer/elicitation/request",
+                &json!({"serverName": "other"})
+            )
+            .unwrap()["action"],
+            "decline"
+        );
         assert!(answer_request("item/tool/call", &json!({})).is_none());
     }
 }

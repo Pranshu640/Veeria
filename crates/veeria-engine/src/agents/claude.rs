@@ -57,10 +57,7 @@ pub async fn probe(bin: &Path) -> Result<Found> {
         return Ok((AgentCliState::SignedOut, None, vec![]));
     }
     let detail = match v["authMethod"].as_str().unwrap_or("") {
-        "claude.ai" | "oauth" | "claudeai" => v["email"]
-            .as_str()
-            .map(|e| format!("{e}, Claude plan"))
-            .or(Some("Claude plan".into())),
+        "claude.ai" | "oauth" | "claudeai" => v["email"].as_str().map(String::from),
         "" | "none" if env_auth => Some("key from the environment".into()),
         "" | "none" => None,
         m => Some(m.replace(['_', '-'], " ")),
@@ -87,7 +84,13 @@ impl Claude {
         let mut cmd = super::command(&self.bin);
         cmd.current_dir(&self.start.cwd)
             .env("MCP_TOOL_TIMEOUT", TOOL_TIMEOUT_MS.to_string())
-            .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+            .args([
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+            ])
             .args(["--model", model])
             .args(["--tools", TOOLS])
             .args(["--mcp-config", &mcp.to_string(), "--strict-mcp-config"])
@@ -143,8 +146,14 @@ impl Claude {
             let status = child.wait().await.ok();
             if !stopped && !turn.finished {
                 let tail = stderr.lock().unwrap().clone();
-                let code = status.and_then(|s| s.code()).map(|c| format!(" (exit {c})")).unwrap_or_default();
-                send(AgentEvent::Error(format!("Claude Code stopped{code}. {}", tail.trim())));
+                let code = status
+                    .and_then(|s| s.code())
+                    .map(|c| format!(" (exit {c})"))
+                    .unwrap_or_default();
+                send(AgentEvent::Error(format!(
+                    "Claude Code stopped{code}. {}",
+                    tail.trim()
+                )));
             }
             send(AgentEvent::Idle);
         });
@@ -230,7 +239,11 @@ impl Turn {
                 for c in v["message"]["content"].as_array().into_iter().flatten() {
                     if c["type"] == "tool_result" {
                         let id = c["tool_use_id"].as_str().unwrap_or("").to_string();
-                        let label = self.tools.get(&id).cloned().unwrap_or_else(|| "tool".into());
+                        let label = self
+                            .tools
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| "tool".into());
                         out.push(AgentEvent::Tool {
                             id,
                             label,
@@ -246,16 +259,30 @@ impl Turn {
             }
             "result" => {
                 self.finished = true;
-                if v["is_error"].as_bool().unwrap_or(false) || v["subtype"].as_str().is_some_and(|s| s.starts_with("error")) {
+                if v["is_error"].as_bool().unwrap_or(false)
+                    || v["subtype"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("error"))
+                {
                     let msg = v["result"]
                         .as_str()
                         .filter(|s| !s.is_empty())
                         .map(String::from)
-                        .or_else(|| v["errors"].as_array().map(|e| {
-                            e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("; ")
-                        }))
+                        .or_else(|| {
+                            v["errors"].as_array().map(|e| {
+                                e.iter()
+                                    .filter_map(|x| x.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            })
+                        })
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| format!("Claude Code failed ({})", v["subtype"].as_str().unwrap_or("error")));
+                        .unwrap_or_else(|| {
+                            format!(
+                                "Claude Code failed ({})",
+                                v["subtype"].as_str().unwrap_or("error")
+                            )
+                        });
                     vec![AgentEvent::Error(msg)]
                 } else {
                     vec![]
@@ -314,10 +341,24 @@ mod tests {
             evs,
             vec![
                 AgentEvent::Thinking,
-                AgentEvent::Delta { message_id: "msg_1".into(), text: "Reading".into() },
-                AgentEvent::MessageDone { message_id: "msg_1".into(), model: "claude-sonnet-5-5".into() },
-                AgentEvent::Tool { id: "tu1".into(), label: "proposed a plan".into(), state: ToolState::Run },
-                AgentEvent::Tool { id: "tu1".into(), label: "proposed a plan".into(), state: ToolState::Done },
+                AgentEvent::Delta {
+                    message_id: "msg_1".into(),
+                    text: "Reading".into()
+                },
+                AgentEvent::MessageDone {
+                    message_id: "msg_1".into(),
+                    model: "claude-sonnet-5-5".into()
+                },
+                AgentEvent::Tool {
+                    id: "tu1".into(),
+                    label: "proposed a plan".into(),
+                    state: ToolState::Run
+                },
+                AgentEvent::Tool {
+                    id: "tu1".into(),
+                    label: "proposed a plan".into(),
+                    state: ToolState::Done
+                },
             ]
         );
         assert!(t.finished);

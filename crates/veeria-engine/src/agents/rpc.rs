@@ -13,8 +13,15 @@ use tokio::sync::{mpsc, oneshot};
 /// A message the other side started.
 #[derive(Debug)]
 pub enum Incoming {
-    Notification { method: String, params: Value },
-    Request { id: Value, method: String, params: Value },
+    Notification {
+        method: String,
+        params: Value,
+    },
+    Request {
+        id: Value,
+        method: String,
+        params: Value,
+    },
     /// Its stdout closed: the process ended.
     Closed,
 }
@@ -30,7 +37,10 @@ pub struct Peer {
 impl Peer {
     /// Starts reading `stdout`. Responses go to their callers; everything else
     /// comes out of the returned channel, ending with [`Incoming::Closed`].
-    pub fn start(stdin: ChildStdin, stdout: ChildStdout) -> (Arc<Peer>, mpsc::UnboundedReceiver<Incoming>) {
+    pub fn start(
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+    ) -> (Arc<Peer>, mpsc::UnboundedReceiver<Incoming>) {
         let pending: Pending = Default::default();
         let peer = Arc::new(Peer {
             stdin: tokio::sync::Mutex::new(stdin),
@@ -179,8 +189,13 @@ mod tests {
         let Incoming::Request { id, .. } = rx.recv().await.unwrap() else {
             panic!()
         };
-        peer.respond_error(id, -32000, "Not signed in").await.unwrap();
-        assert_eq!(call.await.unwrap().unwrap_err().to_string(), "Not signed in");
+        peer.respond_error(id, -32000, "Not signed in")
+            .await
+            .unwrap();
+        assert_eq!(
+            call.await.unwrap().unwrap_err().to_string(),
+            "Not signed in"
+        );
         drop(peer);
         child.kill().await.unwrap();
         loop {

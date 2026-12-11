@@ -1950,9 +1950,8 @@ impl Engine {
                     let root = self.gate(&pid)?.lock().unwrap().root.clone();
                     let project_rules =
                         std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
-                    let agent_md = opencode::agent_prompt(&risk::guidelines_for(
-                        project_rules.as_deref(),
-                    ));
+                    let agent_md =
+                        opencode::agent_prompt(&risk::guidelines_for(project_rules.as_deref()));
                     let cli = crate::agents::Session::start(
                         kind,
                         crate::agents::Start {
@@ -2262,7 +2261,11 @@ impl Engine {
                     (status, waiting, now_ms().saturating_sub(last))
                 };
                 // An agent CLI can work quietly for a while (a long read or search).
-                let stall = if e.thread_on_cli(&tid).is_some() { CLI_STALL_MS } else { STALL_MS };
+                let stall = if e.thread_on_cli(&tid).is_some() {
+                    CLI_STALL_MS
+                } else {
+                    STALL_MS
+                };
                 if status != ThreadStatus::Working || waiting || idle_for < stall {
                     continue;
                 }
@@ -4589,7 +4592,12 @@ impl Engine {
                 .any(|w| self.wait_thread(&st, w).as_deref() == Some(thread_id))
         };
         if waiting {
-            self.status(thread_id, ThreadStatus::AwaitingYou, LumiMood::Look, "your turn");
+            self.status(
+                thread_id,
+                ThreadStatus::AwaitingYou,
+                LumiMood::Look,
+                "your turn",
+            );
         } else {
             self.emit(ServerEvent::AgentDelta {
                 thread_id: thread_id.into(),
@@ -4613,7 +4621,9 @@ impl Engine {
                     .map(|k| (t, k))
             })
         };
-        let Some((thread_id, kind)) = found else { return };
+        let Some((thread_id, kind)) = found else {
+            return;
+        };
         self.0
             .st
             .lock()
@@ -4622,7 +4632,12 @@ impl Engine {
             .insert(thread_id.clone(), now_ms());
         match ev {
             AgentEvent::Busy => {
-                self.status(&thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+                self.status(
+                    &thread_id,
+                    ThreadStatus::Working,
+                    LumiMood::Awake,
+                    "working",
+                );
             }
             AgentEvent::Thinking => {}
             AgentEvent::Delta { message_id, text } => {

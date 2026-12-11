@@ -34,7 +34,12 @@ pub enum Kind {
     Antigravity,
 }
 
-pub const ALL: [Kind; 4] = [Kind::Codex, Kind::ClaudeCode, Kind::Gemini, Kind::Antigravity];
+pub const ALL: [Kind; 4] = [
+    Kind::Codex,
+    Kind::ClaudeCode,
+    Kind::Gemini,
+    Kind::Antigravity,
+];
 
 impl Kind {
     pub fn id(self) -> &'static str {
@@ -92,7 +97,7 @@ impl Kind {
             Kind::Codex => "npm install -g @openai/codex",
             Kind::ClaudeCode => "npm install -g @anthropic-ai/claude-code",
             Kind::Gemini => "npm install -g @google/gemini-cli",
-            Kind::Antigravity => "Install Antigravity CLI from antigravity.google",
+            Kind::Antigravity => "Install Antigravity CLI: antigravity.google/docs/cli",
         }
     }
 
@@ -118,12 +123,22 @@ pub fn is_cli_session(s: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
     Busy,
-    Delta { message_id: String, text: String },
+    Delta {
+        message_id: String,
+        text: String,
+    },
     /// Reasoning or other activity that is not shown but proves the agent is alive.
     Thinking,
-    Tool { id: String, label: String, state: ToolState },
+    Tool {
+        id: String,
+        label: String,
+        state: ToolState,
+    },
     /// A finished assistant message, from `model` (the CLI's model id).
-    MessageDone { message_id: String, model: String },
+    MessageDone {
+        message_id: String,
+        model: String,
+    },
     Error(String),
     /// The turn ended.
     Idle,
@@ -153,8 +168,13 @@ pub enum Session {
 
 impl Session {
     pub async fn start(kind: Kind, s: Start) -> Result<Arc<Session>> {
-        let bin = find_bin(kind)
-            .ok_or_else(|| anyhow::anyhow!("{} is not installed. Install it with: {}", kind.name(), kind.install_hint()))?;
+        let bin = find_bin(kind).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{} is not installed. Install it with: {}",
+                kind.name(),
+                kind.install_hint()
+            )
+        })?;
         Ok(Arc::new(match kind {
             Kind::Codex => Session::Codex(codex::Codex::start(&bin, s).await?),
             Kind::ClaudeCode => Session::Claude(claude::Claude::new(bin, s)),
@@ -452,7 +472,10 @@ mod tests {
         let s = instructions(md);
         assert!(!s.starts_with("---"));
         assert!(!s.contains("mode: primary"));
-        assert!(!s.contains("OpenCode's edit"), "the OpenCode line must be reworded");
+        assert!(
+            !s.contains("OpenCode's edit"),
+            "the OpenCode line must be reworded"
+        );
         assert!(s.contains("veeria_propose"));
         assert!(s.contains("MCP server named veeria"));
     }

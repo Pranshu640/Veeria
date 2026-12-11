@@ -38,6 +38,14 @@ await step('output panel shows the core log', async () => {
   await ev(() => { const s = window.__store.getState(); s.setTerm(true); s.setBottom('output'); });
   await page.locator('.vx-output-line').first().waitFor({ timeout: 5000 });
 });
+await step('model picker lists the person\'s own plans (Codex, Claude Code) and what is missing', async () => {
+  await ev(() => window.__store.getState().setPicker(true));
+  await page.locator('.vx-mgroup-head', { hasText: 'Claude Code' }).first().waitFor({ timeout: 5000 });
+  await page.getByText('Your subscriptions').waitFor({ timeout: 5000 });
+  const fix = await page.locator('.vx-sub-fix').first().textContent();
+  await ev(() => window.__store.getState().setPicker(false));
+  return fix?.includes('gemini');
+});
 await step('theme switches', async () => {
   const before = await ev(() => document.documentElement.dataset.theme);
   await ev(() => window.__store.getState().setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));

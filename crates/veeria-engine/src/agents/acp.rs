@@ -35,7 +35,17 @@ fn args(kind: Kind) -> &'static [&'static str] {
     }
 }
 
-async fn spawn(kind: Kind, bin: &Path, cwd: &Path, model: Option<&str>) -> Result<(Child, Arc<Peer>, tokio::sync::mpsc::UnboundedReceiver<Incoming>, Arc<Mutex<String>>)> {
+async fn spawn(
+    kind: Kind,
+    bin: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+) -> Result<(
+    Child,
+    Arc<Peer>,
+    tokio::sync::mpsc::UnboundedReceiver<Incoming>,
+    Arc<Mutex<String>>,
+)> {
     let mut cmd = super::command(bin);
     cmd.args(args(kind)).current_dir(cwd);
     if let (Kind::Gemini, Some(m)) = (kind, model) {
@@ -66,9 +76,17 @@ async fn spawn(kind: Kind, bin: &Path, cwd: &Path, model: Option<&str>) -> Resul
 /// True when an error means "sign in first".
 pub fn is_auth_error(msg: &str) -> bool {
     let m = msg.to_lowercase();
-    ["auth", "sign in", "log in", "login", "api key", "credential", "not logged"]
-        .iter()
-        .any(|w| m.contains(w))
+    [
+        "auth",
+        "sign in",
+        "log in",
+        "login",
+        "api key",
+        "credential",
+        "not logged",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
 }
 
 pub async fn probe(kind: Kind, bin: &Path) -> Result<Found> {
@@ -133,7 +151,13 @@ impl Acp {
         let model = (start.model != "default").then(|| start.model.clone());
         let (child, peer, rx, stderr) = spawn(kind, bin, &start.cwd, model.as_deref()).await?;
         let message: Arc<Mutex<String>> = Default::default();
-        tokio::spawn(pump(rx, peer.clone(), start.clone(), message.clone(), stderr));
+        tokio::spawn(pump(
+            rx,
+            peer.clone(),
+            start.clone(),
+            message.clone(),
+            stderr,
+        ));
         Ok(Acp {
             kind,
             peer,
@@ -198,7 +222,10 @@ impl Acp {
         if switch {
             match self
                 .peer
-                .request("session/set_model", json!({"sessionId": session, "modelId": model}))
+                .request(
+                    "session/set_model",
+                    json!({"sessionId": session, "modelId": model}),
+                )
                 .await
             {
                 Ok(_) => *self.model.lock().unwrap() = Some(model.to_string()),
@@ -210,7 +237,10 @@ impl Acp {
         *self.message.lock().unwrap() = mid.clone();
         // ACP has no system prompt: veeria's instructions lead the first message.
         let text = if fresh {
-            format!("<veeria-instructions>\n{}\n</veeria-instructions>\n\n{text}", self.start.instructions)
+            format!(
+                "<veeria-instructions>\n{}\n</veeria-instructions>\n\n{text}",
+                self.start.instructions
+            )
         } else {
             text.to_string()
         };
@@ -232,7 +262,10 @@ impl Acp {
             model: used,
         });
         match r {
-            Ok(v) if v["stopReason"] == "refusal" => send(AgentEvent::Error(format!("{} refused this request", self.kind.name()))),
+            Ok(v) if v["stopReason"] == "refusal" => send(AgentEvent::Error(format!(
+                "{} refused this request",
+                self.kind.name()
+            ))),
             Ok(_) => {}
             Err(e) => send(AgentEvent::Error(e.to_string())),
         }
@@ -241,7 +274,10 @@ impl Acp {
 
     pub async fn abort(&self) {
         if let Some(s) = self.session.lock().await.clone() {
-            let _ = self.peer.notify("session/cancel", json!({"sessionId": s})).await;
+            let _ = self
+                .peer
+                .notify("session/cancel", json!({"sessionId": s}))
+                .await;
         }
     }
 }
@@ -267,7 +303,10 @@ async fn pump(
             Incoming::Request { id, method, params } => {
                 let r = match method.as_str() {
                     "session/request_permission" => peer.respond(id, permission(&params)).await,
-                    _ => peer.respond_error(id, -32601, "not supported by veeria").await,
+                    _ => {
+                        peer.respond_error(id, -32601, "not supported by veeria")
+                            .await
+                    }
                 };
                 if let Err(e) = r {
                     tracing::debug!("answering acp agent: {e}");
@@ -293,7 +332,11 @@ pub fn permission(p: &Value) -> Value {
     let kind = call["kind"].as_str().unwrap_or("other");
     let veeria = title.contains("veeria_") || call["rawInput"]["server"] == "veeria";
     let allow = veeria || matches!(kind, "read" | "search" | "think" | "fetch");
-    let want = if allow { ["allow_once", "allow_always"] } else { ["reject_once", "reject_always"] };
+    let want = if allow {
+        ["allow_once", "allow_always"]
+    } else {
+        ["reject_once", "reject_always"]
+    };
     let opts = p["options"].as_array().cloned().unwrap_or_default();
     let pick = want
         .iter()
@@ -306,7 +349,11 @@ pub fn permission(p: &Value) -> Value {
 }
 
 /// `labels` remembers each tool call's line: updates usually carry no title.
-pub fn map_update(u: &Value, message_id: &str, labels: &mut HashMap<String, String>) -> Vec<AgentEvent> {
+pub fn map_update(
+    u: &Value,
+    message_id: &str,
+    labels: &mut HashMap<String, String>,
+) -> Vec<AgentEvent> {
     match u["sessionUpdate"].as_str().unwrap_or("") {
         "agent_message_chunk" => match u["content"]["text"].as_str() {
             Some(t) => vec![AgentEvent::Delta {
@@ -320,7 +367,9 @@ pub fn map_update(u: &Value, message_id: &str, labels: &mut HashMap<String, Stri
             let state = match u["status"].as_str().unwrap_or("") {
                 "completed" => ToolState::Done,
                 "failed" => ToolState::Error,
-                "" if u["sessionUpdate"] == "tool_call_update" => return vec![AgentEvent::Thinking],
+                "" if u["sessionUpdate"] == "tool_call_update" => {
+                    return vec![AgentEvent::Thinking]
+                }
                 _ => ToolState::Run,
             };
             let id = u["toolCallId"].as_str().unwrap_or("").to_string();
@@ -328,8 +377,13 @@ pub fn map_update(u: &Value, message_id: &str, labels: &mut HashMap<String, Stri
             let label = if title.is_empty() && labels.contains_key(&id) {
                 labels[&id].clone()
             } else if title.contains("veeria_") {
-                let tool = title.split_whitespace().find(|w| w.contains("veeria_")).unwrap_or(title);
-                super::claude::veeria_tool_label(tool.trim_matches(|c: char| !c.is_alphanumeric() && c != '_'))
+                let tool = title
+                    .split_whitespace()
+                    .find(|w| w.contains("veeria_"))
+                    .unwrap_or(title);
+                super::claude::veeria_tool_label(
+                    tool.trim_matches(|c: char| !c.is_alphanumeric() && c != '_'),
+                )
             } else if title.is_empty() {
                 u["kind"].as_str().unwrap_or("tool").to_string()
             } else {
@@ -351,18 +405,41 @@ mod tests {
         let mut l = HashMap::new();
         let mut map_update = |u: &Value, m: &str| map_update(u, m, &mut l);
         assert_eq!(
-            map_update(&json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi"}}), "m"),
-            vec![AgentEvent::Delta { message_id: "m".into(), text: "Hi".into() }]
+            map_update(
+                &json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi"}}),
+                "m"
+            ),
+            vec![AgentEvent::Delta {
+                message_id: "m".into(),
+                text: "Hi".into()
+            }]
         );
         assert_eq!(
-            map_update(&json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "veeria_plan (veeria MCP Server)", "kind": "other", "status": "pending"}), "m"),
-            vec![AgentEvent::Tool { id: "t1".into(), label: "proposed a plan".into(), state: ToolState::Run }]
+            map_update(
+                &json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "veeria_plan (veeria MCP Server)", "kind": "other", "status": "pending"}),
+                "m"
+            ),
+            vec![AgentEvent::Tool {
+                id: "t1".into(),
+                label: "proposed a plan".into(),
+                state: ToolState::Run
+            }]
         );
         assert_eq!(
-            map_update(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}), "m"),
-            vec![AgentEvent::Tool { id: "t1".into(), label: "proposed a plan".into(), state: ToolState::Done }]
+            map_update(
+                &json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}),
+                "m"
+            ),
+            vec![AgentEvent::Tool {
+                id: "t1".into(),
+                label: "proposed a plan".into(),
+                state: ToolState::Done
+            }]
         );
-        assert_eq!(map_update(&json!({"sessionUpdate": "agent_thought_chunk"}), "m"), vec![AgentEvent::Thinking]);
+        assert_eq!(
+            map_update(&json!({"sessionUpdate": "agent_thought_chunk"}), "m"),
+            vec![AgentEvent::Thinking]
+        );
     }
 
     #[test]
@@ -372,12 +449,22 @@ mod tests {
             {"optionId": "aa", "kind": "allow_always", "name": "Always"},
             {"optionId": "r", "kind": "reject_once", "name": "Reject"}
         ]);
-        let ask = |title: &str, kind: &str| permission(&json!({"toolCall": {"title": title, "kind": kind}, "options": opts}));
-        assert_eq!(ask("WriteFile src/a.ts", "edit")["outcome"]["optionId"], "r");
+        let ask = |title: &str, kind: &str| {
+            permission(&json!({"toolCall": {"title": title, "kind": kind}, "options": opts}))
+        };
+        assert_eq!(
+            ask("WriteFile src/a.ts", "edit")["outcome"]["optionId"],
+            "r"
+        );
         assert_eq!(ask("Shell rm -rf", "execute")["outcome"]["optionId"], "r");
         assert_eq!(ask("ReadFile src/a.ts", "read")["outcome"]["optionId"], "a");
-        assert_eq!(ask("veeria_propose (veeria MCP Server)", "other")["outcome"]["optionId"], "a");
-        let none = permission(&json!({"toolCall": {"title": "x", "kind": "edit"}, "options": [{"optionId": "a", "kind": "allow_once"}]}));
+        assert_eq!(
+            ask("veeria_propose (veeria MCP Server)", "other")["outcome"]["optionId"],
+            "a"
+        );
+        let none = permission(
+            &json!({"toolCall": {"title": "x", "kind": "edit"}, "options": [{"optionId": "a", "kind": "allow_once"}]}),
+        );
         assert_eq!(none["outcome"]["outcome"], "cancelled");
     }
 
@@ -393,7 +480,10 @@ mod tests {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (state, _, models) = probe(Kind::Antigravity, &bin).await.unwrap();
         assert_eq!(state, AgentCliState::Ready);
-        assert_eq!(models, vec![("fake-pro".to_string(), "Fake Pro".to_string())]);
+        assert_eq!(
+            models,
+            vec![("fake-pro".to_string(), "Fake Pro".to_string())]
+        );
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let start = Start {
             session: "cli_1".into(),
@@ -403,11 +493,16 @@ mod tests {
             mcp_url: "http://127.0.0.1:1/mcp/t/cli_1".into(),
             events: tx,
         };
-        let s = Arc::new(super::super::Session::Acp(Acp::start(Kind::Antigravity, &bin, start).await.unwrap()));
+        let s = Arc::new(super::super::Session::Acp(
+            Acp::start(Kind::Antigravity, &bin, start).await.unwrap(),
+        ));
         s.prompt("fake-pro", "add a test").await.unwrap();
         let mut evs = vec![];
         loop {
-            let (sid, ev) = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+            let (sid, ev) = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(sid, "cli_1");
             let idle = ev == AgentEvent::Idle;
             evs.push(ev);
@@ -423,8 +518,14 @@ mod tests {
             })
             .collect();
         assert_eq!(text, "instructions:True edit:no");
-        assert!(evs.contains(&AgentEvent::Tool { id: "t1".into(), label: "proposed a plan".into(), state: ToolState::Done }));
-        assert!(evs.iter().any(|e| matches!(e, AgentEvent::MessageDone { model, .. } if model == "fake-pro")));
+        assert!(evs.contains(&AgentEvent::Tool {
+            id: "t1".into(),
+            label: "proposed a plan".into(),
+            state: ToolState::Done
+        }));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, AgentEvent::MessageDone { model, .. } if model == "fake-pro")));
         assert_eq!(evs.first(), Some(&AgentEvent::Busy));
     }
 
@@ -433,9 +534,14 @@ mod tests {
         let out = "Available Gemini Models:\n\nauto (Auto)\n  Description:   Let Gemini CLI decide\n  Context limit: 1\n\ngemini-2.5-pro (gemini-2.5-pro)\n  Context limit: 1\n";
         assert_eq!(
             parse_model_list(out),
-            vec![("auto".into(), "Auto".into()), ("gemini-2.5-pro".into(), "gemini-2.5-pro".into())]
+            vec![
+                ("auto".into(), "Auto".into()),
+                ("gemini-2.5-pro".into(), "gemini-2.5-pro".into())
+            ]
         );
-        assert!(is_auth_error("Gemini API key is missing or not configured."));
+        assert!(is_auth_error(
+            "Gemini API key is missing or not configured."
+        ));
         assert!(is_auth_error("Authentication required"));
         assert!(!is_auth_error("rate limited"));
     }
