@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { fileLinkProvider } from './links';
 import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -229,6 +230,7 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
     t.loadAddon(sa);
     setSearch(sa);
     t.open(host.current!);
+    const links = t.registerLinkProvider(fileLinkProvider(t));
     term.current = t;
     fit.current = f;
     t.onTitleChange((s) => onTitle(s.split(/[:/\\]/).pop()?.trim() || 'shell'));
@@ -275,6 +277,7 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
       handles.delete(id);
       if (lastFocused === id) lastFocused = null;
       ro.disconnect();
+      links.dispose();
       if (pty.current != null) { sinks.delete(pty.current); void invoke('pty_close', { id: pty.current }); }
       t.dispose();
     };
