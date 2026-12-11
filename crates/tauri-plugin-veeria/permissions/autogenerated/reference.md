@@ -6,6 +6,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 
 - `allow-project-open`
 - `allow-project-settings-update`
+- `allow-check-trust-set`
 - `allow-thread-create`
 - `allow-thread-send`
 - `allow-thread-cancel`
@@ -106,6 +107,32 @@ Enables the agents_status command without any pre-configured scope.
 <td>
 
 Denies the agents_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-check-trust-set`
+
+</td>
+<td>
+
+Enables the check_trust_set command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-check-trust-set`
+
+</td>
+<td>
+
+Denies the check_trust_set command without any pre-configured scope.
 
 </td>
 </tr>
