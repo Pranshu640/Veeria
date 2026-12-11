@@ -24,12 +24,15 @@ pub enum Incoming {
     },
     /// Its stdout closed: the process ended.
     Closed,
+    /// Put in by our own side with [`Peer::inject`], after everything read so far.
+    Local(Value),
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>>;
 
 pub struct Peer {
     stdin: tokio::sync::Mutex<ChildStdin>,
+    tx: mpsc::UnboundedSender<Incoming>,
     next: AtomicU64,
     pending: Pending,
 }
@@ -42,12 +45,13 @@ impl Peer {
         stdout: ChildStdout,
     ) -> (Arc<Peer>, mpsc::UnboundedReceiver<Incoming>) {
         let pending: Pending = Default::default();
+        let (tx, rx) = mpsc::unbounded_channel();
         let peer = Arc::new(Peer {
             stdin: tokio::sync::Mutex::new(stdin),
+            tx: tx.clone(),
             next: AtomicU64::new(1),
             pending: pending.clone(),
         });
-        let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -119,6 +123,25 @@ impl Peer {
             Ok(Err(e)) => Err(anyhow!(error_text(&e))),
             Err(_) => Err(anyhow!("the agent stopped before answering {method}")),
         }
+    }
+
+    /// Like [`Peer::request`], but gives up after `limit`. For startup calls only,
+    /// never for calls that wait on the person.
+    pub async fn request_within(
+        &self,
+        method: &str,
+        params: Value,
+        limit: std::time::Duration,
+    ) -> Result<Value> {
+        tokio::time::timeout(limit, self.request(method, params))
+            .await
+            .map_err(|_| anyhow!("no answer to {method} within {} s", limit.as_secs()))?
+    }
+
+    /// Queues a message of our own behind everything the other side sent so
+    /// far, so the pump handles it in order with them.
+    pub fn inject(&self, v: Value) {
+        let _ = self.tx.send(Incoming::Local(v));
     }
 
     pub async fn notify(&self, method: &str, params: Value) -> Result<()> {

@@ -10,7 +10,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use veeria_protocol::{AgentCliState, ToolState};
 
@@ -31,7 +31,7 @@ pub struct Claude {
     bin: PathBuf,
     start: Start,
     /// Claude Code's session id, once a turn has started it.
-    session: Mutex<Option<String>>,
+    session: Arc<Mutex<Option<String>>>,
     run: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
@@ -74,7 +74,7 @@ impl Claude {
         Claude {
             bin,
             start,
-            session: Mutex::new(None),
+            session: Default::default(),
             run: Mutex::new(None),
         }
     }
@@ -97,6 +97,8 @@ impl Claude {
             .args(["--allowedTools", "mcp__veeria"])
             .args(["--append-system-prompt", &self.start.instructions]);
         let resume = self.session.lock().unwrap().clone();
+        // A new session id counts only once Claude Code has started that session.
+        let mut fresh_id = None;
         match &resume {
             Some(s) => {
                 cmd.args(["--resume", s]);
@@ -104,44 +106,62 @@ impl Claude {
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 cmd.args(["--session-id", &id]);
-                *self.session.lock().unwrap() = Some(id);
+                fresh_id = Some(id);
             }
         }
+        // Stop works from here on, also while the prompt is still being written.
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+        *self.run.lock().unwrap() = Some(stop_tx);
         let mut child = cmd.spawn()?;
         let stderr = super::tail_stderr(child.stderr.take());
         let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
-        stdin.write_all(text.as_bytes()).await?;
-        drop(stdin);
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
-        *self.run.lock().unwrap() = Some(stop_tx);
         let start = self.start.clone();
+        let session = self.session.clone();
         let fallback_model = model.to_string();
+        let text = text.to_string();
         tokio::spawn(async move {
             let send = |ev: AgentEvent| {
                 let _ = start.events.send((start.session.clone(), ev));
             };
             send(AgentEvent::Busy);
+            let write = async {
+                stdin.write_all(text.as_bytes()).await?;
+                drop(stdin);
+                Ok::<(), std::io::Error>(())
+            };
+            let mut stopped = tokio::select! {
+                r = write => {
+                    if let Err(e) = r {
+                        tracing::debug!("writing the prompt to Claude Code: {e}");
+                    }
+                    false
+                }
+                _ = &mut stop_rx => true,
+            };
             let mut lines = BufReader::new(stdout).lines();
             let mut turn = Turn::new(fallback_model);
-            let mut stopped = false;
-            loop {
+            while !stopped {
                 tokio::select! {
                     line = lines.next_line() => match line {
                         Ok(Some(line)) => {
                             let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                            if let (Some(id), Some(seen)) = (&fresh_id, v["session_id"].as_str()) {
+                                if id == seen {
+                                    *session.lock().unwrap() = Some(id.clone());
+                                }
+                            }
                             for ev in turn.map(&v) {
                                 send(ev);
                             }
                         }
                         _ => break,
                     },
-                    _ = &mut stop_rx => {
-                        stopped = true;
-                        let _ = child.start_kill();
-                        break;
-                    }
+                    _ = &mut stop_rx => stopped = true,
                 }
+            }
+            if stopped {
+                let _ = child.start_kill();
             }
             let status = child.wait().await.ok();
             if !stopped && !turn.finished {

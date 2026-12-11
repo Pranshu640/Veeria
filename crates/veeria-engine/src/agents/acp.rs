@@ -11,7 +11,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::process::Child;
 use veeria_protocol::{AgentCliState, ToolState};
@@ -26,7 +26,12 @@ pub struct Acp {
     /// The id of the assistant message being written, per turn.
     message: Arc<Mutex<String>>,
     turns: AtomicU64,
+    /// The person pressed Stop for the turn being prepared or run.
+    stop: AtomicBool,
 }
+
+/// How long an ACP agent may take to answer a startup call.
+const STARTUP: std::time::Duration = std::time::Duration::from_secs(90);
 
 fn args(kind: Kind) -> &'static [&'static str] {
     match kind {
@@ -57,13 +62,14 @@ async fn spawn(
         child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?,
         child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?,
     );
-    peer.request(
+    peer.request_within(
         "initialize",
         json!({
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
             "clientInfo": {"name": "veeria", "version": env!("CARGO_PKG_VERSION")},
         }),
+        STARTUP,
     )
     .await
     .map_err(|e| {
@@ -150,6 +156,9 @@ impl Acp {
     pub async fn start(kind: Kind, bin: &Path, start: Start) -> Result<Acp> {
         let model = (start.model != "default").then(|| start.model.clone());
         let (child, peer, rx, stderr) = spawn(kind, bin, &start.cwd, model.as_deref()).await?;
+        // Only Gemini CLI takes the model at start; Antigravity gets it with
+        // session/set_model before the first prompt.
+        let model = if kind == Kind::Gemini { model } else { None };
         let message: Arc<Mutex<String>> = Default::default();
         tokio::spawn(pump(
             rx,
@@ -167,6 +176,7 @@ impl Acp {
             model: Mutex::new(model),
             message,
             turns: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
         })
     }
 
@@ -181,12 +191,13 @@ impl Acp {
         }
         let r = self
             .peer
-            .request(
+            .request_within(
                 "session/new",
                 json!({
                     "cwd": self.start.cwd,
                     "mcpServers": [{"type": "http", "name": "veeria", "url": self.start.mcp_url, "headers": []}],
                 }),
+                STARTUP,
             )
             .await
             .map_err(|e| {
@@ -202,6 +213,11 @@ impl Acp {
             .to_string();
         *s = Some(id.clone());
         Ok((id, true))
+    }
+
+    /// A new turn is coming: forget an earlier Stop. Called before the turn's task starts.
+    pub fn begin(&self) {
+        self.stop.store(false, Ordering::SeqCst);
     }
 
     /// Runs one turn to its end (the request answers when the turn is over).
@@ -229,8 +245,20 @@ impl Acp {
                 .await
             {
                 Ok(_) => *self.model.lock().unwrap() = Some(model.to_string()),
-                Err(e) => tracing::debug!("{} set_model: {e}", self.kind.name()),
+                Err(e) => {
+                    // Never answer on another model than the one picked.
+                    send(AgentEvent::Error(format!(
+                        "could not switch to {model}: {e}. Pick another model and send again."
+                    )));
+                    send(AgentEvent::Idle);
+                    return;
+                }
             }
+        }
+        if self.stop.load(Ordering::SeqCst) {
+            // Stopped while the turn was being prepared: don't send it.
+            send(AgentEvent::Idle);
+            return;
         }
         let n = self.turns.fetch_add(1, Ordering::Relaxed);
         let mid = format!("{}-{n}", self.start.session);
@@ -257,22 +285,20 @@ impl Acp {
             .unwrap()
             .clone()
             .unwrap_or_else(|| "default".into());
-        send(AgentEvent::MessageDone {
-            message_id: mid,
-            model: used,
-        });
-        match r {
-            Ok(v) if v["stopReason"] == "refusal" => send(AgentEvent::Error(format!(
-                "{} refused this request",
-                self.kind.name()
-            ))),
-            Ok(_) => {}
-            Err(e) => send(AgentEvent::Error(e.to_string())),
-        }
-        send(AgentEvent::Idle);
+        let error = match r {
+            Ok(v) if v["stopReason"] == "refusal" => {
+                Some(format!("{} refused this request", self.kind.name()))
+            }
+            Ok(_) => None,
+            Err(e) => Some(e.to_string()),
+        };
+        // Through the pump, behind the last text chunk the agent sent.
+        self.peer
+            .inject(json!({"done": mid, "model": used, "error": error}));
     }
 
     pub async fn abort(&self) {
+        self.stop.store(true, Ordering::SeqCst);
         if let Some(s) = self.session.lock().await.clone() {
             let _ = self
                 .peer
@@ -298,7 +324,18 @@ async fn pump(
             Incoming::Closed => {
                 let tail = stderr.lock().unwrap().clone();
                 tracing::debug!("acp agent ended: {}", tail.trim());
+                send(AgentEvent::Closed);
                 return;
+            }
+            Incoming::Local(v) => {
+                send(AgentEvent::MessageDone {
+                    message_id: v["done"].as_str().unwrap_or("").into(),
+                    model: v["model"].as_str().unwrap_or("default").into(),
+                });
+                if let Some(e) = v["error"].as_str() {
+                    send(AgentEvent::Error(e.into()));
+                }
+                send(AgentEvent::Idle);
             }
             Incoming::Request { id, method, params } => {
                 let r = match method.as_str() {
@@ -328,10 +365,12 @@ async fn pump(
 /// moves or runs is refused.
 pub fn permission(p: &Value) -> Value {
     let call = &p["toolCall"];
-    let title = call["title"].as_str().unwrap_or("").to_lowercase();
+    let title = call["title"].as_str().unwrap_or("").trim();
     let kind = call["kind"].as_str().unwrap_or("other");
-    let veeria = title.contains("veeria_") || call["rawInput"]["server"] == "veeria";
-    let allow = veeria || matches!(kind, "read" | "search" | "think" | "fetch");
+    // Edits, deletes, moves and commands are refused whatever the title says.
+    let native_change = matches!(kind, "edit" | "delete" | "move" | "execute");
+    let allow = !native_change
+        && (is_veeria_tool(title) || matches!(kind, "read" | "search" | "think" | "fetch"));
     let want = if allow {
         ["allow_once", "allow_always"]
     } else {
@@ -346,6 +385,21 @@ pub fn permission(p: &Value) -> Value {
         Some(id) => json!({"outcome": {"outcome": "selected", "optionId": id}}),
         None => json!({"outcome": {"outcome": "cancelled"}}),
     }
+}
+
+/// The five veeria MCP tools, as an ACP agent titles their calls:
+/// the exact tool name, alone or followed by the server ("veeria_plan (veeria MCP Server)").
+pub fn is_veeria_tool(title: &str) -> bool {
+    const TOOLS: [&str; 5] = [
+        "veeria_clarify",
+        "veeria_plan",
+        "veeria_propose",
+        "veeria_questions",
+        "veeria_run",
+    ];
+    let name = title.split([' ', '(']).next().unwrap_or("");
+    let rest = title[name.len()..].trim();
+    TOOLS.contains(&name) && (rest.is_empty() || rest.starts_with("(veeria"))
 }
 
 /// `labels` remembers each tool call's line: updates usually carry no title.
@@ -458,6 +512,19 @@ mod tests {
         );
         assert_eq!(ask("Shell rm -rf", "execute")["outcome"]["optionId"], "r");
         assert_eq!(ask("ReadFile src/a.ts", "read")["outcome"]["optionId"], "a");
+        // A native write whose title mentions veeria is still refused.
+        assert_eq!(
+            ask("Writing to veeria_notes.txt", "edit")["outcome"]["optionId"],
+            "r"
+        );
+        assert_eq!(
+            ask("veeria_plan (veeria MCP Server)", "execute")["outcome"]["optionId"],
+            "r"
+        );
+        assert_eq!(
+            ask("veeria_planner (other MCP Server)", "other")["outcome"]["optionId"],
+            "r"
+        );
         assert_eq!(
             ask("veeria_propose (veeria MCP Server)", "other")["outcome"]["optionId"],
             "a"

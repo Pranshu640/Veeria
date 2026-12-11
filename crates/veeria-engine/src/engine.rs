@@ -95,6 +95,8 @@ struct ThreadRt {
     note: Option<String>,
     /// The agent CLI session when the thread runs on Codex, Claude Code and the like.
     cli: Option<Arc<crate::agents::Session>>,
+    /// The model the person chose when `model_idx` was last reset.
+    chosen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1459,7 +1461,8 @@ impl Engine {
             let thread_ids: Vec<Id> = st
                 .threads
                 .values()
-                .filter(|t| t.thread.project_id == project_id)
+                // Threads on an agent CLI keep their session: only OpenCode restarts.
+                .filter(|t| t.thread.project_id == project_id && t.cli.is_none())
                 .map(|t| t.thread.id.clone())
                 .collect();
             for id in &thread_ids {
@@ -1676,6 +1679,7 @@ impl Engine {
                 last_files: Vec::new(),
                 note: None,
                 cli: None,
+                chosen: None,
             });
         Ok(pid)
     }
@@ -1771,6 +1775,7 @@ impl Engine {
                 last_files: Vec::new(),
                 note: None,
                 cli: None,
+                chosen: None,
             },
         );
         self.emit(ServerEvent::ThreadUpdated {
@@ -1874,15 +1879,19 @@ impl Engine {
         // The model this message goes to, skipping models limited right now.
         let model = {
             let chain = self.model_chain(&pid);
-            let start = self
-                .0
-                .st
-                .lock()
-                .unwrap()
-                .threads
-                .get(thread_id)
-                .map(|t| t.model_idx)
-                .unwrap_or(0);
+            // Fallback progress belongs to the chosen model: a new choice starts over.
+            let start = {
+                let mut st = self.0.st.lock().unwrap();
+                match st.threads.get_mut(thread_id) {
+                    Some(t) if t.chosen.as_deref() == Some(chain[0].as_str()) => t.model_idx,
+                    Some(t) => {
+                        t.chosen = Some(chain[0].clone());
+                        t.model_idx = 0;
+                        0
+                    }
+                    None => 0,
+                }
+            };
             let mut idx = start.min(chain.len() - 1);
             while idx + 1 < chain.len() && self.is_limited(&chain[idx]) {
                 idx += 1;
@@ -4696,6 +4705,17 @@ impl Engine {
             }
             AgentEvent::Error(msg) => self.on_agent_error(&thread_id, &msg).await,
             AgentEvent::Idle => self.turn_idle(&thread_id),
+            AgentEvent::Closed => {
+                // The CLI process ended: the next message starts a new one with the history.
+                let mut st = self.0.st.lock().unwrap();
+                st.session_thread.remove(session);
+                if let Some(t) = st.threads.get_mut(&thread_id) {
+                    if t.session.as_deref() == Some(session) {
+                        t.session = None;
+                        t.cli = None;
+                    }
+                }
+            }
         }
     }
 

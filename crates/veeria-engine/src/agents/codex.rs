@@ -19,7 +19,17 @@ pub struct Codex {
     _child: tokio::sync::Mutex<Child>,
     start: Start,
     thread: tokio::sync::Mutex<Option<String>>,
-    turn: Arc<Mutex<Option<String>>>,
+    turn: Arc<Mutex<TurnState>>,
+}
+
+/// How long Codex may take to answer a startup call.
+const STARTUP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The running turn, and whether the person pressed Stop for it.
+#[derive(Default)]
+pub struct TurnState {
+    id: Option<String>,
+    stop: bool,
 }
 
 /// Seconds a veeria tool call may take (it waits for the person's review).
@@ -40,9 +50,10 @@ async fn spawn(
         child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?,
     );
     let init = peer
-        .request(
+        .request_within(
             "initialize",
             json!({"clientInfo": {"name": "veeria", "title": "veeria", "version": env!("CARGO_PKG_VERSION")}}),
+            STARTUP,
         )
         .await
         .map_err(|e| {
@@ -104,7 +115,7 @@ pub async fn probe(bin: &Path) -> Result<Found> {
 impl Codex {
     pub async fn start(bin: &Path, start: Start) -> Result<Codex> {
         let (child, peer, rx, stderr) = spawn(bin).await?;
-        let turn: Arc<Mutex<Option<String>>> = Default::default();
+        let turn: Arc<Mutex<TurnState>> = Default::default();
         tokio::spawn(pump(rx, peer.clone(), start.clone(), turn.clone(), stderr));
         Ok(Codex {
             peer,
@@ -122,7 +133,7 @@ impl Codex {
         }
         let r = self
             .peer
-            .request(
+            .request_within(
                 "thread/start",
                 json!({
                     "model": model,
@@ -142,6 +153,7 @@ impl Codex {
                         }
                     },
                 }),
+                STARTUP,
             )
             .await?;
         let id = r["thread"]["id"]
@@ -153,7 +165,12 @@ impl Codex {
     }
 
     pub async fn prompt(&self, model: &str, text: &str) -> Result<()> {
+        *self.turn.lock().unwrap() = TurnState::default();
         let thread = self.thread_id(model).await?;
+        if self.turn.lock().unwrap().stop {
+            // Stopped before Codex had the turn: don't start it.
+            return Ok(());
+        }
         let r = self
             .peer
             .request(
@@ -166,26 +183,42 @@ impl Codex {
             )
             .await?;
         if let Some(id) = r["turn"]["id"].as_str() {
-            *self.turn.lock().unwrap() = Some(id.to_string());
+            let stop = {
+                let mut t = self.turn.lock().unwrap();
+                t.id = Some(id.to_string());
+                t.stop
+            };
+            if stop {
+                interrupt(&self.peer, &thread, id).await;
+            }
         }
         Ok(())
     }
 
+    /// Stops the running turn, or the one being started (as soon as it has an id).
     pub async fn abort(&self) {
-        let thread = self.thread.lock().await.clone();
-        let turn = self.turn.lock().unwrap().clone();
-        if let (Some(thread), Some(turn)) = (thread, turn) {
-            if let Err(e) = self
-                .peer
-                .request(
-                    "turn/interrupt",
-                    json!({"threadId": thread, "turnId": turn}),
-                )
-                .await
-            {
-                tracing::debug!("codex interrupt: {e}");
-            }
+        let id = {
+            let mut t = self.turn.lock().unwrap();
+            t.stop = true;
+            t.id.clone()
+        };
+        let thread = self.thread.try_lock().ok().and_then(|t| t.clone());
+        if let (Some(thread), Some(id)) = (thread, id) {
+            interrupt(&self.peer, &thread, &id).await;
         }
+    }
+}
+
+async fn interrupt(peer: &Peer, thread: &str, turn: &str) {
+    if let Err(e) = peer
+        .request_within(
+            "turn/interrupt",
+            json!({"threadId": thread, "turnId": turn}),
+            STARTUP,
+        )
+        .await
+    {
+        tracing::debug!("codex interrupt: {e}");
     }
 }
 
@@ -194,7 +227,7 @@ async fn pump(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Incoming>,
     peer: Arc<Peer>,
     start: Start,
-    turn: Arc<Mutex<Option<String>>>,
+    turn: Arc<Mutex<TurnState>>,
     stderr: Arc<Mutex<String>>,
 ) {
     let send = |ev: AgentEvent| {
@@ -210,8 +243,10 @@ async fn pump(
                     send(AgentEvent::Error(format!("Codex stopped. {}", tail.trim())));
                     send(AgentEvent::Idle);
                 }
+                send(AgentEvent::Closed);
                 return;
             }
+            Incoming::Local(_) => {}
             Incoming::Request { id, method, params } => {
                 let answer = answer_request(&method, &params);
                 let r = match answer {
@@ -231,10 +266,23 @@ async fn pump(
                         AgentEvent::Busy => {
                             busy = true;
                             if let Some(id) = params["turn"]["id"].as_str() {
-                                *turn.lock().unwrap() = Some(id.to_string());
+                                let stop = {
+                                    let mut t = turn.lock().unwrap();
+                                    t.id = Some(id.to_string());
+                                    t.stop
+                                };
+                                if stop {
+                                    let thread =
+                                        params["threadId"].as_str().unwrap_or("").to_string();
+                                    let (p, id) = (peer.clone(), id.to_string());
+                                    tokio::spawn(async move { interrupt(&p, &thread, &id).await });
+                                }
                             }
                         }
-                        AgentEvent::Idle => busy = false,
+                        AgentEvent::Idle => {
+                            busy = false;
+                            turn.lock().unwrap().id = None;
+                        }
                         _ => {}
                     }
                     send(ev);

@@ -142,6 +142,8 @@ pub enum AgentEvent {
     Error(String),
     /// The turn ended.
     Idle,
+    /// The CLI process ended; the session cannot be used again.
+    Closed,
 }
 
 /// Events, tagged with veeria's session id.
@@ -168,7 +170,7 @@ pub enum Session {
 
 impl Session {
     pub async fn start(kind: Kind, s: Start) -> Result<Arc<Session>> {
-        let bin = find_bin(kind).ok_or_else(|| {
+        let bin = find_bin_async(kind).await.ok_or_else(|| {
             anyhow::anyhow!(
                 "{} is not installed. Install it with: {}",
                 kind.name(),
@@ -195,7 +197,8 @@ impl Session {
         match &**self {
             Session::Codex(c) => c.prompt(model, text).await,
             Session::Claude(c) => c.prompt(model, text).await,
-            Session::Acp(_) => {
+            Session::Acp(a) => {
+                a.begin();
                 // An ACP prompt answers only when the turn ends: run it in the background.
                 let me = self.clone();
                 let (model, text) = (model.to_string(), text.to_string());
@@ -303,23 +306,29 @@ fn login_shell_path() -> Option<String> {
         .stderr(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped());
     let mut child = cmd.spawn().ok()?;
-    // A shell profile that waits for input must not hang veeria.
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(30))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let out = child.wait_with_output().ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    // A shell profile that waits for input, or leaves a background process
+    // holding stdout open, must not hang veeria: the whole read gets 3 s.
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let out = rx.recv_timeout(Duration::from_secs(3));
+    let _ = child.kill();
+    let _ = child.wait();
+    let s = out.ok()?.trim().to_string();
     (!s.is_empty()).then_some(s)
+}
+
+/// [`find_bin`] off the async threads (the first call may ask the login shell).
+pub async fn find_bin_async(kind: Kind) -> Option<PathBuf> {
+    tokio::task::spawn_blocking(move || find_bin(kind))
+        .await
+        .ok()
+        .flatten()
 }
 
 pub fn find_bin(kind: Kind) -> Option<PathBuf> {
@@ -414,7 +423,7 @@ fn status(kind: Kind, state: AgentCliState, detail: Option<String>) -> AgentCli 
 
 /// Asks one CLI whether it is installed and signed in, and for its models.
 pub async fn probe(kind: Kind) -> Probe {
-    let Some(bin) = find_bin(kind) else {
+    let Some(bin) = find_bin_async(kind).await else {
         return Probe {
             status: status(kind, AgentCliState::NotInstalled, None),
             models: vec![],
