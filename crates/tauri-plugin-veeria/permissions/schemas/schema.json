@@ -607,6 +607,54 @@
           "markdownDescription": "Denies the lsp_close command without any pre-configured scope."
         },
         {
+          "description": "Enables the lsp_code_action_resolve command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-code-action-resolve",
+          "markdownDescription": "Enables the lsp_code_action_resolve command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_code_action_resolve command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-code-action-resolve",
+          "markdownDescription": "Denies the lsp_code_action_resolve command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_code_actions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-code-actions",
+          "markdownDescription": "Enables the lsp_code_actions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_code_actions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-code-actions",
+          "markdownDescription": "Denies the lsp_code_actions command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_completion command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-completion",
+          "markdownDescription": "Enables the lsp_completion command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_completion command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-completion",
+          "markdownDescription": "Denies the lsp_completion command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_completion_resolve command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-completion-resolve",
+          "markdownDescription": "Enables the lsp_completion_resolve command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_completion_resolve command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-completion-resolve",
+          "markdownDescription": "Denies the lsp_completion_resolve command without any pre-configured scope."
+        },
+        {
           "description": "Enables the lsp_definition command without any pre-configured scope.",
           "type": "string",
           "const": "allow-lsp-definition",
@@ -619,6 +667,30 @@
           "markdownDescription": "Denies the lsp_definition command without any pre-configured scope."
         },
         {
+          "description": "Enables the lsp_document_symbols command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-document-symbols",
+          "markdownDescription": "Enables the lsp_document_symbols command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_document_symbols command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-document-symbols",
+          "markdownDescription": "Denies the lsp_document_symbols command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_format command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-format",
+          "markdownDescription": "Enables the lsp_format command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_format command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-format",
+          "markdownDescription": "Denies the lsp_format command without any pre-configured scope."
+        },
+        {
           "description": "Enables the lsp_hover command without any pre-configured scope.",
           "type": "string",
           "const": "allow-lsp-hover",
@@ -629,6 +701,42 @@
           "type": "string",
           "const": "deny-lsp-hover",
           "markdownDescription": "Denies the lsp_hover command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_references command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-references",
+          "markdownDescription": "Enables the lsp_references command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_references command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-references",
+          "markdownDescription": "Denies the lsp_references command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-rename",
+          "markdownDescription": "Enables the lsp_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-rename",
+          "markdownDescription": "Denies the lsp_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lsp_signature_help command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lsp-signature-help",
+          "markdownDescription": "Enables the lsp_signature_help command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lsp_signature_help command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lsp-signature-help",
+          "markdownDescription": "Denies the lsp_signature_help command without any pre-configured scope."
         },
         {
           "description": "Enables the lsp_sync command without any pre-configured scope.",
@@ -691,6 +799,30 @@
           "markdownDescription": "Denies the models_set_key command without any pre-configured scope."
         },
         {
+          "description": "Enables the module_graph command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-module-graph",
+          "markdownDescription": "Enables the module_graph command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the module_graph command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-module-graph",
+          "markdownDescription": "Denies the module_graph command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ownership_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ownership-get",
+          "markdownDescription": "Enables the ownership_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ownership_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ownership-get",
+          "markdownDescription": "Denies the ownership_get command without any pre-configured scope."
+        },
+        {
           "description": "Enables the plan_approve command without any pre-configured scope.",
           "type": "string",
           "const": "allow-plan-approve",
@@ -737,6 +869,18 @@
           "type": "string",
           "const": "deny-project-settings-update",
           "markdownDescription": "Denies the project_settings_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the projects_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-projects-forget",
+          "markdownDescription": "Enables the projects_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the projects_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-projects-forget",
+          "markdownDescription": "Denies the projects_forget command without any pre-configured scope."
         },
         {
           "description": "Enables the projects_recent command without any pre-configured scope.",
@@ -847,6 +991,18 @@
           "markdownDescription": "Denies the thread_create command without any pre-configured scope."
         },
         {
+          "description": "Enables the thread_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-delete",
+          "markdownDescription": "Enables the thread_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-delete",
+          "markdownDescription": "Denies the thread_delete command without any pre-configured scope."
+        },
+        {
           "description": "Enables the thread_load command without any pre-configured scope.",
           "type": "string",
           "const": "allow-thread-load",
@@ -857,6 +1013,18 @@
           "type": "string",
           "const": "deny-thread-load",
           "markdownDescription": "Denies the thread_load command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the thread_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thread-rename",
+          "markdownDescription": "Enables the thread_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thread_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thread-rename",
+          "markdownDescription": "Denies the thread_rename command without any pre-configured scope."
         },
         {
           "description": "Enables the thread_send command without any pre-configured scope.",
@@ -931,10 +1099,22 @@
           "markdownDescription": "Denies the walkthrough_list command without any pre-configured scope."
         },
         {
-          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-reject-with-dependents`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`",
+          "description": "Enables the walkthrough_quiz command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-walkthrough-quiz",
+          "markdownDescription": "Enables the walkthrough_quiz command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the walkthrough_quiz command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-walkthrough-quiz",
+          "markdownDescription": "Denies the walkthrough_quiz command without any pre-configured scope."
+        },
+        {
+          "description": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-thread-rename`\n- `allow-thread-delete`\n- `allow-projects-forget`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-reject-with-dependents`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-reject-with-dependents`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`"
+          "markdownDescription": "Everything the veeria desktop UI needs: all veeria commands.\n#### This default permission set includes:\n\n- `allow-project-open`\n- `allow-project-settings-update`\n- `allow-thread-create`\n- `allow-thread-send`\n- `allow-thread-cancel`\n- `allow-thread-rename`\n- `allow-thread-delete`\n- `allow-projects-forget`\n- `allow-clarify-answer`\n- `allow-plan-update`\n- `allow-plan-approve`\n- `allow-hunk-decide`\n- `allow-hunk-reject-with-dependents`\n- `allow-hunk-confirm-symbol`\n- `allow-hunk-ask`\n- `allow-hunk-raise`\n- `allow-hunk-viewed`\n- `allow-step-apply`\n- `allow-step-set-mode`\n- `allow-coach-submit`\n- `allow-coach-handoff`\n- `allow-questions-answer`\n- `allow-checkpoint-rewind`\n- `allow-graph-get`\n- `allow-fs-read`\n- `allow-fs-list`\n- `allow-fs-write`\n- `allow-fs-create`\n- `allow-fs-rename`\n- `allow-fs-delete`\n- `allow-fs-copy`\n- `allow-search-text`\n- `allow-threads-list`\n- `allow-thread-load`\n- `allow-projects-recent`\n- `allow-usage-summary`\n- `allow-settings-get`\n- `allow-settings-update`\n- `allow-log-recent`\n- `allow-walkthrough-create`\n- `allow-walkthrough-list`\n- `allow-walkthrough-get`\n- `allow-walkthrough-quiz`\n- `allow-ownership-get`\n- `allow-module-graph`\n- `allow-checkpoints-list`\n- `allow-checkpoint-preview`\n- `allow-checkpoint-undo-rewind`\n- `allow-lsp-sync`\n- `allow-lsp-close`\n- `allow-lsp-hover`\n- `allow-lsp-definition`\n- `allow-lsp-completion`\n- `allow-lsp-completion-resolve`\n- `allow-lsp-signature-help`\n- `allow-lsp-references`\n- `allow-lsp-rename`\n- `allow-lsp-document-symbols`\n- `allow-lsp-format`\n- `allow-lsp-code-actions`\n- `allow-lsp-code-action-resolve`\n- `allow-command-answer`\n- `allow-command-cancel`\n- `allow-commands-list`\n- `allow-models-list`\n- `allow-models-set-key`\n- `allow-models-keys`\n- `allow-models-remove-key`"
         }
       ]
     }

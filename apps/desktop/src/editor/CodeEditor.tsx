@@ -8,6 +8,7 @@ import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
 import { CoachNote } from './CoachNote';
 import { TourNote } from '../walkthrough/TourNote';
+import { trackEditor } from './status';
 import { useGitGutter } from '../git/gutter';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
@@ -85,7 +86,8 @@ export function CodeEditor({ path }: { path: string }) {
     // Cursor and scroll come back when the tab or the project is reopened.
     const keep = () => { const v = editor.saveViewState(); if (v && editor.getModel() === m) { viewStates.set(path, v); saveWorkspaceSoon(); } };
     const subs = [editor.onDidChangeCursorPosition(keep), editor.onDidScrollChange(keep)];
-    return () => { keep(); sub.dispose(); subs.forEach((d) => d.dispose()); setBoundPath(null); };
+    const untrack = trackEditor(editor, path);
+    return () => { keep(); sub.dispose(); subs.forEach((d) => d.dispose()); untrack(); setBoundPath(null); };
   }, [editor, path, reviewing, coaching]);
 
   // Keep the model in sync when the core writes the file (a step was applied).
