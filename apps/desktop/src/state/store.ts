@@ -725,7 +725,7 @@ export const useStore = create<State>((set, get) => ({
       // A core without walkthroughs: veeria explains it in the thread instead.
       const threadId = get().threadId;
       if (/not found|unknown|command/i.test(String(err)) && threadId) {
-        void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode });
+        void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode, context: null });
       } else set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't build that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
       return;
     }
@@ -841,7 +841,7 @@ export const useStore = create<State>((set, get) => ({
     const { files, saved } = get();
     const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
     void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
-      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode });
+      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: null });
     });
   },
   answerQuestions(setId, answers) {
