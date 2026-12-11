@@ -9,11 +9,24 @@ const launch = readFileSync(
 );
 function boot(query, core = false, project = "demo") {
   const calls = [];
-  const state = { core, project: { id: project } };
+  const state = { core, project: { id: project }, feed: [] };
+  let notify;
   for (const method of ["send", "setTheme", "open", "startWalkthrough"])
-    state[method] = (arg) => calls.push([method, arg]);
+    state[method] = (arg) => {
+      calls.push([method, arg]);
+      assert.ok(!calls.some(([event]) => event === "taskly-ready"));
+      if (method === "send") state.feed = [{ kind: "clarify" }];
+      if (method === "startWalkthrough") state.tour = { walk: { stops: ["route"] } };
+      notify(state);
+    };
   const window = {
-    __store: { getState: () => state },
+    __store: {
+      getState: () => state,
+      subscribe: (listener) => {
+        notify = listener;
+        return () => { notify = () => {}; };
+      },
+    },
     addEventListener: (event, callback) => {
       assert.equal(event, "load");
       callback();
@@ -24,6 +37,7 @@ function boot(query, core = false, project = "demo") {
     window,
     location: { search: query, origin: "https://example.test" },
     URLSearchParams,
+    requestAnimationFrame: (callback) => callback(),
   });
   return calls;
 }

@@ -142,6 +142,7 @@
   height: 94dvh;
   background: var(--paper);
   overflow: hidden;
+  container-type: inline-size;
 }
 .demo-bar,
 .demo-help {
@@ -167,12 +168,16 @@
 .demo-bar button:first-of-type {
   margin-left: auto;
 }
+.demo-panes {
+  display: none;
+}
 .desktop-scroll {
   border-block: 1px solid var(--thin);
   position: relative;
   flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 .desktop iframe {
   display: block;
@@ -200,20 +205,28 @@
   display: block;
   text-align: center;
 }
-.demo-help span {
-  display: none;
+@container (width < 1060px) {
+  .demo-panes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 12px 8px;
+  }
+  .demo-panes button {
+    min-height: 34px;
+    padding: 4px 14px;
+    border-radius: 7px;
+    background: var(--soft);
+    font-size: 14px;
+  }
+  .demo-panes button:is(:hover, :focus-visible) {
+    color: var(--accent);
+  }
+  .demo-panes button:disabled {
+    opacity: 0.5;
+  }
 }
 @media (max-width: 1120px) {
-  .desktop-scroll {
-    direction: rtl;
-  }
-  .desktop iframe,
-  .demo-wait {
-    direction: ltr;
-  }
-  .demo-help span {
-    display: inline;
-  }
   .tour-controls {
     gap: 20px;
   }

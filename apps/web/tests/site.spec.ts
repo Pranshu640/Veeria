@@ -28,6 +28,16 @@ test("the desktop sample launches on demand and offers the real plan", async ({
   await expect(app.getByText("Answer and plan")).toBeVisible({
     timeout: 15000,
   });
+  const viewport = page.locator(".desktop-scroll:visible");
+  const panes = page.getByRole("group", { name: "Jump to an IDE pane" });
+  if (await panes.isVisible()) {
+    const position = () => viewport.evaluate((el) => el.scrollLeft);
+    await expect(app.getByText("Before I plan")).toBeInViewport({ ratio: 0.95 });
+    await panes.getByRole("button", { name: "Files" }).click();
+    await expect.poll(position).toBe(0);
+    await panes.getByRole("button", { name: "Lumi" }).click();
+    await expect.poll(position).toBeGreaterThan(0);
+  }
   await app.getByText("Answer and plan").click();
   await expect(app.getByText("Approve plan")).toBeVisible({ timeout: 15000 });
   await page.getByRole("button", { name: "Close sample" }).click();

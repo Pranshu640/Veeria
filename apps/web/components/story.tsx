@@ -31,7 +31,7 @@ export function Risk() {
       <div className="copy">
         <div className="eyebrow">Review by risk</div>
         <h2>
-          Spend your attention <em>where it counts.</em>
+          Review <em>what matters.</em>
         </h2>
         <p>
           Adding login takes five files in this project. A missing import and a

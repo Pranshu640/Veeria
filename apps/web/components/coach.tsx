@@ -28,7 +28,7 @@ export function Coach() {
       <div className="copy">
         <div className="eyebrow">Coach mode</div>
         <h2>
-          Keep the part <em>you want to learn.</em>
+          Write what <em>you want to learn.</em>
         </h2>
         <p>
           Hand off the familiar work. Pick one step to write yourself and get

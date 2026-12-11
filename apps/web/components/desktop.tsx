@@ -1,8 +1,24 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Icon } from "./icons";
 
 type Scene = "login" | "walk";
+type Pane = "Files" | "Editor" | "Lumi";
+const panes: Pane[] = ["Files", "Editor", "Lumi"];
+
+function showPane(viewport: HTMLDivElement | null, pane: Pane) {
+  if (!viewport) return;
+  const overflow = viewport.scrollWidth - viewport.clientWidth;
+  const stops = { Files: 0, Editor: overflow / 2, Lumi: overflow };
+  viewport.scrollLeft = stops[pane];
+}
 export function Desktop({
   scene = "login",
   children,
@@ -56,25 +72,32 @@ function Workspace({
   close: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const viewportId = useId();
   const [ready, setReady] = useState(false);
   const [timeout, setTimeoutState] = useState(false);
   const [run, setRun] = useState(0);
   useEffect(() => {
+    const id = setTimeout(() => setTimeoutState(true), 18000);
     function receive(e: MessageEvent) {
       if (
         e.source === frame.current?.contentWindow &&
         e.origin === location.origin &&
         e.data === "taskly-ready"
-      )
+      ) {
+        clearTimeout(id);
         setReady(true);
+      }
     }
     window.addEventListener("message", receive);
-    const id = setTimeout(() => setTimeoutState(true), 18000);
     return () => {
       clearTimeout(id);
       window.removeEventListener("message", receive);
     };
   }, [run]);
+  useLayoutEffect(() => {
+    if (ready) showPane(viewport.current, scene === "walk" ? "Editor" : "Lumi");
+  }, [ready, scene]);
   return (
     <>
       <div className="demo-bar">
@@ -94,7 +117,20 @@ function Workspace({
           <Icon name="close" />
         </button>
       </div>
-      <div className="desktop-scroll">
+      <div className="demo-panes" role="group" aria-label="Jump to an IDE pane">
+        {panes.map((pane) => (
+          <button
+            key={pane}
+            type="button"
+            disabled={!ready}
+            aria-controls={viewportId}
+            onClick={() => showPane(viewport.current, pane)}
+          >
+            {pane}
+          </button>
+        ))}
+      </div>
+      <div className="desktop-scroll" id={viewportId} ref={viewport}>
         <iframe
           ref={frame}
           key={run}
@@ -121,7 +157,6 @@ function Workspace({
         {scene === "walk"
           ? "Step through the route to see where Taskly loads more data than it needs."
           : "Lumi will ask two questions. Choose your answers to see the five-file plan."}
-        <span> Swipe sideways to explore the editor.</span>
       </div>
     </>
   );
