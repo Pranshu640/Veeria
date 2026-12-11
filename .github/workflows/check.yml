@@ -47,6 +47,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The core refuses to open a project without OpenCode (VEE-033), so the engine
+      # tests need the pinned build, same as a local dev setup.
+      - name: Fetch OpenCode
+        run: node scripts/fetch-opencode.mjs --skip-deps
+
       - name: pnpm check
         env:
           CHROME: ${{ runner.os == 'macOS' && '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' || '/usr/bin/google-chrome' }}
