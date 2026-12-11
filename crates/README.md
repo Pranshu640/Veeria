@@ -47,6 +47,13 @@ what was accepted, rejected (with reasons) or rewritten.
 
 Project settings live in `.veeria/settings.json`; extra risk rules for the agent in `.veeria/guidelines.md`.
 
+After every step the core runs these checks: syntax (tree-sitter), types
+(VEE-045), and the project's check command when it is set. The types check
+asks the file's language server (ty, or TypeScript 7) for errors in the text
+before and after the step. Only errors the step added fail it, matched by code
+and message. With no server, or no answer within 30 s, the check is skipped
+and the skip is noted in the Output panel.
+
 ## Call graph
 
 tree-sitter for JavaScript, TypeScript/TSX and Python: functions, methods,

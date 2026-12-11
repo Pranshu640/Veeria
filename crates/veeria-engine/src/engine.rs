@@ -102,6 +102,10 @@ struct CmdRt {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
+/// How long the after-step type check waits for the language server (a cold
+/// TypeScript project can take a while to load).
+const TYPES_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+
 struct QSet {
     set: QuestionSet,
     project_id: Id,
@@ -2204,6 +2208,56 @@ impl Engine {
     }
 
     /// Shared tail of applying a step (agent-written or coach-written).
+    /// VEE-045: asks the file's language server (ty, TypeScript 7) which errors the
+    /// step added. Skipped, never failed, when there is no server or it is slow.
+    async fn types_check(
+        &self,
+        project_id: &str,
+        step_id: &str,
+        file: &str,
+        before: Option<&str>,
+        after: &str,
+    ) -> Option<CheckResult> {
+        let lang = crate::lsp::LspLang::of(file)?;
+        let root = self.gate(project_id).ok()?.lock().unwrap().root.clone();
+        let running = self
+            .0
+            .lsp
+            .lock()
+            .await
+            .contains_key(&(project_id.to_string(), lang));
+        if !running && crate::lsp::find_server(lang, &root).is_none() {
+            return None;
+        }
+        let client = self.lsp_client(project_id, lang).await.ok()?;
+        let run = client.diagnose_change(file, before, after);
+        match tokio::time::timeout(TYPES_CHECK_TIMEOUT, run).await {
+            Ok(Ok((base, now))) => Some(checks::types(step_id, file, &client.server, &base, &now)),
+            Ok(Err(e)) => {
+                self.log(
+                    Some(project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("type check skipped for {file}: {e:#}"),
+                );
+                None
+            }
+            Err(_) => {
+                self.log(
+                    Some(project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!(
+                        "type check skipped for {file}: no answer from {} within {} s",
+                        client.server,
+                        TYPES_CHECK_TIMEOUT.as_secs()
+                    ),
+                );
+                None
+            }
+        }
+    }
+
     async fn after_write(
         &self,
         _pid: &str,
@@ -2226,17 +2280,29 @@ impl Engine {
             after: text.into(),
         });
         let mut results = vec![];
-        let syntax_ok = match checks::syntax(step_id, &step.file, text) {
-            Some(r) => {
-                let ok = r.passed;
-                results.push(r);
-                ok
-            }
-            None => true,
-        };
-        // Undefined names (e.g. a rejected constant another change still uses).
+        let syntax = checks::syntax(step_id, &step.file, text);
+        let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
+        results.extend(syntax);
         if syntax_ok {
-            if let Some(r) = checks::names(step_id, &root, &step.file, text).await {
+            let before_text = match g.lock().unwrap().proposal(step_id) {
+                Ok(p) => Some(p.before.clone()),
+                Err(_) => None,
+            };
+            let before_text = match (before_text, before.as_deref()) {
+                (Some(t), _) => Some(t),
+                (None, Some(r)) => checks::file_at(&root, r, &step.file).await,
+                (None, None) => None,
+            };
+            // The language server's type check covers undefined names too. Without a
+            // server, fall back to the plain undefined-names check (VEE-031).
+            let types = self
+                .types_check(_pid, step_id, &step.file, before_text.as_deref(), text)
+                .await;
+            let r = match types {
+                Some(r) => Some(r),
+                None => checks::names(step_id, &root, &step.file, text).await,
+            };
+            if let Some(r) = r {
                 results.push(r);
             }
         }
