@@ -24,6 +24,7 @@ import { usePrefs } from './state/prefs';
 import { Onboarding } from './onboarding/Onboarding';
 import { useOnboarding } from './onboarding/sample';
 
+import { FeedbackDialog, CrashNotice } from './feedback/FeedbackDialog';
 export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
@@ -64,6 +65,8 @@ export function App() {
       <StatusBar />
       <CommandPalette />
       <ModelPicker />
+      <FeedbackDialog />
+      <CrashNotice />
     </div>
   );
 }

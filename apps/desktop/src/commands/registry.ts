@@ -1,6 +1,7 @@
 import { useStore, FLOW_TAB, SETTINGS_TAB, stepHunks, isViewTab } from '../state/store';
 import { toggleTheme, usePrefs } from '../state/prefs';
 import { openFolder } from '../state/workspace';
+import { useFeedback } from '../feedback/report';
 import { pickAndImport } from '../shell/importFiles';
 import { useOnboarding, openSample } from '../onboarding/sample';
 import type { IconName } from '../shell/Icon';
@@ -146,6 +147,7 @@ export const COMMANDS: Command[] = [
   { id: 'help.onboarding', title: 'Show onboarding', category: 'Help', menu: 'help', run: () => useOnboarding.setState({ open: true }) },
   { id: 'help.sample', title: 'Open the sample project', category: 'Help', icon: 'play', menu: 'help', when: () => st().core, run: () => void openSample() },
   { id: 'help.tips', title: 'Show veeria’s tips again', category: 'Help', menu: 'help', run: () => { localStorage.removeItem('veeria.tipsSeen'); usePrefs.getState().setPref('tips', true); } },
+  { id: 'help.feedback', title: 'Send feedback or report a bug…', category: 'Help', icon: 'ask', menu: 'help', run: () => useFeedback.getState().show() },
   { id: 'help.about', title: 'About veeria', category: 'Help', menu: 'help', run: () => st().open(SETTINGS_TAB) },
 ];
 

@@ -152,6 +152,7 @@ export function StatusBar() {
       {project && <EditorStatusItems />}
       {project && <ProblemsButton />}
       {project && <button className="vx-status-btn" onClick={() => runCommand('view.terminal', 'menu')} title={`Toggle terminal (${shortcutOf('view.terminal') ?? ''})`}><Icon name="code" size={12} /> Terminal</button>}
+      <button className="vx-status-btn" onClick={() => runCommand('help.feedback', 'menu')} title="Send feedback or report a bug"><Icon name="ask" size={12} /> Feedback</button>
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>veeria · {line}</span>
     </footer>
   );
