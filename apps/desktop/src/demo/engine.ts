@@ -288,7 +288,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       case 'walkthrough_quiz': {
         const { walkthroughId, threadId } = args as ClientCalls['walkthrough_quiz'];
         await sleep(700);
-        const set = { id: `tq-${walkthroughId}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
+        const set = { id: `tq-${walkthroughId}-${Date.now().toString(36)}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
         emit({ type: 'questions.asked', set });
         return set;
       }
