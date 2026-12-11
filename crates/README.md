@@ -65,7 +65,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | project_open | rootPath | ProjectOpened |
 | project_settings_update | projectId, settings | ProjectSettings |
 | thread_create | projectId, title?, mode | Thread |
-| thread_send | threadId, text, mode | – (a message while a plan/clarify card is open answers it) |
+| thread_send | threadId, text, mode, files? | – (a message while a plan/clarify card is open answers it); files are absolute paths: images and PDFs go to the model as file parts, text files are inlined) |
 | thread_cancel | threadId | – |
 | clarify_answer | threadId, answers | – |
 | plan_update | planId, steps, comment? | Plan |
