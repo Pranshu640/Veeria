@@ -1,45 +1,75 @@
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useFeedback, buildReport, issueUrl, recordError, type FeedbackKind } from './report';
+import { Component, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useFeedback, buildReport, issueUrl, markCrashesSeen, recordError, type FeedbackKind } from './report';
 import { openExternal } from '../core/external';
 import { Icon } from '../shell/Icon';
 
 /** Send feedback (VEE-067): the person writes what happened, sees exactly what the report
  *  holds, and opens it as a GitHub issue or copies it. Nothing is sent by veeria itself. */
 export function FeedbackDialog() {
-  const { open, crash, hide } = useFeedback();
+  const { open, crash, hide, recent } = useFeedback();
   const [kind, setKind] = useState<FeedbackKind>('bug');
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [diag, setDiag] = useState(true);
   const [preview, setPreview] = useState('');
+  // The preview belongs to the newest inputs only; Copy and Send wait until it does.
+  const [ready, setReady] = useState(false);
   const [note, setNote] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const gen = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     setNote('');
     if (crash) { setKind('bug'); setTitle((t) => t || 'veeria closed unexpectedly'); }
+    // Focus moves into the dialog and goes back to whatever opened it on close.
+    const opener = document.activeElement as HTMLElement | null;
     setTimeout(() => area.current?.focus(), 0);
+    return () => { if (opener?.isConnected) opener.focus(); };
   }, [open, crash]);
   useEffect(() => {
-    if (open) void buildReport(kind, text, diag, crash).then(setPreview);
-  }, [open, kind, text, diag, crash]);
+    if (!open) return;
+    const mine = ++gen.current;
+    setReady(false);
+    void buildReport(kind, text, diag, crash).then((r) => {
+      if (mine !== gen.current) return;
+      setPreview(r);
+      setReady(true);
+    });
+  }, [open, kind, text, diag, crash, recent]);
   if (!open) return null;
 
+  const toClipboard = async () => {
+    try { await navigator.clipboard.writeText(preview); return true; } catch { return false; }
+  };
   const copy = async () => {
-    await navigator.clipboard.writeText(preview).catch(() => {});
-    setNote('Copied. Paste it wherever you talk to the veeria team.');
+    setNote(await toClipboard()
+      ? 'Copied. Paste it wherever you talk to the veeria team.'
+      : 'Could not copy. Open "See exactly what will be sent", select the text and copy it, or try again.');
   };
   const send = async () => {
     const { url, cut } = issueUrl(kind, title.trim(), preview);
-    if (cut) await navigator.clipboard.writeText(preview).catch(() => {});
+    const copied = cut ? await toClipboard() : false;
     await openExternal(url);
-    setNote(cut ? 'Opened GitHub. The report was long, so the full text is on your clipboard too.' : 'Opened GitHub in your browser. Check it there, then submit.');
+    setNote(!cut ? 'Opened GitHub in your browser. Check it there, then submit.'
+      : copied ? 'Opened GitHub. The report was long, so the full text is on your clipboard too.'
+      : 'Opened GitHub with a shortened report. Copying the full text failed: use Copy report, or copy it from the preview.');
+  };
+  // Tab stays inside the dialog while it is open.
+  const trap = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { hide(); return; }
+    if (e.key !== 'Tab' || !box.current) return;
+    const items = [...box.current.querySelectorAll<HTMLElement>('button:not([disabled]), input, textarea, summary, [tabindex]:not([tabindex="-1"])')];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   };
 
   return (
-    <div className="vx-picker-scrim vx-fb-scrim" onMouseDown={(e) => e.target === e.currentTarget && hide()} onKeyDown={(e) => e.key === 'Escape' && hide()}>
-      <div className="vx-fb card" role="dialog" aria-modal="true" aria-label="Send feedback">
+    <div className="vx-picker-scrim vx-fb-scrim" onMouseDown={(e) => e.target === e.currentTarget && hide()} onKeyDown={trap}>
+      <div ref={box} className="vx-fb card" role="dialog" aria-modal="true" aria-label="Send feedback">
         <div className="vx-fb-head">
           <h2>{crash ? 'Report a crash' : 'Send feedback'}</h2>
           <button className="btn ghost icon sm" aria-label="Close" onClick={hide}><Icon name="x" size={14} /></button>
@@ -72,8 +102,8 @@ export function FeedbackDialog() {
         <p className="muted vx-fb-small">Your code and files are never included. Opening GitHub needs a free account; Copy works anywhere.</p>
         {note && <p className="vx-fb-note" role="status">{note}</p>}
         <div className="vx-fb-actions">
-          <button className="btn sm" onClick={() => void copy()}>Copy report</button>
-          <button className="btn sm primary" disabled={!text.trim() && !crash} onClick={() => void send()}>Open as GitHub issue</button>
+          <button className="btn sm" disabled={!ready} onClick={() => void copy()}>Copy report</button>
+          <button className="btn sm primary" disabled={!ready || (!text.trim() && !crash)} onClick={() => void send()}>Open as GitHub issue</button>
         </div>
       </div>
     </div>
@@ -84,7 +114,8 @@ export function FeedbackDialog() {
 export function CrashNotice() {
   const pending = useFeedback((s) => s.pending);
   if (!pending.length) return null;
-  const dismiss = () => useFeedback.setState({ pending: [] });
+  // The reports count as seen only once the person answered the notice.
+  const dismiss = () => { markCrashesSeen(pending); useFeedback.setState({ pending: [] }); };
   return (
     <div className="vx-crash-note card" role="alert">
       <Icon name="ask" size={14} />

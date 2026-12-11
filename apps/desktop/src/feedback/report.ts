@@ -5,8 +5,9 @@ import { create } from 'zustand';
 
 const isTauri = '__TAURI_INTERNALS__' in window;
 export const ISSUES_URL = 'https://github.com/Pranshu640/Veeria/issues/new';
-/** GitHub refuses very long issue URLs; the body is cut to fit and the rest can be copied. */
-const MAX_URL_BODY = 6000;
+/** GitHub refuses issue URLs over 8,192 characters; stay under that, measured after encoding. */
+const MAX_URL = 8000;
+const MAX_TITLE = 200;
 
 export interface CrashReport { name: string; at: number; text: string }
 interface Diagnostics { version: string; os: string; arch: string; crashDir: string }
@@ -67,8 +68,17 @@ export function wireCrashReporting() {
     // Only crashes of the shell itself count as "veeria closed unexpectedly".
     const panics = (list ?? []).filter((r) => r.name.startsWith('panic-'));
     if (panics.length) useFeedback.setState({ pending: panics });
-    if (list?.length) void invoke('crash_mark_seen', { names: list.map((r) => r.name) });
+    // UI error reports are never offered, so they are seen now. Panic reports stay unseen
+    // until the person answers the crash notice (see markCrashesSeen), so a run that
+    // fails before the notice appears offers them again next time.
+    const rest = (list ?? []).filter((r) => !r.name.startsWith('panic-'));
+    if (rest.length) void invoke('crash_mark_seen', { names: rest.map((r) => r.name) });
   });
+}
+
+/** Marks the reports the crash notice offered as seen, once the person answered it. */
+export function markCrashesSeen(reports: CrashReport[]) {
+  if (reports.length) void invoke('crash_mark_seen', { names: reports.map((r) => r.name) });
 }
 
 export type FeedbackKind = 'bug' | 'idea' | 'other';
@@ -89,9 +99,23 @@ export async function buildReport(kind: FeedbackKind, text: string, includeDiagn
 }
 
 export function issueUrl(kind: FeedbackKind, title: string, body: string) {
-  const cut = body.length > MAX_URL_BODY ? body.slice(0, MAX_URL_BODY) + '\n\n…(cut: the full report was copied to the clipboard, paste it below)' : body;
   const label = kind === 'bug' ? 'bug' : kind === 'idea' ? 'enhancement' : '';
-  const q = new URLSearchParams({ title: title || (kind === 'bug' ? 'Bug report' : kind === 'idea' ? 'Idea' : 'Feedback'), body: cut });
-  if (label) q.set('labels', label);
-  return { url: `${ISSUES_URL}?${q}`, cut: cut !== body };
+  const name = (title || (kind === 'bug' ? 'Bug report' : kind === 'idea' ? 'Idea' : 'Feedback')).slice(0, MAX_TITLE);
+  const build = (b: string) => {
+    const q = new URLSearchParams({ title: name, body: b });
+    if (label) q.set('labels', label);
+    return `${ISSUES_URL}?${q}`;
+  };
+  let url = build(body);
+  if (url.length <= MAX_URL) return { url, cut: false };
+  // Percent-encoding can make one character up to nine, so measure the real URL and
+  // shrink the body until it fits. The full report goes to the clipboard instead.
+  const tail = '\n\n…(cut: the full report was copied to the clipboard, paste it below)';
+  let lo = 0, hi = body.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (build(body.slice(0, mid) + tail).length <= MAX_URL) lo = mid; else hi = mid - 1;
+  }
+  url = build(body.slice(0, lo) + tail);
+  return { url, cut: true };
 }

@@ -33,8 +33,25 @@ pub fn header() -> String {
 
 fn write(dir: &Path, kind: &str, body: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{kind}-{}.txt", now_ms()));
-    std::fs::write(&path, format!("{}kind: {kind}\n\n{body}\n", header()))?;
+    let text = format!("{}kind: {kind}\n\n{body}\n", header());
+    // Two reports in one millisecond must not overwrite each other: create the file
+    // exclusively and move to the next millisecond on a clash (the name stays a time).
+    let mut ms = now_ms();
+    let path = loop {
+        let path = dir.join(format!("{kind}-{ms}.txt"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, text.as_bytes())?;
+                break path;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(e),
+        }
+    };
     prune(dir);
     Ok(path)
 }
@@ -201,6 +218,23 @@ mod tests {
         assert!(text.contains("kind: panic") && text.contains("boom"));
         // The oldest were the ones removed.
         assert!(!d.path().join("ui-1000.txt").exists());
+    }
+
+    #[test]
+    fn reports_in_the_same_millisecond_are_all_kept() {
+        let root = std::env::temp_dir().join(format!("veeria-crash-same-{}", now_ms()));
+        let d = Dir(root);
+        let paths: Vec<PathBuf> = (0..5)
+            .map(|i| write(d.path(), "ui", &format!("e{i}")).unwrap())
+            .collect();
+        let mut uniq = paths.clone();
+        uniq.dedup();
+        assert_eq!(uniq.len(), 5);
+        for (i, p) in paths.iter().enumerate() {
+            assert!(std::fs::read_to_string(p)
+                .unwrap()
+                .contains(&format!("e{i}")));
+        }
     }
 
     struct Dir(PathBuf);
