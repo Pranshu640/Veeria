@@ -209,7 +209,6 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
   const pty = useRef<number | null>(null);
   const [search, setSearch] = useState<SearchAddon | null>(null);
   const [finding, setFinding] = useState(false);
-  const theme = useStore((s) => s.theme);
   const root = useStore((s) => s.project?.rootPath);
   const shown = useRef(visible);
   shown.current = visible;
@@ -283,9 +282,15 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Re-read the colours once the new theme is on <html>. The store's theme changes first and
+  // App sets data-theme in its own effect, which runs after this component's, so reading the
+  // CSS on the store change picked up the old theme's colours.
   useEffect(() => {
-    if (term.current) term.current.options.theme = themeFromCss();
-  }, [theme]);
+    const el = document.documentElement;
+    const mo = new MutationObserver(() => { if (term.current) term.current.options.theme = themeFromCss(); });
+    mo.observe(el, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
 
   const termFont = usePrefs((p) => p.terminalFontSize);
   useEffect(() => {
