@@ -6,6 +6,7 @@
 //! veeria's (`--strict-mcp-config`), and veeria's tools are pre-allowed.
 
 use super::{AgentEvent, Found, Start};
+use crate::attach::FilePart;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -69,6 +70,26 @@ pub async fn probe(bin: &Path) -> Result<Found> {
     Ok((AgentCliState::Ready, detail, models))
 }
 
+/// The person's message as one stream-json input line: the text, then images
+/// and PDFs as base64 content blocks.
+pub fn user_message(text: &str, files: &[FilePart]) -> Value {
+    let mut content = vec![json!({"type": "text", "text": text})];
+    for f in files {
+        let kind = if f.is_image() {
+            "image"
+        } else if f.is_pdf() {
+            "document"
+        } else {
+            continue;
+        };
+        content.push(json!({
+            "type": kind,
+            "source": {"type": "base64", "media_type": f.mime, "data": f.base64()},
+        }));
+    }
+    json!({"type": "user", "message": {"role": "user", "content": content}})
+}
+
 impl Claude {
     pub fn new(bin: PathBuf, start: Start) -> Claude {
         Claude {
@@ -79,7 +100,7 @@ impl Claude {
         }
     }
 
-    pub async fn prompt(&self, model: &str, text: &str) -> Result<()> {
+    pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
         let mcp = json!({"mcpServers": {"veeria": {"type": "http", "url": self.start.mcp_url}}});
         let mut cmd = super::command(&self.bin);
         cmd.current_dir(&self.start.cwd)
@@ -90,6 +111,9 @@ impl Claude {
                 "stream-json",
                 "--verbose",
                 "--include-partial-messages",
+                // The message goes in as JSON so images and PDFs can ride along (VEE-068).
+                "--input-format",
+                "stream-json",
             ])
             .args(["--model", model])
             .args(["--tools", TOOLS])
@@ -119,7 +143,7 @@ impl Claude {
         let start = self.start.clone();
         let session = self.session.clone();
         let fallback_model = model.to_string();
-        let text = text.to_string();
+        let text = user_message(text, files).to_string() + "\n";
         tokio::spawn(async move {
             let send = |ev: AgentEvent| {
                 let _ = start.events.send((start.session.clone(), ev));

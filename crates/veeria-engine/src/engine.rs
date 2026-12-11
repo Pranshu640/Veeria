@@ -2019,6 +2019,8 @@ impl Engine {
         } else {
             None
         };
+        // Attachments the CLI takes go with the message; the rest get a note (VEE-068).
+        let mut cli_files: Vec<FilePart> = vec![];
         let prompt = {
             let mut st = self.0.st.lock().unwrap();
             let t = st
@@ -2039,8 +2041,17 @@ impl Engine {
             prompt.push_str(&context_note);
             prompt.push_str(text);
             prompt.push_str(&attached.inline);
-            if cli_kind.is_some() && !attached.parts.is_empty() {
-                let names: Vec<&str> = attached.parts.iter().map(|p| p.filename.as_str()).collect();
+            let mut left: Vec<&FilePart> = vec![];
+            if cli_kind.is_some() {
+                for f in &attached.parts {
+                    match &t.cli {
+                        Some(cli) if cli.accepts(f) => cli_files.push(f.clone()),
+                        _ => left.push(f),
+                    }
+                }
+            }
+            if !left.is_empty() {
+                let names: Vec<&str> = left.iter().map(|p| p.filename.as_str()).collect();
                 prompt.push_str(&format!(
                     "\n\n[veeria] The person also attached {} that veeria cannot pass to this agent: {}.",
                     if names.len() == 1 { "a file" } else { "files" },
@@ -2074,7 +2085,7 @@ impl Engine {
                     .get(thread_id)
                     .and_then(|t| t.cli.clone())
                     .ok_or_else(|| anyhow!("the agent session ended"))?;
-                if let Err(err) = cli.prompt(&model.model, &prompt).await {
+                if let Err(err) = cli.prompt(&model.model, &prompt, &cli_files).await {
                     self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
                     return Err(err);
                 }

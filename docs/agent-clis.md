@@ -32,8 +32,10 @@ other.
 
 - No automatic fallback: when your plan hits its limit, veeria says so and
   you choose another model. It never moves your chat to a free model on its own.
-- Images and PDFs attached to a message are not passed to a CLI yet. veeria
-  tells the agent which files it could not send.
+- Attached images reach every CLI (Codex as image inputs, Claude Code as
+  image blocks, Gemini CLI and Antigravity when the agent says it takes
+  images). PDFs reach Claude Code, and ACP agents that take embedded files.
+  Codex gets no PDFs: veeria tells the agent which files it could not send.
 - Explanations and grading follow the service that writes code (the
   "Explains and grades" model is "Same service as Writes code" by default).
   On a plan they run on that CLI; if it can't answer, veeria tries your other
