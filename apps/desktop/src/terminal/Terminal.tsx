@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { fileLinkProvider } from './links';
 import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../state/store';
@@ -9,6 +10,7 @@ import { BottomSwitch, ProblemsView, OutputView } from './BottomViews';
 import { clearLog } from '../state/log';
 import { isTauri, isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
+import { FindBar } from './FindBar';
 
 type PtyEvent = { id: number; data?: string; exit?: boolean };
 
@@ -65,8 +67,15 @@ function themeFromCss(): ITheme {
 type Tab = { key: number; title: string; custom?: boolean; panes: number[] };
 
 // The terminal that last had focus answers "Ask veeria" and Clear.
-const handles = new Map<number, { selection: () => string; tail: (n: number) => string; clear: () => void; focus: () => void }>();
+const handles = new Map<number, { selection: () => string; tail: (n: number) => string; clear: () => void; focus: () => void; visible: () => boolean }>();
 let lastFocused: number | null = null;
+
+/** The pane "Find in terminal" opens in: the last focused one if it is on screen, else the first visible. */
+function findTarget(): number | null {
+  if (lastFocused != null && handles.get(lastFocused)?.visible()) return lastFocused;
+  for (const [id, h] of handles) if (h.visible()) return id;
+  return null;
+}
 
 export function TerminalPanel() {
   const open = useStore((s) => s.termOpen);
@@ -198,6 +207,8 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const pty = useRef<number | null>(null);
+  const [search, setSearch] = useState<SearchAddon | null>(null);
+  const [finding, setFinding] = useState(false);
   const theme = useStore((s) => s.theme);
   const root = useStore((s) => s.project?.rootPath);
   const shown = useRef(visible);
@@ -215,6 +226,9 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
     });
     const f = new FitAddon();
     t.loadAddon(f);
+    const sa = new SearchAddon({ highlightLimit: 2000 });
+    t.loadAddon(sa);
+    setSearch(sa);
     t.open(host.current!);
     const links = t.registerLinkProvider(fileLinkProvider(t));
     term.current = t;
@@ -231,6 +245,7 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
       },
       clear: () => t.clear(),
       focus: () => t.focus(),
+      visible: () => shown.current,
     });
     if (lastFocused == null) lastFocused = id;
     let disposed = false;
@@ -284,7 +299,22 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
     requestAnimationFrame(() => { try { fit.current?.fit(); } catch { /* */ } if (focusOnShow) term.current?.focus(); });
   }, [visible]);
 
-  return <div ref={host} className="vx-term-host" style={{ display: visible ? 'block' : 'none' }} />;
+  useEffect(() => {
+    const on = () => {
+      if (findTarget() !== id) return;
+      if (finding) window.dispatchEvent(new Event('vx-terminal-find-focus'));
+      else setFinding(true);
+    };
+    window.addEventListener('vx-terminal-find', on);
+    return () => window.removeEventListener('vx-terminal-find', on);
+  }, [id, finding]);
+
+  return (
+    <>
+      {finding && visible && search && <FindBar search={search} onClose={() => { setFinding(false); term.current?.focus(); }} />}
+      <div ref={host} className="vx-term-host" style={{ display: visible ? 'block' : 'none' }} />
+    </>
+  );
 }
 
 /** Browser preview: a pretend shell over the demo project, so the panel can be tried without the app. */

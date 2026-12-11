@@ -462,6 +462,15 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-term-pane:hover .vx-term-pane-x { opacity: 1; }
 .vx-term-rename { width: 90px; height: 18px; padding: 0 4px; border: 1px solid var(--text-3); border-radius: 3px; background: var(--card); font: inherit; font-size: 12px; color: var(--text); outline: 0; }
 .vx-term-ask { font-size: 12px; gap: 4px; }
+.vx-term-find { position: absolute; top: 4px; right: 28px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 3px 4px; background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: 0 4px 12px rgb(0 0 0 / 0.08); font-size: 12px; }
+.vx-term-find-q { width: 180px; height: 22px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--panel); color: var(--text); font-size: 12px; outline: 0; }
+.vx-term-find-q:focus { border-color: var(--text-3); }
+.vx-term-find-q.none { border-color: var(--removed); }
+.vx-term-find-opt { min-width: 22px; height: 22px; padding: 0 4px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text-3); font: inherit; font-size: 11.5px; cursor: pointer; }
+.vx-term-find-opt:hover { color: var(--text); background: var(--panel); }
+.vx-term-find-opt.on { color: var(--text); border-color: var(--line-strong); background: var(--lamp-wash); }
+.vx-term-find-count { min-width: 72px; padding: 0 6px; color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
+.vx-rot-up { display: inline-flex; transform: rotate(180deg); }
 .vx-palette-kbd { flex: none; font-size: 11px; margin-left: 8px; }
 .vx-keys { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .vx-keys-row { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 13px; }
