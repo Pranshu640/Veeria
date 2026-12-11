@@ -8,15 +8,15 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
 await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/');
-await page.waitForTimeout(1500);
+await page.locator('.vx-status-btn', { hasText: 'Feedback' }).waitFor({ timeout: 15000 });
 let failed = 0;
 const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FAIL', label); if (!ok) failed++; };
 const step = async (label, fn) => { try { check(label, (await fn()) !== false); } catch (e) { check(`${label}: ${String(e).split('\n')[0]}`, false); } };
 const dialog = page.getByRole('dialog', { name: 'Send feedback' });
 
 await step('an uncaught error is recorded', async () => {
+  // Setup only: the next step's preview proves it was caught.
   await page.evaluate(() => setTimeout(() => { throw new Error('boom from e2e'); }, 0));
-  await page.waitForTimeout(200);
 });
 await step('the status bar opens the feedback dialog', async () => {
   await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
@@ -25,28 +25,44 @@ await step('the status bar opens the feedback dialog', async () => {
 await step('the preview shows the description, diagnostics and the caught error', async () => {
   await dialog.getByLabel('What happened').fill('The tree did not refresh.');
   await dialog.getByText('See exactly what will be sent').click();
-  await page.waitForTimeout(200);
-  const t = await dialog.locator('.vx-fb-preview pre').textContent();
-  return t.includes('The tree did not refresh.') && t.includes('Diagnostics') && t.includes('boom from e2e');
+  const pre = dialog.locator('.vx-fb-preview pre');
+  await pre.filter({ hasText: 'boom from e2e' }).filter({ hasText: 'The tree did not refresh.' }).filter({ hasText: 'Diagnostics' }).waitFor({ timeout: 3000 });
 });
 await step('turning diagnostics off leaves them out', async () => {
   await dialog.getByRole('checkbox').uncheck();
-  await page.waitForTimeout(200);
-  const t = await dialog.locator('.vx-fb-preview pre').textContent();
-  return !t.includes('Diagnostics') && !t.includes('boom from e2e');
+  const pre = dialog.locator('.vx-fb-preview pre');
+  await pre.filter({ hasNotText: 'Diagnostics' }).waitFor({ timeout: 3000 });
+  const t = await pre.textContent();
+  return !t.includes('boom from e2e');
 });
 await step('Open as GitHub issue opens a prefilled issue', async () => {
   await dialog.getByLabel('Title').fill('Tree stale');
   // The demo opens links with window.open; catch the URL instead of loading GitHub.
   await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(String(u)); return null; }; });
   await dialog.getByRole('button', { name: 'Open as GitHub issue' }).click();
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 3000 });
   const u = new URL((await page.evaluate(() => window.__opened))[0]);
   return u.hostname === 'github.com' && u.pathname.endsWith('/issues/new') && u.searchParams.get('title') === 'Tree stale' && (u.searchParams.get('body') ?? '').includes('The tree did not refresh.');
 });
-await step('Escape closes the dialog', async () => {
+await step('Tab stays inside the dialog', async () => {
+  await dialog.getByRole('button', { name: 'Open as GitHub issue' }).focus();
+  await page.keyboard.press('Tab');
+  return page.evaluate(() => !!document.activeElement?.closest('[role=dialog]'));
+});
+await step('Escape closes the dialog and focus returns to the opener', async () => {
   await dialog.getByLabel('What happened').press('Escape');
-  return (await dialog.count()) === 0;
+  await dialog.waitFor({ state: 'detached', timeout: 3000 });
+  return page.evaluate(() => document.activeElement?.textContent?.includes('Feedback'));
+});
+await step('a long non-ASCII report still fits GitHub\'s URL limit', async () => {
+  await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
+  await dialog.getByLabel('What happened').fill('错'.repeat(3000));
+  await page.evaluate(() => { window.__opened = []; });
+  await dialog.getByRole('button', { name: 'Open as GitHub issue' }).click();
+  await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 3000 });
+  const u = await page.evaluate(() => window.__opened[0]);
+  await dialog.getByLabel('What happened').press('Escape');
+  return u.length <= 8192 && decodeURIComponent(u).includes('(cut:');
 });
 
 await browser.close();
