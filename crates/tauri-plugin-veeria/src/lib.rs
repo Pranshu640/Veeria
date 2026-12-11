@@ -647,6 +647,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                 opencode_bin: None,
             }))
             .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+            // A `kill`, a logout or a closed terminal skips RunEvent::Exit: stop the
+            // sidecars on those signals too, so none are left running (VEE-050).
+            let e2 = engine.clone();
+            tauri::async_runtime::spawn(async move { e2.stop_on_signals() });
             let mut rx = engine.subscribe();
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {

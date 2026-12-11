@@ -290,6 +290,13 @@ a temp dir): `XDG_DATA_HOME/opencode/{opencode.db, log/, snapshot/, repos/, auth
 the same XDG variables when they are set. Threads survive restarts because veeria
 rebuilds context from veeria.db into the first prompt of a fresh session.
 
+No sidecar outlives veeria. The app's exit event and SIGTERM, SIGINT or SIGHUP
+(`Engine::stop_on_signals`) both run `shutdown`. Each run also writes its
+sidecar's pid to `opencode.pid`. After a crash, a force quit or a SIGKILL, the
+next start stops any `opencode serve` still running from a dead veeria and
+removes its runtime dir. Language servers exit on their own when their pipe
+closes.
+
 ## Running it
 
 ```sh
