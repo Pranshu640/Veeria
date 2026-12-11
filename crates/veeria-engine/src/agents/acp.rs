@@ -7,6 +7,7 @@
 
 use super::rpc::{Incoming, Peer};
 use super::{AgentEvent, Found, Kind, Start};
+use crate::attach::FilePart;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -28,6 +29,8 @@ pub struct Acp {
     turns: AtomicU64,
     /// The person pressed Stop for the turn being prepared or run.
     stop: AtomicBool,
+    /// The agent's promptCapabilities: (image, embeddedContext).
+    caps: (bool, bool),
 }
 
 /// How long an ACP agent may take to answer a startup call.
@@ -50,6 +53,7 @@ async fn spawn(
     Arc<Peer>,
     tokio::sync::mpsc::UnboundedReceiver<Incoming>,
     Arc<Mutex<String>>,
+    Value,
 )> {
     let mut cmd = super::command(bin);
     cmd.args(args(kind)).current_dir(cwd);
@@ -62,7 +66,8 @@ async fn spawn(
         child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?,
         child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?,
     );
-    peer.request_within(
+    let init = peer
+        .request_within(
         "initialize",
         json!({
             "protocolVersion": 1,
@@ -76,7 +81,7 @@ async fn spawn(
         let tail = stderr.lock().unwrap().clone();
         anyhow!("{} did not start: {e}. {}", kind.name(), tail.trim())
     })?;
-    Ok((child, peer, rx, stderr))
+    Ok((child, peer, rx, stderr, init))
 }
 
 /// True when an error means "sign in first".
@@ -97,7 +102,7 @@ pub fn is_auth_error(msg: &str) -> bool {
 
 pub async fn probe(kind: Kind, bin: &Path) -> Result<Found> {
     let dir = std::env::temp_dir();
-    let (_child, peer, _rx, _) = spawn(kind, bin, &dir, None).await?;
+    let (_child, peer, _rx, _, _) = spawn(kind, bin, &dir, None).await?;
     match peer
         .request("session/new", json!({"cwd": dir, "mcpServers": []}))
         .await
@@ -152,10 +157,33 @@ pub fn parse_model_list(s: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// An ACP prompt: the text, then images and PDFs (VEE-068).
+pub fn prompt_blocks(text: &str, files: &[FilePart]) -> Value {
+    let mut v = vec![json!({"type": "text", "text": text})];
+    for f in files {
+        if f.is_image() {
+            v.push(json!({"type": "image", "mimeType": f.mime, "data": f.base64()}));
+        } else if f.is_pdf() {
+            v.push(json!({"type": "resource", "resource": {
+                "uri": format!("file:///{}", f.filename),
+                "mimeType": f.mime,
+                "blob": f.base64(),
+            }}));
+        }
+    }
+    Value::Array(v)
+}
+
 impl Acp {
     pub async fn start(kind: Kind, bin: &Path, start: Start) -> Result<Acp> {
         let model = (start.model != "default").then(|| start.model.clone());
-        let (child, peer, rx, stderr) = spawn(kind, bin, &start.cwd, model.as_deref()).await?;
+        let (child, peer, rx, stderr, init) =
+            spawn(kind, bin, &start.cwd, model.as_deref()).await?;
+        let pc = &init["agentCapabilities"]["promptCapabilities"];
+        let caps = (
+            pc["image"].as_bool().unwrap_or(false),
+            pc["embeddedContext"].as_bool().unwrap_or(false),
+        );
         // Only Gemini CLI takes the model at start; Antigravity gets it with
         // session/set_model before the first prompt.
         let model = if kind == Kind::Gemini { model } else { None };
@@ -177,11 +205,17 @@ impl Acp {
             message,
             turns: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            caps,
         })
     }
 
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    /// Images go as image blocks, PDFs as embedded resources, if the agent says it takes them.
+    pub fn accepts(&self, f: &FilePart) -> bool {
+        (f.is_image() && self.caps.0) || (f.is_pdf() && self.caps.1)
     }
 
     async fn session_id(&self) -> Result<(String, bool)> {
@@ -221,7 +255,7 @@ impl Acp {
     }
 
     /// Runs one turn to its end (the request answers when the turn is over).
-    pub async fn prompt(&self, model: &str, text: &str) {
+    pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) {
         let send = |ev: AgentEvent| {
             let _ = self.start.events.send((self.start.session.clone(), ev));
         };
@@ -276,7 +310,7 @@ impl Acp {
             .peer
             .request(
                 "session/prompt",
-                json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+                json!({"sessionId": session, "prompt": prompt_blocks(&text, files)}),
             )
             .await;
         let used = self
@@ -563,7 +597,7 @@ mod tests {
         let s = Arc::new(super::super::Session::Acp(
             Acp::start(Kind::Antigravity, &bin, start).await.unwrap(),
         ));
-        s.prompt("fake-pro", "add a test").await.unwrap();
+        s.prompt("fake-pro", "add a test", &[]).await.unwrap();
         let mut evs = vec![];
         loop {
             let (sid, ev) = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
@@ -594,6 +628,31 @@ mod tests {
             .iter()
             .any(|e| matches!(e, AgentEvent::MessageDone { model, .. } if model == "fake-pro")));
         assert_eq!(evs.first(), Some(&AgentEvent::Busy));
+    }
+
+    #[tokio::test]
+    async fn ask_once_returns_the_answer_on_a_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-agy");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        std::fs::write(&bin, format!("#!/bin/sh\nexec python3 {script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Gemini's override: no other test touches it (tests share the environment).
+        std::env::set_var("VEERIA_GEMINI_BIN", &bin);
+        let answer = super::super::ask_once(
+            Kind::Gemini,
+            dir.path().into(),
+            "fake-pro",
+            "http://127.0.0.1:1/mcp/t/cli_2".into(),
+            "cli_2".into(),
+            "grade this",
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        std::env::remove_var("VEERIA_GEMINI_BIN");
+        assert_eq!(answer, "instructions:True edit:no");
     }
 
     #[test]

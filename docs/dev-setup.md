@@ -66,6 +66,9 @@ This fetches OpenCode and its plugin package, then runs `tauri build` with
 `src-tauri/tauri.bundle.conf.json`. The app lands in
 `apps/desktop/src-tauri/target/release/bundle/`.
 
+To share a build with testers, make a signed and notarized DMG instead with
+`pnpm release:mac`. See [release-mac.md](release-mac.md).
+
 ## Where veeria keeps things
 
 - App data: `~/Library/Application Support/dev.veeria.desktop/engine/`.

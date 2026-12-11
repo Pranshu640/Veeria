@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, AgentCli, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
-  ThreadFeed, ThreadSummary, Walkthrough, CommandRun,
+  ThreadFeed, ThreadSummary, Walkthrough, CommandRun, EditorContext,
 } from '@veeria/contracts';
 import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
@@ -60,6 +60,8 @@ export interface State {
   /** Context the next message carries: text (terminal output, a selection) or, with
    * path set, a file from anywhere on disk that the core reads and sends. */
   attachments: Attachment[];
+  /** Messages carry the editor's file and selection (VEE-051). The composer chip turns it off for one message. */
+  sendEditorContext: boolean;
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
   /** Files that are not text: path -> size in bytes. They open as a short description. */
@@ -296,6 +298,14 @@ async function readText(path: string) {
   }
 }
 
+/** Builds the editor context a message carries (VEE-051), set by editor/context.ts. */
+let editorContext: (() => { context: EditorContext; label: string } | null) | null = null;
+export function setEditorContext(fn: typeof editorContext) { editorContext = fn; }
+
+/** Runs before a file is saved (format on save, set by the language wiring). */
+let beforeSave: ((path: string) => Promise<void>) | null = null;
+export function setBeforeSave(fn: ((path: string) => Promise<void>) | null) { beforeSave = fn; }
+
 export const useStore = create<State>((set, get) => ({
   core: !isDemo,
   project: isDemo ? DEMO_PROJECT : null,
@@ -309,6 +319,7 @@ export const useStore = create<State>((set, get) => ({
   conflicts: {},
   binary: {},
   attachments: [],
+  sendEditorContext: true,
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
   ignored: new Set<string>(),
@@ -685,6 +696,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ files: { ...s.files, [path]: text }, saved: { ...s.saved, [path]: text } }));
   },
   async saveFile(path) {
+    if (beforeSave && get().files[path] != null) await beforeSave(path).catch(() => undefined);
     const { core, files, saved } = get();
     const text = files[path];
     if (text == null || text === saved[path]) return;
@@ -846,15 +858,19 @@ export const useStore = create<State>((set, get) => ({
     if (!typed && !atts.length) return;
     // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
     const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
-    if (walk) { void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
+    if (walk) { set({ sendEditorContext: true }); void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
     const texts = atts.filter((a) => !a.path);
     const paths = atts.flatMap((a) => (a.path ? [a.path] : []));
     const t = texts.length ? `${t0}\n\n${texts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
+    // The editor's file, selection and open tabs go along unless the person switched it off.
+    const ed = get().sendEditorContext ? editorContext?.() ?? null : null;
+    const chips = [...(ed ? [ed.label] : []), ...atts.map((a) => a.label)];
     set((s) => ({
       attachments: [],
-      feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: atts.length ? atts.map((a) => a.label) : undefined }],
+      sendEditorContext: true,
+      feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: chips.length ? chips : undefined }],
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t0) } : s.thread,
     }));
     const threadId = get().threadId;
@@ -862,7 +878,7 @@ export const useStore = create<State>((set, get) => ({
     const { files, saved } = get();
     const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
     void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
-      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: null, ...(paths.length ? { files: paths } : {}) });
+      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: ed?.context ?? null, ...(paths.length ? { files: paths } : {}) });
     });
   },
   answerQuestions(setId, answers) {

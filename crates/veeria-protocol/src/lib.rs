@@ -386,7 +386,8 @@ wire! {
         pub check_command: Option<String>,
         /// Model used for planning/proposing, "provider/model".
         pub model: String,
-        /// Fast model for explanations and grading, "provider/model".
+        /// Model for explanations and grading, "provider/model", or "auto"
+        /// (FAST_AUTO): the service that writes code, whichever it is.
         pub fast_model: String,
         /// Tried after OpenCode's free models when they are limited; only used when
         /// that provider has a key (e.g. a free OpenRouter key).
@@ -834,6 +835,11 @@ impl Default for AppSettings {
     }
 }
 
+/// `fast_model` value that follows the service the person writes code with.
+pub const FAST_AUTO: &str = "auto";
+/// The fixed default `fast_model` before VEE-066; stored copies of it mean "auto".
+pub const LEGACY_FAST_DEFAULT: &str = "opencode/deepseek-v4.1-flash-free";
+
 impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
@@ -844,7 +850,7 @@ impl Default for ProjectSettings {
             review_everything: false,
             check_command: None,
             model: "opencode/big-pickle".into(),
-            fast_model: "opencode/deepseek-v4.1-flash-free".into(),
+            fast_model: FAST_AUTO.into(),
             fallback_models: default_fallbacks(),
         }
     }

@@ -14,7 +14,8 @@ const ev = (f, a) => page.evaluate(f, a);
 let failed = 0;
 const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FAIL', label); if (!ok) failed++; };
 const step = async (label, fn) => { try { check(label, (await fn()) !== false); } catch (e) { check(`${label}: ${String(e).split('\n')[0]}`, false); } };
-const chips = () => page.locator('.vx-attach-chip').allTextContents();
+// The editor-context chip (VEE-051) sits in the same row; count only attachments.
+const chips = () => page.locator('.vx-attach-chip:not(.vx-ctx-chip)').allTextContents();
 
 await step('agent panel is open', async () => {
   await ev(() => window.__store.setState({ agentOpen: true }));

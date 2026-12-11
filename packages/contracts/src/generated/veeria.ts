@@ -598,7 +598,8 @@ checkCommand?: string,
  */
 model: string, 
 /**
- * Fast model for explanations and grading, "provider/model".
+ * Model for explanations and grading, "provider/model", or "auto"
+ * (FAST_AUTO): the service that writes code, whichever it is.
  */
 fastModel: string, 
 /**

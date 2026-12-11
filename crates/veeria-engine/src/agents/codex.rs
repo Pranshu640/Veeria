@@ -7,6 +7,7 @@
 
 use super::rpc::{Incoming, Peer};
 use super::{AgentEvent, Found, Start};
+use crate::attach::FilePart;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -164,7 +165,7 @@ impl Codex {
         Ok(id)
     }
 
-    pub async fn prompt(&self, model: &str, text: &str) -> Result<()> {
+    pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
         *self.turn.lock().unwrap() = TurnState::default();
         let thread = self.thread_id(model).await?;
         if self.turn.lock().unwrap().stop {
@@ -178,7 +179,7 @@ impl Codex {
                 json!({
                     "threadId": thread,
                     "model": model,
-                    "input": [{"type": "text", "text": text}],
+                    "input": input(text, files),
                 }),
             )
             .await?;
@@ -311,6 +312,15 @@ pub fn answer_request(method: &str, params: &Value) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+/// A turn's input: the text, then each image as a data URL (VEE-068).
+pub fn input(text: &str, files: &[FilePart]) -> Value {
+    let mut v = vec![json!({"type": "text", "text": text})];
+    for f in files.iter().filter(|f| f.is_image()) {
+        v.push(json!({"type": "image", "url": f.url}));
+    }
+    Value::Array(v)
 }
 
 /// Codex notifications as veeria events. `model` tracks the model in use.

@@ -127,7 +127,7 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
           <button className={role === 'fast' ? 'on' : ''} onClick={() => setRole('fast')}>Explains and grades</button>
         </div>
         <span className="muted vx-mlist-hint">
-          {role === 'strong' ? 'Plans the change and proposes each file.' : 'Answers your questions on cards and checks Coach mode. A fast model is enough.'}
+          {role === 'strong' ? 'Plans the change and proposes each file.' : 'Answers your questions on cards and grades Coach mode. Auto follows the service that writes code.'}
         </span>
       </div>
       <div className="vx-mlist-search">
@@ -135,6 +135,20 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
         <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models, or type free" spellCheck={false} />
       </div>
       <div className="vx-mlist-body" ref={listRef}>
+        {role === 'fast' && !q && (
+          <div className="vx-mgroup">
+            <button
+              className={`vx-mrow ${current === 'auto' ? 'on' : ''}`}
+              onClick={() => { void useStore.getState().setModel('fast', 'auto'); onPicked?.(); }}
+              title="Explains and grades with the service that writes code, and falls back to any other service that is signed in"
+            >
+              <span className="vx-mrow-check">{current === 'auto' && <Icon name="check" size={13} stroke={2.2} />}</span>
+              <span className="vx-mrow-name">Same service as Writes code</span>
+              <span style={{ flex: 1 }} />
+              <span className="muted vx-mrow-tag">auto</span>
+            </button>
+          </div>
+        )}
         {modelsState === 'loading' && models.length === 0 && <div className="vx-mlist-empty muted">Asking OpenCode for models…</div>}
         {modelsState === 'error' && <div className="vx-mlist-empty" style={{ color: 'var(--removed)' }}>Couldn't load models. {modelsError}</div>}
         {modelsState === 'ready' && flat.length === 0 && <div className="vx-mlist-empty muted">No model matches "{q}".</div>}
@@ -167,7 +181,7 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
             })}
           </div>
         ))}
-        {settings && current && !models.some((m) => `${m.provider}/${m.model}` === current) && modelsState === 'ready' && !q && (
+        {settings && current && current !== 'auto' && !models.some((m) => `${m.provider}/${m.model}` === current) && modelsState === 'ready' && !q && (
           <div className="vx-mlist-empty muted">Current: <span className="mono">{current}</span> (its provider isn't connected)</div>
         )}
       </div>

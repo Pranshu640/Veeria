@@ -6,6 +6,16 @@ import { pickAndImport } from '../shell/importFiles';
 import { useOnboarding, openSample } from '../onboarding/sample';
 import type { IconName } from '../shell/Icon';
 import { MD_PREFIX, isMarkdown } from '../preview/kinds';
+import { monaco } from '../editor/monaco';
+
+/** Runs a Monaco action in the editor showing the active file. */
+function editorAction(id: string) {
+  const path = '/' + useStore.getState().active;
+  const ed = monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === path);
+  if (!ed) return;
+  ed.focus();
+  void ed.getAction(id)?.run();
+}
 
 export const SHORTCUTS_TAB = 'veeria://shortcuts';
 
@@ -105,6 +115,9 @@ export const COMMANDS: Command[] = [
   { id: 'terminal.new', title: 'New terminal', category: 'Terminal', keys: ['ctrl+shift+`'], icon: 'code', when: hasProject, run: () => { st().setBottom('terminal'); window.dispatchEvent(new Event('vx-terminal-new')); } },
   { id: 'terminal.find', title: 'Find in terminal', category: 'Terminal', keys: ['mod+f'], icon: 'search', scope: 'terminal', when: () => { const s = st(); return !!s.project && s.termOpen && s.bottom === 'terminal'; }, run: () => window.dispatchEvent(new Event('vx-terminal-find')) },
   { id: 'view.markdownPreview', title: 'Open Markdown preview to the side', category: 'View', keys: ['mod+shift+v'], icon: 'learn', when: () => { const a = st().active; return !!a && (isMarkdown(a) || a.startsWith(MD_PREFIX)); }, run: () => { const a = st().active!; if (a.startsWith(MD_PREFIX)) st().open(a.slice(MD_PREFIX.length)); else st().splitRight(MD_PREFIX + a); } },
+  { id: 'editor.format', title: 'Format document', category: 'Edit', icon: 'code', hint: 'language server', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.formatDocument') },
+  { id: 'editor.outline', title: 'Go to symbol in file', category: 'Go', icon: 'code', hint: '⌘⇧O', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickOutline') },
+  { id: 'editor.quickFix', title: 'Quick fix', category: 'Edit', icon: 'code', hint: '⌘.', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickFix') },
   { id: 'view.split', title: 'Split editor right', category: 'View', keys: ['mod+\\'], icon: 'split', menu: 'view', sep: true, when: () => !!st().active, run: () => st().splitRight() },
   { id: 'view.group1', title: 'Focus first editor group', category: 'View', keys: ['mod+1'], when: () => st().groups.length > 1, run: () => st().focusGroup(0) },
   { id: 'view.group2', title: 'Focus second editor group', category: 'View', keys: ['mod+2'], when: () => st().groups.length > 1, run: () => st().focusGroup(1) },

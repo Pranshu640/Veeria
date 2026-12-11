@@ -1532,7 +1532,13 @@ impl Engine {
             }
         }
         let settings = match serde_json::from_value::<ProjectSettings>(merged) {
-            Ok(s) => s,
+            Ok(mut s) => {
+                // The old fixed default was never a choice: follow the active service.
+                if s.fast_model == veeria_protocol::LEGACY_FAST_DEFAULT || s.fast_model.is_empty() {
+                    s.fast_model = veeria_protocol::FAST_AUTO.into();
+                }
+                s
+            }
             Err(e) => {
                 tracing::warn!(
                     "project settings for {project_id} are invalid ({e}); using defaults"
@@ -2013,6 +2019,8 @@ impl Engine {
         } else {
             None
         };
+        // Attachments the CLI takes go with the message; the rest get a note (VEE-068).
+        let mut cli_files: Vec<FilePart> = vec![];
         let prompt = {
             let mut st = self.0.st.lock().unwrap();
             let t = st
@@ -2033,8 +2041,17 @@ impl Engine {
             prompt.push_str(&context_note);
             prompt.push_str(text);
             prompt.push_str(&attached.inline);
-            if cli_kind.is_some() && !attached.parts.is_empty() {
-                let names: Vec<&str> = attached.parts.iter().map(|p| p.filename.as_str()).collect();
+            let mut left: Vec<&FilePart> = vec![];
+            if cli_kind.is_some() {
+                for f in &attached.parts {
+                    match &t.cli {
+                        Some(cli) if cli.accepts(f) => cli_files.push(f.clone()),
+                        _ => left.push(f),
+                    }
+                }
+            }
+            if !left.is_empty() {
+                let names: Vec<&str> = left.iter().map(|p| p.filename.as_str()).collect();
                 prompt.push_str(&format!(
                     "\n\n[veeria] The person also attached {} that veeria cannot pass to this agent: {}.",
                     if names.len() == 1 { "a file" } else { "files" },
@@ -2068,7 +2085,7 @@ impl Engine {
                     .get(thread_id)
                     .and_then(|t| t.cli.clone())
                     .ok_or_else(|| anyhow!("the agent session ended"))?;
-                if let Err(err) = cli.prompt(&model.model, &prompt).await {
+                if let Err(err) = cli.prompt(&model.model, &prompt, &cli_files).await {
                     self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
                     return Err(err);
                 }
@@ -2989,12 +3006,19 @@ impl Engine {
             "Grade a developer's answers to comprehension questions about {about}. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
             lines.join("\n")
         );
-        let graded: Vec<AnswerFeedback> = match self
-            .oneshot(&pid, &prompt)
-            .await
-            .ok()
-            .and_then(|a| extract_json(&a))
-        {
+        let answer = match self.oneshot(&pid, &prompt).await {
+            Ok(a) => Some(a),
+            Err(e) => {
+                self.log(
+                    Some(&pid),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("grading failed: {e}"),
+                );
+                None
+            }
+        };
+        let graded: Vec<AnswerFeedback> = match answer.as_deref().and_then(extract_json) {
             Some(Value::Array(items)) => items
                 .iter()
                 .map(|i| AnswerFeedback {
@@ -3812,55 +3836,173 @@ impl Engine {
         self.restart_sidecar(project_id).await
     }
 
-    /// One question to a fast model in a fresh read-only session; falls back along the free chain.
-    async fn oneshot(&self, project_id: &str, prompt: &str) -> Result<String> {
-        let client = self.client(project_id)?;
-        let settings = self.gate(project_id)?.lock().unwrap().settings.clone();
-        let mut chain = vec![settings.fast_model.clone()];
+    /// The models to try for one question, in order (VEE-066). With
+    /// `fast_model` "auto" it follows the service that writes code: that CLI's
+    /// model on the person's plan, or OpenCode (its fast free model first when
+    /// the person codes on OpenCode's free models). OpenCode's free chain and
+    /// the fallbacks come after; other ready CLIs are tried last by `oneshot`.
+    fn ask_chain(settings: &ProjectSettings) -> Vec<String> {
+        let main = ModelRef::parse(&settings.model);
+        let mut chain: Vec<String> = vec![];
+        if settings.fast_model != veeria_protocol::FAST_AUTO && !settings.fast_model.is_empty() {
+            chain.push(settings.fast_model.clone());
+        }
+        if main.provider == "opencode" {
+            chain.push(veeria_protocol::LEGACY_FAST_DEFAULT.into());
+        }
+        chain.push(settings.model.clone());
         for m in opencode::FREE_CHAIN
             .iter()
             .rev()
             .map(|m| m.to_string())
             .chain(settings.fallback_models.iter().cloned())
         {
-            if !chain.contains(&m) {
-                chain.push(m);
-            }
+            chain.push(m);
         }
-        let configured: HashSet<String> = client
-            .providers()
-            .await
-            .ok()
-            .and_then(|v| {
-                v["providers"].as_array().map(|ps| {
+        let mut seen = HashSet::new();
+        chain.retain(|m| seen.insert(m.clone()));
+        chain
+    }
+
+    /// One question (explain, answer, grade) in a fresh read-only session on the
+    /// active service, falling back along [`Self::ask_chain`] and then to any
+    /// other agent CLI that is signed in.
+    async fn oneshot(&self, project_id: &str, prompt: &str) -> Result<String> {
+        let (settings, root) = {
+            let g = self.gate(project_id)?;
+            let g = g.lock().unwrap();
+            (g.settings.clone(), g.root.clone())
+        };
+        let mut chain = Self::ask_chain(&settings);
+        // Ready CLIs from the last check (no new check here: it can take seconds).
+        let ready: Vec<(crate::agents::Kind, Option<String>)> = {
+            let cache = self.0.probes.lock().await;
+            cache
+                .as_ref()
+                .map(|(_, ps)| {
                     ps.iter()
-                        .filter_map(|p| p["id"].as_str().map(String::from))
+                        .filter(|p| p.status.state == AgentCliState::Ready)
+                        .filter_map(|p| {
+                            crate::agents::Kind::from_provider(&p.status.id)
+                                .map(|k| (k, p.models.first().map(|m| m.0.clone())))
+                        })
                         .collect()
                 })
-            })
-            .unwrap_or_else(|| ["opencode".to_string()].into_iter().collect());
+                .unwrap_or_default()
+        };
+        // On a plan, other signed-in plans come before OpenCode's free models;
+        // on OpenCode they are the last resort.
+        let on_cli = crate::agents::Kind::from_provider(&ModelRef::parse(&settings.model).provider)
+            .is_some();
+        let mut at = if on_cli {
+            chain
+                .iter()
+                .position(|c| *c == settings.model)
+                .map_or(chain.len(), |i| i + 1)
+        } else {
+            chain.len()
+        };
+        for (k, m) in &ready {
+            if let Some(m) = m {
+                let full = format!("{}/{m}", k.id());
+                if !chain.iter().any(|c| ModelRef::parse(c).provider == k.id()) {
+                    chain.insert(at, full);
+                    at += 1;
+                }
+            }
+        }
+        let client = self.client(project_id).ok();
+        let mut configured: Option<HashSet<String>> = None;
         let mut last = anyhow!("no model available");
-        for m in chain {
-            if self.is_limited(&m) || !configured.contains(&ModelRef::parse(&m).provider) {
+        // Models that hit a limit lately go last instead of being skipped: one
+        // slow answer marks a free model for an hour, and grading should still
+        // get an answer when every free model was busy a minute ago.
+        let (fresh, busy): (Vec<String>, Vec<String>) =
+            chain.into_iter().partition(|m| !self.is_limited(m));
+        for m in fresh.into_iter().chain(busy) {
+            let r = ModelRef::parse(&m);
+            if let Some(kind) = crate::agents::Kind::from_provider(&r.provider) {
+                // A CLI that the last check found missing or signed out is skipped.
+                let known_bad = self.0.probes.lock().await.as_ref().is_some_and(|(_, ps)| {
+                    ps.iter()
+                        .any(|p| p.status.id == kind.id() && p.status.state != AgentCliState::Ready)
+                });
+                if known_bad {
+                    continue;
+                }
+                let session = new_id(crate::agents::SESSION_PREFIX.trim_end_matches('_'));
+                match crate::agents::ask_once(
+                    kind,
+                    root.clone(),
+                    &r.model,
+                    self.0.bridge.mcp_url(&session),
+                    session,
+                    prompt,
+                    Duration::from_secs(120),
+                )
+                .await
+                {
+                    Ok(t) => return Ok(t),
+                    Err(e) => {
+                        if opencode::is_limit_error(&e.to_string()) {
+                            self.mark_limited(&m, opencode::is_provider_wide_limit(&e.to_string()));
+                        }
+                        tracing::warn!("asking {m} failed: {e}");
+                        last = e;
+                    }
+                }
+                continue;
+            }
+            let Some(client) = &client else {
+                continue;
+            };
+            if configured.is_none() {
+                configured = Some(
+                    client
+                        .providers()
+                        .await
+                        .ok()
+                        .and_then(|v| {
+                            v["providers"].as_array().map(|ps| {
+                                ps.iter()
+                                    .filter_map(|p| p["id"].as_str().map(String::from))
+                                    .collect()
+                            })
+                        })
+                        .unwrap_or_else(|| ["opencode".to_string()].into_iter().collect()),
+                );
+            }
+            if !configured.as_ref().unwrap().contains(&r.provider) {
                 continue;
             }
             // A fresh session per try: a capped provider retries silently, so time-box it.
-            let session = client.create_session("veeria: explain").await?;
-            let r = tokio::time::timeout(
+            let session = match client.create_session("veeria: explain").await {
+                Ok(s) => s,
+                Err(e) => {
+                    last = e;
+                    continue;
+                }
+            };
+            let out = tokio::time::timeout(
                 Duration::from_secs(45),
-                client.prompt_sync(&session, "veeria-explain", &ModelRef::parse(&m), prompt),
+                client.prompt_sync(&session, "veeria-explain", &r, prompt),
             )
             .await;
-            match r {
+            match out {
                 Ok(Ok(t)) if !t.trim().is_empty() => return Ok(t.trim().to_string()),
-                Ok(Ok(_)) => last = anyhow!("{m} returned nothing"),
+                Ok(Ok(_)) => {
+                    tracing::warn!("asking {m}: empty answer");
+                    last = anyhow!("{m} returned nothing")
+                }
                 Ok(Err(e)) => {
                     if opencode::is_limit_error(&e.to_string()) {
                         self.mark_limited(&m, opencode::is_provider_wide_limit(&e.to_string()));
                     }
+                    tracing::warn!("asking {m} failed: {e}");
                     last = e;
                 }
                 Err(_) => {
+                    tracing::warn!("asking {m}: no answer within 45 s");
                     let _ = client.abort(&session).await;
                     self.mark_limited(&m, false);
                     last = anyhow!("{m} did not answer within 45 s");
@@ -5165,6 +5307,27 @@ pub fn extract_json(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ask_chain_follows_the_active_service() {
+        let mut s = ProjectSettings::default();
+        assert_eq!(s.fast_model, FAST_AUTO);
+        // Free OpenCode: its fast free model first, then the coding model.
+        let c = Engine::ask_chain(&s);
+        assert_eq!(c[0], LEGACY_FAST_DEFAULT);
+        assert_eq!(c[1], "opencode/big-pickle");
+        // A CLI plan: that CLI's model first, OpenCode only as a fallback.
+        s.model = "claude-code/sonnet".into();
+        let c = Engine::ask_chain(&s);
+        assert_eq!(c[0], "claude-code/sonnet");
+        assert!(c[1].starts_with("opencode/"));
+        // A chosen explain model still goes first, with no duplicates.
+        s.fast_model = "codex/gpt-6.2-mini".into();
+        s.fallback_models = vec!["claude-code/sonnet".into()];
+        let c = Engine::ask_chain(&s);
+        assert_eq!(&c[..2], ["codex/gpt-6.2-mini", "claude-code/sonnet"]);
+        assert_eq!(c.iter().filter(|m| *m == "claude-code/sonnet").count(), 1);
+    }
 
     #[test]
     fn import_copies_from_outside_without_replacing() {

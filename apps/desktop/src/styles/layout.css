@@ -737,3 +737,7 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-crash-note { position: fixed; right: 16px; bottom: 40px; z-index: 65; display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); }
 .vx-crashed { max-width: 560px; margin: 15vh auto; padding: 0 24px; display: flex; flex-direction: column; gap: 12px; }
 .vx-crashed pre { padding: 10px; background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-2); white-space: pre-wrap; font-size: 12px; }
+.vx-crumbs-sym { color: var(--text-2); }
+.vx-ctx-chip { cursor: pointer; padding: 0 6px; color: var(--text-2); font: inherit; font-size: 11.5px; }
+.vx-ctx-chip:hover { color: var(--text); }
+.vx-ctx-chip.off { background: none; border-style: dashed; color: var(--text-4); text-decoration: line-through; }
