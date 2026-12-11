@@ -258,10 +258,8 @@ async fn main() -> anyhow::Result<()> {
                     .last()
                     .unwrap_or("")
             ),
-            ServerEvent::PlanUpdated { plan } => {
-                if plan.status == PlanStatus::Done {
-                    plan_done = true;
-                }
+            ServerEvent::PlanUpdated { plan } if plan.status == PlanStatus::Done => {
+                plan_done = true;
             }
             ServerEvent::QuestionsAsked { set } => {
                 println!("QUESTIONS (required={}):", set.required);
