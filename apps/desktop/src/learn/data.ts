@@ -38,9 +38,9 @@ export async function loadGraph(folder: string | null = null) {
   useLearn.setState({ graphLoading: true, error: null });
   try {
     const graph = (await call('module_graph', { projectId: p.id, folder })) as ModuleGraph;
-    if (n === graphSeq) useLearn.setState({ graph, graphLoading: false });
+    if (n === graphSeq && useStore.getState().project?.id === p.id) useLearn.setState({ graph, graphLoading: false });
   } catch (err) {
-    if (n === graphSeq) useLearn.setState({ graphLoading: false, error: String(err).replace(/^Error: /, '') });
+    if (n === graphSeq && useStore.getState().project?.id === p.id) useLearn.setState({ graphLoading: false, error: String(err).replace(/^Error: /, '') });
   }
 }
 
@@ -52,7 +52,7 @@ export function ownOf(own: ProjectOwnership | null, file: string): { level: OwnL
 
 /**
  * Keeps ownership fresh: on project open, and a moment after anything that can change it
- * (a decided hunk, an applied step, graded questions).
+ * (a decided hunk, an applied step, graded questions, a file created or deleted).
  */
 export function wireLearn() {
   let prev = useStore.getState();
@@ -61,9 +61,10 @@ export function wireLearn() {
   if (prev.project) void refreshOwnership();
   useStore.subscribe((s) => {
     if (s.project?.id !== prev.project?.id) {
-      useLearn.setState({ own: null, graph: null, error: null });
+      graphSeq++; // a map still loading for the old project must not land
+      useLearn.setState({ own: null, graph: null, graphLoading: false, error: null });
       if (s.project) void refreshOwnership();
-    } else if (s.hunks !== prev.hunks || s.plan !== prev.plan || s.feed !== prev.feed) soon();
+    } else if (s.hunks !== prev.hunks || s.plan !== prev.plan || s.feed !== prev.feed || s.tree !== prev.tree) soon();
     prev = s;
   });
 }
