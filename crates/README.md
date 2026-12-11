@@ -200,8 +200,11 @@ turns a real break into a fix step.
 
 ## Models
 
-Zero setup: OpenCode's free models (`opencode/big-pickle` plans and proposes,
-`opencode/deepseek-v4.1-flash-free` explains and grades). On a rate limit or an
+Zero setup: OpenCode's free models (`opencode/big-pickle` plans and proposes).
+Explaining and grading (`fastModel`, default `"auto"`) follow the service that
+writes code: on OpenCode's free models `opencode/deepseek-v4.1-flash-free` goes
+first, on an agent CLI that CLI answers, then other signed-in CLIs, then the
+free chain (VEE-066). On a rate limit or an
 unavailable model the thread continues on the next free model in a fresh
 OpenCode session (context rebuilt from veeria.db) and emits `provider.limited`.
 `models_set_key` saves OpenRouter or Groq keys in the OS keychain (VEE-034:
