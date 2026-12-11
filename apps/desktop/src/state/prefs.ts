@@ -10,6 +10,8 @@ export interface Prefs {
   themeMode: 'light' | 'dark' | 'system';
   editorFontSize: number;
   wordWrap: boolean;
+  /** Format JS/TS and Python files with their language server when saving. */
+  formatOnSave: boolean;
   minimap: boolean;
   terminalFontSize: number;
   /** Shell for new terminals; empty means the login shell ($SHELL). */
@@ -31,6 +33,7 @@ export const DEFAULT_PREFS: Prefs = {
   themeMode: 'light',
   editorFontSize: 13,
   wordWrap: false,
+  formatOnSave: false,
   minimap: false,
   terminalFontSize: 12.5,
   terminalShell: '',

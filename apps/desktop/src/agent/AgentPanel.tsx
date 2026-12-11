@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
-import { useStore, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
+import { useStore, isViewTab, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
 import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
 import { isSample } from '../onboarding/sample';
+import { useEditorFocus, contextLabel } from '../editor/context';
 import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
@@ -528,6 +529,10 @@ function Composer() {
     el.style.height = Math.min(160, el.scrollHeight) + 'px';
   }, [text]);
   const atts = useStore((s) => s.attachments);
+  const active = useStore((s) => s.active);
+  const sendCtx = useStore((s) => s.sendEditorContext);
+  const focus = useEditorFocus();
+  const ctxLabel = active && !isViewTab(active) ? (focus.path === active ? contextLabel(active, focus.start, focus.end, focus.selected) : active.split('/').pop()!) : null;
   // "Answers required": the core refuses new work until the open set is answered.
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
   const picker = useRef<HTMLInputElement>(null);
@@ -546,8 +551,19 @@ function Composer() {
         </div>
       )}
       <div className="vx-composer-box">
-        {atts.length > 0 && (
+        {(atts.length > 0 || ctxLabel) && (
           <div className="vx-attach">
+            {ctxLabel && (
+              <button
+                className={`vx-attach-chip vx-ctx-chip ${sendCtx ? '' : 'off'}`}
+                data-testid="editor-context-chip"
+                aria-pressed={sendCtx}
+                title={sendCtx ? 'veeria sees this file, your selection and your open tabs. Click to leave them out of this message.' : 'Left out of this message. Click to include the editor context.'}
+                onClick={() => useStore.setState((s) => ({ sendEditorContext: !s.sendEditorContext }))}
+              >
+                <Icon name="target" size={11} /> {ctxLabel}
+              </button>
+            )}
             {atts.map((a) => (
               <span key={a.id} className="vx-attach-chip" title={a.path ?? a.text.slice(-600)}>
                 <Icon name={a.path ? (isImageName(a.label) ? 'file-image' : 'file-text') : 'code'} size={11} /> {a.label}

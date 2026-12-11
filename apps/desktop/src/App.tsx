@@ -22,6 +22,7 @@ import { Welcome } from './shell/Welcome';
 import { TerminalPanel } from './terminal/Terminal';
 import { usePrefs } from './state/prefs';
 import { Onboarding } from './onboarding/Onboarding';
+import { useTrail } from './editor/lsp';
 import { useOnboarding } from './onboarding/sample';
 
 export function App() {
@@ -116,13 +117,15 @@ function EditorHeader({ g }: { g: number }) {
   const total = useStore((s) => s.plan?.steps.length ?? 0);
   const conflict = useStore((s) => (active ? s.conflicts[active] : undefined));
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
+  const trailState = useTrail();
   if (!active || isViewTab(active)) return null;
   if (conflict != null) return <ConflictBar path={active} />;
   const crumbs = active.split('/');
+  const trail = trailState.path === active ? trailState.trail : [];
   const here = step && step.file === active;
   return (
     <div className={`vx-crumbs ${here ? 'step' : ''}`}>
-      <span className="muted vx-crumbs-path">{crumbs.join(' › ')}</span>
+      <span className="muted vx-crumbs-path">{crumbs.join(' › ')}{trail.length ? <span className="vx-crumbs-sym" data-testid="crumbs-symbols">{' › ' + trail.join(' › ')}</span> : null}</span>
       <span style={{ flex: 1 }} />
       {isMarkdown(active) && !here && (
         <button className="btn ghost sm" title="Open preview to the side (⌘⇧V)" onClick={() => useStore.getState().splitRight(MD_PREFIX + active)}>
