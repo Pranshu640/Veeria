@@ -455,7 +455,6 @@ impl Gate {
             return refuse("the proposal does not change the file");
         }
         let raw = hunks::compute(&before, &after);
-        let indent_matters = graph::lang::Lang::from_path(&file) == Some(graph::lang::Lang::Python);
         let before_syms = graph::parse(&file, &before).unwrap_or_default();
         let after_syms = graph::parse(&file, &after).unwrap_or_default();
         let raw = split_by_symbol(raw, &after_syms);
@@ -478,7 +477,7 @@ impl Gate {
         for rh in raw {
             let symbol = symbol_for(&rh, &before_syms, &after_syms);
             let ann = match_annotation(&args.changes, &symbol);
-            let mech = hunks::mechanical_reason(&rh, &before, &after, indent_matters);
+            let mech = hunks::mechanical_reason(&rh, &before, &file);
             let removes: Vec<String> = removed_called
                 .iter()
                 .filter(|q| {
