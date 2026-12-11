@@ -240,6 +240,80 @@ pub fn instructions(agent_md: &str) -> String {
         + "\n\n# veeria's tools\n\nveeria's tools (veeria_clarify, veeria_plan, veeria_propose, veeria_questions,\nveeria_run) come from the MCP server named veeria. Their calls can take a long\ntime because they wait for the person: that is expected, keep waiting.\n"
 }
 
+/// What a one-question session is told (explanations, answers and grading).
+pub const ASK_INSTRUCTIONS: &str = "You are veeria's helper. You get one question about code \
+and answer it in plain text. Do not change any file, do not run commands and do not call \
+veeria's tools: the answer you write is all that is used.";
+
+/// Asks a CLI one question in a fresh session and returns its last message
+/// (VEE-066): explanations, card answers and Coach grading on the person's own
+/// plan. The session is closed afterwards.
+pub async fn ask_once(
+    kind: Kind,
+    cwd: PathBuf,
+    model: &str,
+    mcp_url: String,
+    session: String,
+    prompt: &str,
+    limit: Duration,
+) -> Result<String> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let s = Session::start(
+        kind,
+        Start {
+            session,
+            cwd,
+            model: model.to_string(),
+            instructions: ASK_INSTRUCTIONS.to_string(),
+            mcp_url,
+            events: tx,
+        },
+    )
+    .await?;
+    s.prompt(model, prompt).await?;
+    let collect = async {
+        // Text per message; the last message with text is the answer.
+        let mut order: Vec<String> = vec![];
+        let mut texts: std::collections::HashMap<String, String> = Default::default();
+        let mut error = None;
+        while let Some((_, ev)) = rx.recv().await {
+            match ev {
+                AgentEvent::Delta { message_id, text } => {
+                    if !texts.contains_key(&message_id) {
+                        order.push(message_id.clone());
+                    }
+                    texts.entry(message_id).or_default().push_str(&text);
+                }
+                AgentEvent::Error(e) => error = Some(e),
+                AgentEvent::Idle | AgentEvent::Closed => break,
+                _ => {}
+            }
+        }
+        let answer = order
+            .iter()
+            .rev()
+            .filter_map(|m| texts.get(m))
+            .map(|t| t.trim())
+            .find(|t| !t.is_empty())
+            .map(String::from);
+        match (answer, error) {
+            (Some(a), _) => Ok(a),
+            (None, Some(e)) => Err(anyhow::anyhow!(e)),
+            (None, None) => Err(anyhow::anyhow!("{} returned nothing", kind.name())),
+        }
+    };
+    let out = tokio::time::timeout(limit, collect).await;
+    s.abort().await;
+    match out {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::anyhow!(
+            "{} did not answer within {} s",
+            kind.name(),
+            limit.as_secs()
+        )),
+    }
+}
+
 // ---------------------------------------------------------------- finding the CLIs
 
 /// The PATH to search and to give the CLIs. A macOS app started from the Dock
