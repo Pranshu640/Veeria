@@ -10,19 +10,20 @@ const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FAIL', label); if (!ok
 await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/'); await page.waitForTimeout(2000);
 await page.evaluate(() => window.__store.getState().setPanel('learn'));
 await page.waitForTimeout(1000);
-check('starts at 0%', (await page.locator('.vx-learn-meter').innerText()).includes('0%'));
+const meterScore = async () => Number((await page.locator('.vx-learn-meter-top .mono').innerText()).replace('%', '').trim());
+check('starts at 0%', (await meterScore()) === 0);
 await page.getByText('Add login with email and password').click();
 await page.getByText('Answer and plan').click({ timeout: 15000 });
 await page.getByText('Approve plan').click({ timeout: 15000 });
-await page.waitForTimeout(4000);
+// Wait for the first step's hunks before deciding them.
+await page.waitForFunction(() => Object.keys(window.__store.getState().hunks).length > 0, null, { timeout: 15000 });
 await page.evaluate(() => { const s = window.__store.getState(); for (const h of Object.values(s.hunks)) s.decide(h.id, 'accepted'); });
-await page.waitForTimeout(2000);
 await page.evaluate(() => window.__store.getState().setPanel('learn'));
-await page.waitForTimeout(500);
 const row = page.locator('.vx-learn-row', { hasText: 'user.ts' });
+await row.filter({ hasText: 'reviewed' }).waitFor({ timeout: 10000 }).catch(() => {});
 check('reviewed file listed', await row.isVisible());
 check('reviewed level shown', (await row.innerText()).includes('reviewed'));
-check('meter moved', !(await page.locator('.vx-learn-meter').innerText()).includes(' 0%'));
+check('meter moved', (await meterScore()) > 0);
 await page.getByText('Open the code map').click();
 await page.waitForSelector('.vx-node', { timeout: 10000 });
 check('map has files', (await page.locator('.vx-node').count()) > 3);
