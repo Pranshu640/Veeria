@@ -23,3 +23,4 @@ tauri-plugin-veeria = { path = "../../../crates/tauri-plugin-veeria" }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 portable-pty = "0.9"
+ignore = "0.4"

@@ -21,7 +21,7 @@ export type FeedItem =
   | { kind: 'tour'; id: string; walk: Walkthrough }
   /** A command the agent asked to run (VEE-032); `out` is the live output, newest last. */
   | { kind: 'command'; id: string; run: CommandRun; out: string }
-  | { kind: 'questions'; id: string; set: QuestionSet; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
+  | { kind: 'questions'; id: string; set: QuestionSet & { walkthroughId?: string }; answers?: Record<string, string>; feedback?: AnswerFeedback[]; cleared?: boolean; grading?: boolean; skipped?: boolean; error?: string };
 
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
@@ -66,6 +66,10 @@ export interface State {
   tree: string[];
   /** Every folder, so empty ones show in the explorer. */
   dirs: string[];
+  /** Files and folders .gitignore excludes: greyed in the explorer, left out of quick open. */
+  ignored: Set<string>;
+  /** The project has more files than the index lists. */
+  treeTruncated: boolean;
   tabs: string[];
   active: string | null;
   /** The tab a single click in the explorer opened; the next single click replaces it. */
@@ -111,6 +115,8 @@ export interface State {
 
   openProject(rootPath: string): Promise<void>;
   loadTree(): Promise<void>;
+  /** Lists an ignored folder that the index left closed, when the person opens it. */
+  loadDir(path: string): Promise<void>;
   setTheme(t: 'light' | 'dark'): void;
   setPanel(p: Panel): void;
   open(path: string, line?: number, preview?: boolean): void;
@@ -134,6 +140,8 @@ export interface State {
   /** Duplicates a file on disk (fs_copy) and opens the copy. */
   copyPath(from: string, to: string): Promise<void>;
   deletePath(path: string): Promise<void>;
+  /** Drops paths (and anything under them) that are gone from disk: buffers, tabs and the tree. */
+  forgetPaths(paths: string[]): void;
   /** Re-read open files from disk: reload clean ones, flag edited ones. */
   checkDisk(paths?: string[]): Promise<void>;
   resolveConflict(path: string, keep: 'disk' | 'mine'): void;
@@ -170,6 +178,10 @@ export interface State {
   playWalkthrough(walk: Walkthrough, index?: number): void;
   tourGo(index: number): void;
   endTour(): void;
+  /** Walkthrough id whose end-of-tour questions are being written. */
+  quizzing: string | null;
+  /** Ends the tour and asks the core for a few questions about it (VEE-029 T5). */
+  quizTour(walkId: string): Promise<void>;
   answerClarify(feedId: string, answers: Record<string, string>): void;
   answerQuestions(setId: string, answers: Record<string, string>): void;
   skipQuestions(setId: string): void;
@@ -291,6 +303,8 @@ export const useStore = create<State>((set, get) => ({
   attachments: [],
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
+  ignored: new Set<string>(),
+  treeTruncated: false,
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
   active: isDemo ? 'src/routes/tasks.ts' : null,
   preview: null,
@@ -319,6 +333,7 @@ export const useStore = create<State>((set, get) => ({
   threadOrigin: 'new',
   loadingThread: false,
   tour: null,
+  quizzing: null,
   usage: { provider: 'opencode', model: 'big-pickle', free: true, privacy: 'private', requestsToday: 0 },
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
@@ -361,6 +376,22 @@ export const useStore = create<State>((set, get) => ({
     const project = get().project;
     if (!project || !get().core) return;
     const root = project.rootPath.replace(/\/+$/, '');
+    // One gitignore-aware walk in the desktop shell (VEE-043).
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const ix = await invoke<{ files: string[]; dirs: string[]; ignored: string[]; truncated: boolean }>('files_index', { root });
+      if (get().project?.id !== project.id) return;
+      // Ignored folders opened earlier keep their listing.
+      const under = (p: string) => ix.ignored.some((i) => p.startsWith(i + '/'));
+      const prev = get();
+      const keepFiles = prev.tree.filter((f) => prev.ignored.has(f) && under(f));
+      const open = prev.dirs.filter((d) => prev.ignored.has(d) && under(d));
+      const ignored = new Set([...ix.ignored, ...open, ...keepFiles]);
+      set({ tree: [...ix.files, ...keepFiles], dirs: [...ix.dirs, ...open], ignored, treeTruncated: ix.truncated });
+      return;
+    } catch {
+      // Older shell or the plain browser: walk with fs_list below.
+    }
     const out: string[] = [];
     const dirs: string[] = [];
     const walk = async (dir: string, depth: number) => {
@@ -374,6 +405,22 @@ export const useStore = create<State>((set, get) => ({
     };
     await walk(root, 0);
     set({ tree: out, dirs });
+  },
+  async loadDir(path) {
+    const project = get().project;
+    if (!project || !get().core) return;
+    const root = project.rootPath.replace(/\/+$/, '');
+    const entries = ((await call('fs_list', { path: `${root}/${path}` })) as { name: string; path: string; dir: boolean }[]) ?? [];
+    const kids = entries.map((e) => ({ rel: `${path}/${e.name}`, dir: e.dir }));
+    set((s) => {
+      const ignored = new Set(s.ignored);
+      kids.forEach((k) => ignored.add(k.rel));
+      return {
+        tree: [...new Set([...s.tree, ...kids.filter((k) => !k.dir).map((k) => k.rel)])],
+        dirs: [...new Set([...s.dirs, ...kids.filter((k) => k.dir).map((k) => k.rel)])],
+        ignored,
+      };
+    });
   },
   async createPath(path, dir) {
     const { core } = get();
@@ -433,7 +480,10 @@ export const useStore = create<State>((set, get) => ({
   },
   async deletePath(path) {
     await call('fs_delete', { path });
-    const gone = (p: string) => p === path || p.startsWith(path + '/');
+    get().forgetPaths([path]);
+  },
+  forgetPaths(paths) {
+    const gone = (p: string) => paths.some((path) => p === path || p.startsWith(path + '/'));
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
@@ -706,6 +756,26 @@ export const useStore = create<State>((set, get) => ({
   },
   endTour() {
     set({ tour: null });
+  },
+  async quizTour(walkId) {
+    const p = get().project;
+    if (!p || get().quizzing) return;
+    set({ tour: null, quizzing: walkId });
+    try {
+      let threadId = get().threadId;
+      if (!threadId) {
+        threadId = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        set({ threadId, threadOrigin: 'new' });
+      }
+      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet & { walkthroughId?: string };
+      // questions.asked usually lands first; this covers a core that only returns the set.
+      set((s) => (s.feed.some((f) => f.kind === 'questions' && f.set.id === qs.id) ? {} : { feed: [...s.feed, { kind: 'questions', id: nid('q'), set: { walkthroughId: walkId, ...qs } }] }));
+    } catch (err) {
+      const old = /not found|unknown|command/i.test(String(err));
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: old ? 'This version of veeria can\'t write questions about a walkthrough yet.' : `Couldn't write questions about that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
+    } finally {
+      set({ quizzing: null });
+    }
   },
   async newThread() {
     const p = get().project;

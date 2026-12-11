@@ -412,7 +412,13 @@
 .vx-scm-dir { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .vx-scm-letter { width: 12px; text-align: center; font-size: 11px; flex-shrink: 0; }
 .vx-scm-act { opacity: 0; }
-.vx-scm-row:hover .vx-scm-act { opacity: 1; }
+.vx-scm-row:hover .vx-scm-act, .vx-scm-act:focus-visible { opacity: 1; }
+.vx-scm-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 8px 6px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font-size: 12px; line-height: 1.4; }
+.vx-scm-confirm > span:first-child { flex-basis: 100%; }
+.vx-scm-sync { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 4px 10px 6px; font-size: 11.5px; min-width: 0; }
+.vx-scm-sync .mono { font-size: 11px; min-width: 0; flex-shrink: 1; }
+.vx-scm-sync-state { color: var(--text-2); white-space: nowrap; margin-right: auto; }
+.vx-scm-sync .btn { height: 20px; padding: 0 6px; font-size: 11px; }
 .vx-scm-deleted { text-decoration: line-through; }
 .vx-scm-log { display: flex; align-items: baseline; gap: 8px; padding: 3px 10px; font-size: 12px; }
 .vx-scm-log .mono { font-size: 11px; flex-shrink: 0; }
@@ -429,6 +435,9 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-tree:focus { outline: none; }
 .vx-tree-row.sel { background: var(--raised); color: var(--text); }
 .vx-tree:focus-within .vx-tree-row.sel { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.vx-tree-row.ignored { color: var(--text-3); }
+.vx-tree-row.ignored svg { opacity: 0.7; }
+.vx-tree-note { padding: 8px 12px; font-size: 11.5px; line-height: 1.4; }
 .vx-tree-drop, .vx-tree.drop { background: color-mix(in srgb, var(--lamp) 12%, transparent); border-radius: var(--r-2); }
 .vx-palette-modes { display: flex; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .vx-palette-modes button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--text-3); cursor: pointer; padding: 2px 6px; border-radius: var(--r-1, 3px); }
@@ -665,3 +674,16 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-cmd-out { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; background: var(--chrome); color: var(--text-2); border: 1px solid var(--line); border-radius: var(--r-2); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
 .vx-tablist { display: contents; }
 .vx-palette-row.on kbd { color: var(--text-2); }
+
+/* Monaco's context menu lives in a shadow root attached outside the editor, where the theme's
+   --vscode-* colours don't reach, so it rendered with no background. Give it the same tones. */
+.shadow-root-host {
+  --vscode-menu-background: var(--card);
+  --vscode-menu-foreground: var(--text);
+  --vscode-menu-border: var(--line-strong);
+  --vscode-menu-selectionBackground: var(--line);
+  --vscode-menu-selectionForeground: var(--text);
+  --vscode-menu-selectionBorder: transparent;
+  --vscode-menu-separatorBackground: var(--line);
+  --vscode-widget-shadow: rgb(0 0 0 / 0.16);
+}
