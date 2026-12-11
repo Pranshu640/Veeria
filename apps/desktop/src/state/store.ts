@@ -63,6 +63,10 @@ export interface State {
   tree: string[];
   /** Every folder, so empty ones show in the explorer. */
   dirs: string[];
+  /** Files and folders .gitignore excludes: greyed in the explorer, left out of quick open. */
+  ignored: Set<string>;
+  /** The project has more files than the index lists. */
+  treeTruncated: boolean;
   tabs: string[];
   active: string | null;
   /** The tab a single click in the explorer opened; the next single click replaces it. */
@@ -108,6 +112,8 @@ export interface State {
 
   openProject(rootPath: string): Promise<void>;
   loadTree(): Promise<void>;
+  /** Lists an ignored folder that the index left closed, when the person opens it. */
+  loadDir(path: string): Promise<void>;
   setTheme(t: 'light' | 'dark'): void;
   setPanel(p: Panel): void;
   open(path: string, line?: number, preview?: boolean): void;
@@ -269,6 +275,8 @@ export const useStore = create<State>((set, get) => ({
   attachments: [],
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
+  ignored: new Set<string>(),
+  treeTruncated: false,
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
   active: isDemo ? 'src/routes/tasks.ts' : null,
   preview: null,
@@ -340,6 +348,22 @@ export const useStore = create<State>((set, get) => ({
     const project = get().project;
     if (!project || !get().core) return;
     const root = project.rootPath.replace(/\/+$/, '');
+    // One gitignore-aware walk in the desktop shell (VEE-043).
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const ix = await invoke<{ files: string[]; dirs: string[]; ignored: string[]; truncated: boolean }>('files_index', { root });
+      if (get().project?.id !== project.id) return;
+      // Ignored folders opened earlier keep their listing.
+      const under = (p: string) => ix.ignored.some((i) => p.startsWith(i + '/'));
+      const prev = get();
+      const keepFiles = prev.tree.filter((f) => prev.ignored.has(f) && under(f));
+      const open = prev.dirs.filter((d) => prev.ignored.has(d) && under(d));
+      const ignored = new Set([...ix.ignored, ...open, ...keepFiles]);
+      set({ tree: [...ix.files, ...keepFiles], dirs: [...ix.dirs, ...open], ignored, treeTruncated: ix.truncated });
+      return;
+    } catch {
+      // Older shell or the plain browser: walk with fs_list below.
+    }
     const out: string[] = [];
     const dirs: string[] = [];
     const walk = async (dir: string, depth: number) => {
@@ -353,6 +377,22 @@ export const useStore = create<State>((set, get) => ({
     };
     await walk(root, 0);
     set({ tree: out, dirs });
+  },
+  async loadDir(path) {
+    const project = get().project;
+    if (!project || !get().core) return;
+    const root = project.rootPath.replace(/\/+$/, '');
+    const entries = ((await call('fs_list', { path: `${root}/${path}` })) as { name: string; path: string; dir: boolean }[]) ?? [];
+    const kids = entries.map((e) => ({ rel: `${path}/${e.name}`, dir: e.dir }));
+    set((s) => {
+      const ignored = new Set(s.ignored);
+      kids.forEach((k) => ignored.add(k.rel));
+      return {
+        tree: [...new Set([...s.tree, ...kids.filter((k) => !k.dir).map((k) => k.rel)])],
+        dirs: [...new Set([...s.dirs, ...kids.filter((k) => k.dir).map((k) => k.rel)])],
+        ignored,
+      };
+    });
   },
   async createPath(path, dir) {
     const { core } = get();
