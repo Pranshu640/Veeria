@@ -724,21 +724,40 @@ impl Engine {
 
     /// How well you know this project, scored from veeria.db.
     pub fn ownership_get(&self, project_id: &str) -> Result<ProjectOwnership> {
-        let rows = self.0.store.learning(project_id)?;
         let g = self.gate(project_id)?;
         let mut gg = g.lock().unwrap();
+        let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
         Ok(crate::learn::ownership(project_id, &rows, &gg.index))
     }
 
     /// File-level code map from the call graph, with your ownership score per file.
     pub fn module_graph(&self, project_id: &str, folder: Option<&str>) -> Result<ModuleGraph> {
-        let rows = self.0.store.learning(project_id)?;
         let g = self.gate(project_id)?;
         let mut gg = g.lock().unwrap();
+        let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
         let own = crate::learn::ownership(project_id, &rows, &gg.index);
         Ok(crate::learn::module_graph(&gg.index, &own, folder))
+    }
+
+    /// Learning rows that include every decision the gate holds. Plan snapshots are
+    /// saved from a spawned task after each event, so the store can lag a decision
+    /// by a moment: overlay the gate's live plans (read with the gate locked) on it.
+    fn learning_now(&self, project_id: &str, gate: &Gate) -> Result<crate::store::LearningRows> {
+        let mut rows = self.0.store.learning(project_id)?;
+        for plan_id in gate.plan_ids() {
+            let Some((plan, props)) = gate.snapshot(&plan_id) else {
+                continue;
+            };
+            match rows.plans.iter_mut().find(|(p, _)| p.id == plan_id) {
+                Some(row) => row.0 = plan,
+                None => rows.plans.push((plan, now_ms())),
+            }
+            rows.proposals.retain(|p| p.step.plan_id != plan_id);
+            rows.proposals.extend(props);
+        }
+        Ok(rows)
     }
 
     /// Output panel history, oldest first; all projects when none is named.

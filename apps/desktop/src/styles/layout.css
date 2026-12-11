@@ -195,6 +195,7 @@
 .vx-edge.new { stroke: var(--text-2); }
 .vx-edge.removed { stroke: var(--removed); stroke-dasharray: 5 4; }
 .vx-edge.maybe { stroke: var(--text-3); stroke-dasharray: 2 4; }
+.vx-edge.guess { stroke-dasharray: 3 3; }
 .vx-edge.hot { stroke: var(--text); stroke-width: 2; }
 .vx-arrow.existing { fill: var(--text-4); }
 .vx-arrow.new { fill: var(--text-2); }

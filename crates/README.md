@@ -109,7 +109,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | usage_summary | days? (30) | UsageDay[] |
 | walkthrough_create | projectId, entry (function/route name, node id or file), title? | Walkthrough (stops in call order; notes follow in `walkthrough.updated`) |
 | walkthrough_list / walkthrough_get | projectId / walkthroughId | Walkthrough[] (newest first) / Walkthrough |
-| walkthrough_quiz | walkthroughId, threadId | QuestionSet (2 or 3 questions with walkthroughId set, also sent as `questions.asked`; answer with questions_answer) |
+| walkthrough_quiz | walkthroughId, threadId | QuestionSet (1 to 3 questions with walkthroughId set, also sent as `questions.asked`; answer with questions_answer) |
 | ownership_get | projectId | ProjectOwnership (score 0 to 100 per touched file and for the project, from decided hunks, applied Coach steps and cleared questions in veeria.db) |
 | module_graph | projectId, folder? | ModuleGraph (files with ownership score, cross-file call edges; at most 400 files, `truncated` when cut) |
 | log_recent | projectId? | LogLine[] (last 1000 Output panel lines, oldest first) |

@@ -149,6 +149,11 @@ impl Gate {
         }
     }
 
+    /// Ids of every plan the gate holds.
+    pub fn plan_ids(&self) -> Vec<Id> {
+        self.plans.keys().cloned().collect()
+    }
+
     /// The plan and its proposals, for saving to the store.
     pub fn snapshot(&self, plan_id: &str) -> Option<(Plan, Vec<crate::store::StoredProposal>)> {
         let plan = self.plans.get(plan_id)?.clone();
