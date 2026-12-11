@@ -1,5 +1,5 @@
 .lumi {
-  --cat: 76px;
+  --cat: 80px;
   display: block;
   width: var(--cat);
   height: calc(var(--cat) * 0.875);
@@ -27,26 +27,14 @@
   height: 100%;
   filter: drop-shadow(0 1px 0 #ffdbb36b);
 }
-.cat .tail {
-  transform-origin: 55% 85%;
-  animation: swish 3.8s steps(5) infinite;
+.kitten .cat {
+  object-fit: contain;
+  object-position: center bottom;
+  transform-origin: center bottom;
+  transition: transform 0.25s ease;
 }
-.cat .head {
-  transform-origin: 34% 54%;
-  transition: transform 0.25s steps(3);
-}
-.cat .eyes {
-  animation: wink 5.5s steps(1) infinite;
-}
-.cat .blink,
-.cat .heart {
-  opacity: 0;
-}
-.kitten:is(:hover, :focus-visible) .head {
-  transform: translateY(-1px) rotate(-7deg);
-}
-.petted .cat .heart {
-  animation: love 1.4s steps(8) both;
+.kitten:is(:hover, :focus-visible) .cat {
+  transform: translateY(-4px) rotate(4deg);
 }
 .petted .cat,
 .play.petted .cat {
@@ -66,19 +54,6 @@
 .nap:not(.petted) .cat {
   transform: translateY(2%) scaleY(0.73);
   transform-origin: bottom;
-}
-.nap:not(.petted) .head {
-  transform: translate(-1px, 5px) rotate(-9deg);
-}
-.nap:not(.petted) .tail {
-  animation: none;
-  transform: rotate(53deg);
-}
-.nap:not(.petted) .eyes {
-  display: none;
-}
-.nap:not(.petted) .blink {
-  opacity: 1;
 }
 .zzz {
   position: absolute;
@@ -163,7 +138,7 @@
   position: absolute;
   left: 4%;
   bottom: calc(100% - 4px);
-  --cat: 66px;
+  --cat: 72px;
 }
 .look .prints {
   right: auto;
@@ -193,7 +168,7 @@
   transform: scaleX(-1) rotate(-6deg);
 }
 .lumi.walk .kitten {
-  animation: prowl 9s steps(32) infinite alternate;
+  animation: prowl 9s steps(32) 2 alternate;
 }
 .lumi.walk:hover .kitten,
 .lumi.walk.petted .kitten,
@@ -217,20 +192,6 @@
     scale: -1 1;
   }
 }
-@keyframes love {
-  0% {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  30%,
-  72% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
 @keyframes hop {
   35% {
     transform: translateY(-9px) rotate(4deg);
@@ -240,32 +201,6 @@
   }
   85% {
     transform: translateY(-2px);
-  }
-}
-@keyframes swish {
-  0%,
-  55%,
-  100% {
-    transform: rotate(-7deg);
-  }
-  35%,
-  70% {
-    transform: rotate(13deg);
-  }
-}
-@keyframes wink {
-  0%,
-  46%,
-  49%,
-  100% {
-    transform: translateY(0);
-  }
-  20%,
-  30% {
-    transform: translate(1px, 1px);
-  }
-  47% {
-    transform: scaleY(0);
   }
 }
 @keyframes drift {
@@ -345,20 +280,4 @@
     transform: rotate(300deg);
     opacity: 0.6;
   }
-}
-.peek:not(.petted) .body,
-.peek:not(.petted) .tail {
-  opacity: 0;
-}
-.peek:not(.petted) .head {
-  transform: translateY(9px);
-}
-.peek:not(.petted) .kitten:hover .head {
-  transform: translateY(5px) rotate(5deg);
-}
-.look .head {
-  transition: transform 0.5s steps(4);
-}
-[data-night] .look .head {
-  transform: rotate(-9deg) translateY(1px);
 }

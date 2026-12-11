@@ -1,130 +1,77 @@
 "use client";
-import Image from "next/image";
+
 import { useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
 import { Lumi } from "./lumi";
 
-const steps = [
+const stops = [
   {
-    title: "Someone clicks Sign in",
-    body: "Start at the form a customer sees. Follow its request to find out which parts of the app need to work together.",
-    x: 34,
-    y: 9,
-    w: 32,
-    h: 11,
+    title: "Sign-in form",
+    tag: "New",
+    detail:
+      "A customer enters their email and password. Follow the request through the app to see what this change affects.",
   },
   {
-    title: "The request reaches the server",
-    body: "The new sign-in route connects the form to the server. A small edit here can break the journey even if the form looks perfect.",
-    x: 34,
-    y: 41,
-    w: 32,
-    h: 11,
+    title: "Login route",
+    tag: "New",
+    detail:
+      "The form reaches the server through the new login route. This is where to look if the form submits but nothing happens.",
   },
   {
-    title: "The password gets checked",
-    body: "The sign-in handler asks a separate service to check the password. That’s where to look if a correct password keeps failing.",
-    x: 43,
-    y: 86,
-    w: 29,
-    h: 11,
+    title: "Password check",
+    tag: "Changed",
+    detail:
+      "The server checks the password and decides whether sign-in is allowed. This is the place to verify how failed sign-ins are handled.",
   },
   {
-    title: "A session starts",
-    body: "Sign-up and sign-in both create sessions. Now you know to test both paths before changing how long someone stays signed in.",
-    x: 6,
-    y: 86,
-    w: 29,
-    h: 11,
+    title: "Start a session",
+    tag: "Shared",
+    detail:
+      "Sign-up uses the same session code. Before changing how long people stay signed in, test both paths.",
   },
-];
+] as const;
+
 export function Flow() {
-  const [index, set] = useState(0);
-  const reduced = useReducedMotion();
-  const step = steps[index];
+  const [active, setActive] = useState(0);
   return (
     <section id="flow" className="flow-band">
       <div className="wrap split">
         <div className="copy">
-          <div className="eyebrow">Flow · Taskly</div>
+          <div className="eyebrow">Flow</div>
           <h2>
-            One button. <br />
-            <em>What else changes?</em>
+            See what else <em>the edit touches.</em>
           </h2>
           <p>
-            Follow a sign-in across five files. Flow shows where the new code
-            connects to what you already have, so you know what to test.
+            Adding sign-in changes the form, the route and the way an account
+            stays signed in. Flow follows those connections so you can see what
+            needs retesting.
           </p>
-          <div className="path-options">
-            {steps.map(({ title }, i) => (
-              <div className="path-item" key={title}>
-                <button onClick={() => set(i)} aria-pressed={i === index}>
-                  <span>0{i + 1}</span>
-                  {title}
-                </button>
-                {index === i && (
-                  <motion.p initial={{ opacity: 0.6 }} animate={{ opacity: 1 }}>
-                    {step.body}
-                  </motion.p>
-                )}
-              </div>
-            ))}
-          </div>
         </div>
         <div className="map-side">
           <Lumi
             pose="walk"
-            tip="Two paths lead to the same session code. I’d try a brand-new account, too."
+            tip="Sign-in and sign-up share this code. Check both before changing it."
           />
-          <div className="call-map">
-            <Image
-              src="/tour/flow.png"
-              alt="Veeria Flow showing sign-in and registration sharing the session service"
-              width={1440}
-              height={900}
-              unoptimized
-            />
-            <motion.div
-              className="map-focus"
-              aria-hidden="true"
-              initial={false}
-              animate={{
-                left: step.x + "%",
-                top: step.y + "%",
-                width: step.w + "%",
-                height: step.h + "%",
-              }}
-              transition={{
-                duration: reduced ? 0 : 0.43,
-                ease: [0.2, 0.7, 0.2, 1],
-              }}
-            />
-            {steps.map(({ title, x, y, w, h }, i) => (
-              <button
-                key={title}
-                aria-label={"Highlight " + title}
-                aria-pressed={index === i}
-                onClick={() => set(i)}
-                style={{
-                  left: x + "%",
-                  top: y + "%",
-                  width: w + "%",
-                  height: h + "%",
-                }}
-              />
-            ))}
+          <div className="flow-editor">
+            <div className="flow-title">
+              Flow <span aria-hidden="true">/</span> Add sign-in
+            </div>
+            <div className="flow-nodes" aria-label="Example sign-in path">
+              {stops.map((stop, index) => (
+                <button
+                  key={stop.title}
+                  aria-pressed={index === active}
+                  onClick={() => setActive(index)}
+                >
+                  <span>{stop.title}</span>
+                  <small>{stop.tag}</small>
+                </button>
+              ))}
+              <span className="flow-shared">Also used by sign-up ↗</span>
+            </div>
+            <p className="flow-detail" aria-live="polite">
+              {stops[active].detail}
+            </p>
           </div>
-          <div className="map-controls">
-            <span aria-live="polite">
-              {index + 1} / 4 · {step.title}
-            </span>
-            <button onClick={() => set((index + 1) % steps.length)}>
-              {index === 3 ? "Replay ↺" : "Next →"}
-            </button>
-          </div>
-          <p className="mobile-path" aria-live="polite">
-            {step.body}
-          </p>
         </div>
       </div>
     </section>

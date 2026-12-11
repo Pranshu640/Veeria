@@ -1,7 +1,8 @@
 "use client";
+import Image from "next/image";
 import { useId, useState, useEffect } from "react";
 
-// Original 16-pixel face and palette from apps/desktop/src/lumi/Lumi.tsx.
+// Pixel shapes used for the yarn and pawprints.
 const palette: Record<string, string> = {
   k: "#201b18",
   O: "#ea903e",
@@ -36,52 +37,6 @@ function grid(lines: string[]) {
     <path key={key} d={d} fill={palette[key]} />
   ));
 }
-const face = grid([
-  ".kk..........kk.",
-  ".kpk........kpk.",
-  ".kppkkkkkkkkppk.",
-  ".kOOOODOODOOOOk.",
-  "kOOOOODOODOOOOOk",
-  "kOkkkkOOOOkkkkOk",
-  "kOkwwkkkkkkwwkOk",
-  "kOkwwkOOOOkwwkOk",
-  "kOkkkkOOOOkkkkOk",
-  "kOOOOOOppOOOOOOk",
-  "kOOOOOkOOkOOOOOk",
-  ".kOOOOOkkOOOOOk.",
-  "..kkOOOOOOOOkk..",
-  "...kCCCCCCCCk...",
-  "...kkkkkkkkkk...",
-]);
-const body = grid([
-  "...kkkkkkkkkk...",
-  "..kOOOOOOOOOOk..",
-  "..kOOCCCCCCOOk..",
-  "..kDDCCyyCCDDk..",
-  ".kOOOCCCCCCOOOk.",
-  ".kDOOkCCCCkOODk.",
-  ".kDOOkCCCCkOODk.",
-  ".kOOOkOkkOkOOOk.",
-  ".kOODkOkkOkDOOk.",
-  "kCCkkCCkkCCkkCCk",
-  "kCCkCCCkkCCCkCCk",
-  ".kkkkkkkkkkkkkk.",
-]);
-const tail = grid([
-  "......kkk.",
-  ".....kCCCk",
-  ".....kCCCk",
-  ".....kOOOk",
-  "......kDDk",
-  "......kDDk",
-  "......kOOk",
-  ".....kOOOk",
-  "....kOODk.",
-  "kkkkOODDk.",
-  "OOODDOOk..",
-  "OOODDOk...",
-  "kkkkkk....",
-]);
 const ball = grid([
   "...kkkk...",
   "..kryyrk..",
@@ -159,39 +114,21 @@ export function Lumi({
         }}
         onBlur={() => setActive(false)}
       >
-        <svg
+        <Image
           className="cat"
-          viewBox="0 0 32 28"
-          shapeRendering="crispEdges"
-          aria-hidden="true"
-        >
-          <g className="tail">
-            <g transform="translate(16 13)">{tail}</g>
-          </g>
-          <g className="body" transform="translate(3 14)">
-            {body}
-          </g>
-          <g className="head">
-            <g transform="translate(3 2)">
-              {face}
-              <path
-                className="eyes"
-                fill="#201b18"
-                d="M4 6h1v1H4zM11 6h1v1h-1z"
-              />
-              <path
-                className="blink"
-                fill="#201b18"
-                d="M3 7h2v1H3zM11 7h2v1h-2z"
-              />
-            </g>
-          </g>
-          <path
-            className="heart"
-            fill="#e55027"
-            d="M21 4h1V3h2v1h1v1h1V4h1V3h2v1h1v3h-1v1h-1v1h-1v1h-1v1h-1v-1h-1V9h-1V8h-1V7h-1Z"
-          />
-        </svg>
+          src={
+            "/lumi/" +
+            (pose === "play" || (pose === "nap" && !active)
+              ? "pounce"
+              : pose === "walk" || active
+                ? "hello"
+                : "sit") +
+            ".svg"
+          }
+          width={47}
+          height={54}
+          alt=""
+        />
         {pose === "play" && (
           <svg className="strand" viewBox="0 0 86 26" aria-hidden="true">
             <path

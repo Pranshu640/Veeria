@@ -8,7 +8,6 @@ import {
   useInView,
 } from "framer-motion";
 import { Icon } from "./icons";
-import { Lumi } from "./lumi";
 
 const shots = [
   {
@@ -58,13 +57,13 @@ function Shot({
 
 export function Tour() {
   const [index, set] = useState(1);
-  const [mode, setMode] = useState<"auto" | "play" | "stop">("auto");
+  const [mode, setMode] = useState<"play" | "stop">("stop");
   const [detail, focus] = useState(false);
   const zoom = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const visible = useInView(stage, { amount: 0.22 });
   const reduced = useReducedMotion();
-  const playing = mode === "play" || (mode === "auto" && reduced === false);
+  const playing = mode === "play";
   const shot = shots[index];
   function select(n: number) {
     setMode("stop");
@@ -79,24 +78,16 @@ export function Tour() {
           focus(true);
           return;
         }
-        if (mode === "auto") {
-          setMode("stop");
-          return;
-        }
         focus(false);
         set((n) => (n + 1) % shots.length);
       },
       detail ? 4600 : 2300,
     );
     return () => clearTimeout(t);
-  }, [visible, playing, detail, mode]);
+  }, [visible, playing, detail]);
   return (
     <MotionConfig reducedMotion="user">
-      <div id="review" ref={stage} className="product-view">
-        <Lumi
-          pose="look"
-          tip="I stop here because this edit changes how Taskly keeps you signed in."
-        />
+      <div id="capture-gallery" ref={stage} className="product-view">
         <div className="capture">
           <button
             className="camera"

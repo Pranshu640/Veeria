@@ -13,7 +13,7 @@ const tiers = [
   {
     label: "Routine",
     title: "Clean up an email address.",
-    copy: "Trim spaces and lowercase the address so it matches the saved account. Read the whole helper and confirm it in one go.",
+    copy: "Trim spaces and lowercase the address so it matches the saved account. Confirm the whole helper in one go. You’ll still apply the step before the agent moves on.",
     decision: "Review the function",
   },
   {
@@ -29,13 +29,20 @@ export function Risk() {
   return (
     <section className="wrap risk split" id="attention">
       <div className="copy">
-        <div className="eyebrow">Review by risk</div>
+        <div className="eyebrow">Working at your pace</div>
         <h2>
-          Review <em>what matters.</em>
+          Will it slow <em>me down?</em>
         </h2>
         <p>
-          Adding login takes five files in this project. A missing import and a
-          change to someone’s session deserve different amounts of your time.
+          Veeria writes the code and can apply verified mechanical edits on its
+          own. When a change needs approval, it takes you straight to the
+          affected code and explains the decision. That can save a second pass
+          through the diff when you need to debug or revisit the feature.
+        </p>
+        <p className="pace-note">
+          If you want to leave a multi-file task running unattended, expect it
+          to wait at review gates today. Coach mode and comprehension questions
+          are optional.
         </p>
       </div>
       <div className="examples">

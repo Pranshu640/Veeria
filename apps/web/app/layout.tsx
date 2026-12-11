@@ -4,6 +4,7 @@ import { Header, Footer } from "@/components/navigation";
 import "@/styles/base.css";
 import "@/styles/panorama.css";
 import "@/styles/editor.css";
+import "@/styles/sample.css";
 import "@/styles/experience.css";
 import "@/styles/lumi.css";
 import "@/styles/responsive.css";
@@ -14,11 +15,11 @@ const origin =
 export const metadata: Metadata = {
   metadataBase: new URL(origin),
   title: {
-    default: "Veeria — Ship code you understand",
+    default: "Veeria — Keep the agent moving. Stay in control.",
     template: "%s · Veeria",
   },
   description:
-    "A macOS IDE for understanding AI edits. Follow a sign-in across five files, see what needs your attention and try the editor in your browser.",
+    "A desktop IDE for working with AI agents. See how Veeria handles routine edits and brings consequential decisions into focus.",
   icons: { icon: "/lumi.svg" },
 };
 const initTheme =

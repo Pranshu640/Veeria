@@ -2,6 +2,22 @@ import { test, expect } from "@playwright/test";
 test("real captures, close-ups and the desktop gallery", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("iframe")).toHaveCount(0);
+  const sample = page.getByRole("region", {
+    name: "Interactive Veeria review sample",
+  });
+  await expect(sample.locator('img[src^="/tour/"]')).toHaveCount(0);
+  await sample.getByRole("button", { name: "Why pause here?" }).click();
+  await expect(
+    sample.getByText("Review cookie settings", { exact: false }),
+  ).toBeVisible();
+  await sample.getByRole("button", { name: "Accept change" }).click();
+  await sample.getByRole("button", { name: "Go to next decision" }).click();
+  await sample.getByRole("button", { name: "Confirm function" }).click();
+  await sample.getByRole("button", { name: "Finish sample review" }).click();
+  await expect(sample.getByText("Example review complete")).toBeVisible();
+  await sample.getByRole("button", { name: "Restart review" }).click();
+  await expect(sample.getByText("2 decisions left")).toBeVisible();
+
   await expect(page.locator(".camera img")).toHaveAttribute(
     "src",
     "/tour/review.png",
@@ -22,7 +38,7 @@ test("the desktop sample launches on demand and offers the real plan", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Try the IDE" }).click();
+  await page.getByRole("button", { name: "Open the full IDE sample" }).click();
   const app = page.frameLocator("iframe");
   await expect(app.locator(".vx-app")).toBeVisible({ timeout: 15000 });
   await expect(app.getByText("Answer and plan")).toBeVisible({
@@ -32,7 +48,9 @@ test("the desktop sample launches on demand and offers the real plan", async ({
   const panes = page.getByRole("group", { name: "Jump to an IDE pane" });
   if (await panes.isVisible()) {
     const position = () => viewport.evaluate((el) => el.scrollLeft);
-    await expect(app.getByText("Before I plan")).toBeInViewport({ ratio: 0.95 });
+    await expect(app.getByText("Before I plan")).toBeInViewport({
+      ratio: 0.95,
+    });
     await panes.getByRole("button", { name: "Files" }).click();
     await expect.poll(position).toBe(0);
     await panes.getByRole("button", { name: "Lumi" }).click();
@@ -47,21 +65,10 @@ test("visual story and walkthrough", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mechanical", exact: true }).click();
   await expect(page.locator(".tier-copy")).toContainText("automatically");
-  await page.getByRole("button", { name: "Next →" }).click();
-  await expect(
-    page.locator(".path-item p:visible, .mobile-path:visible"),
-  ).toContainText("server");
-  await page
-    .getByRole("button", { name: "Highlight A session starts" })
-    .click();
-  await expect(
-    page.locator(".path-item p:visible, .mobile-path:visible"),
-  ).toContainText("both");
-  await page.getByRole("button", { name: "Lumi writes it" }).click();
-  await expect(page.locator(".lesson img")).toHaveAttribute(
-    "src",
-    "/tour/review.png",
-  );
+  await page.getByRole("button", { name: "Start a session" }).click();
+  await expect(page.locator(".flow-detail")).toContainText("both paths");
+  await page.getByRole("button", { name: "Show a hint" }).click();
+  await expect(page.locator(".coach-line")).toContainText("postLogin");
   await page.getByRole("button", { name: "Walk through Taskly" }).click();
   await expect(
     page.frameLocator("iframe").locator(".vx-tour-note").first(),
@@ -78,7 +85,7 @@ test("sun and navbar share the theme, Lumi reacts, and setup is reachable", asyn
   await page.getByRole("button", { name: "Toggle day or night" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-night");
   await page.getByRole("button", { name: "Roll Lumi’s yarn" }).click();
-  await expect(page.locator(".play .speech")).toContainText("keyboard");
+  await expect(page.locator(".play .speech")).toContainText("yarn is mine");
   await page.getByRole("link", { name: "Build for macOS" }).click();
   await page.getByRole("button", { name: "Claude Code" }).click();
   await expect(page.locator("#providers + .commands")).toContainText(

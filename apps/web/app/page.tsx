@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
 import { Landscape } from "@/components/landscape";
-import { Desktop } from "@/components/desktop";
 import { Lumi } from "@/components/lumi";
 import { Flow } from "@/components/flow";
 import { Risk, Explore } from "@/components/story";
 import { Coach } from "@/components/coach";
+import { SampleWindow } from "@/components/sample-window";
 import { Tour } from "@/components/tour";
 import { repo } from "@/lib/repo";
 
@@ -14,9 +14,9 @@ export default function Home() {
     <main id="main">
       <div className="intro">
         <h1>
-          Ship code you{" "}
+          Keep the agent moving.{" "}
           <em>
-            understand.
+            Stay in control.
             <svg
               viewBox="0 0 420 25"
               preserveAspectRatio="none"
@@ -27,30 +27,39 @@ export default function Home() {
           </em>
         </h1>
         <p>
-          Veeria is a desktop IDE that walks you through AI edits. <br />
-          See what changed, why it matters, and where to take over.
+          Veeria is a desktop IDE that sends routine work to your AI agent and
+          brings the changes that need your judgment into focus.
         </p>
         <div className="row actions">
           <Link className="primary" href="/get-started">
             <Icon name="terminal" />
             Build for macOS
           </Link>
-          <Desktop className="secondary">
+          <a href="#review" className="secondary">
             <Icon name="play" />
-            Try the IDE
-          </Desktop>
+            Try the review
+          </a>
         </div>
       </div>
-      <section className="hero" aria-label="Veeria desktop tour">
+      <section className="hero" aria-label="Try Veeria’s review workflow">
         <div className="stage">
           <Landscape />
-          <Tour />
+          <SampleWindow />
         </div>
       </section>
       <Risk />
       <Flow />
       <Coach />
       <Explore />
+      <section className="capture-section" id="desktop-tour">
+        <div className="wrap capture-intro">
+          <h2>
+            Inside the <em>desktop app.</em>
+          </h2>
+          <p>See where the plan, inline review and Flow appear in Veeria.</p>
+        </div>
+        <Tour />
+      </section>
       <section id="faq" className="wrap split">
         <div className="copy">
           <div className="eyebrow">Before you build</div>
@@ -101,10 +110,10 @@ export default function Home() {
           <details>
             <summary>Does this demo use an AI model?</summary>
             <p>
-              No. The tour uses captures from Veeria. Try the IDE opens the same
-              editor interface with the built-in Taskly sample and scripted
-              replies. Desktop-only tools, model connections and access to your
-              local project require the installed app.
+              The guided review uses an example with three kinds of edits. Open
+              the full IDE sample to try the desktop interface with Taskly and
+              scripted replies. Connecting an agent or opening your own project
+              requires the installed app.
             </p>
           </details>
           <details>
