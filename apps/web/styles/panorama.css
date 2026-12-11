@@ -1,0 +1,118 @@
+.hero {
+  overflow: visible;
+  padding-bottom: 54px;
+}
+.intro {
+  text-align: center;
+  position: relative;
+  z-index: 2;
+  padding: clamp(54px, 5.5vw, 97px) 18px 0;
+}
+em svg {
+  position: absolute;
+  left: 1%;
+  bottom: -6%;
+  width: 99%;
+  height: 20%;
+  overflow: visible;
+  stroke: var(--orange);
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 800;
+  animation: write 1.25s 0.25s ease both;
+}
+@keyframes write {
+  from {
+    stroke-dashoffset: 800;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.intro p {
+  color: var(--muted);
+  font-size: clamp(17px, 1.33vw, 21px);
+  line-height: 1.47;
+  letter-spacing: -0.023em;
+  margin: 30px auto 26px;
+  text-wrap: balance;
+}
+.stage {
+  position: relative;
+  margin-top: clamp(56px, 5vw, 82px);
+}
+.scenery {
+  position: absolute;
+  top: max(-330px, -15vw);
+  left: 0;
+  width: 100%;
+  height: clamp(450px, 45vw, 920px);
+  pointer-events: none;
+  mask-image: linear-gradient(#000 84%, transparent);
+}
+.scenery img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  transition: filter 0.65s;
+  will-change: transform;
+}
+.orb {
+  position: absolute;
+  width: min(8.4vw, 172px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ff7134;
+  left: 80%;
+  top: 9%;
+  transition:
+    background 0.6s,
+    box-shadow 0.6s;
+  animation: rise 1s ease-out both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(60px);
+  }
+}
+.birds {
+  position: absolute;
+  top: 4%;
+  left: 14%;
+  width: 8%;
+  height: auto;
+  color: #853817;
+  stroke-width: 2.5;
+  animation: soar 6s ease-in-out 1 forwards;
+}
+@keyframes soar {
+  to {
+    transform: translate(40%, 18%) rotate(6deg);
+  }
+}
+[data-night] .scenery img {
+  filter: hue-rotate(192deg) saturate(0.65) brightness(0.68);
+}
+[data-night] .orb {
+  background: #fff4cc;
+  box-shadow: 0 0 65px #ffeabb44;
+}
+[data-night] .birds {
+  color: #b6d1e6;
+}
+
+[data-night] .scenery:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle at 8% 12%, #ffeac0 1px, transparent 1.7px),
+    radial-gradient(circle at 22% 7%, #ffeac0 1px, transparent 1.6px),
+    radial-gradient(circle at 76% 15%, #ffeac0 1.1px, transparent 1.7px),
+    radial-gradient(circle at 95% 8%, #ffeac0 1px, transparent 1.8px);
+}
