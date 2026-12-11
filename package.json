@@ -6,6 +6,7 @@
     "dev": "pnpm --filter @veeria/desktop dev",
     "build": "pnpm --filter @veeria/desktop build",
     "typecheck": "pnpm -r typecheck",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "release:mac": "bash scripts/release-mac.sh"
   }
 }
