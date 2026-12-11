@@ -858,7 +858,7 @@ export const useStore = create<State>((set, get) => ({
     if (!typed && !atts.length) return;
     // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
     const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
-    if (walk) { void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
+    if (walk) { set({ sendEditorContext: true }); void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
     const texts = atts.filter((a) => !a.path);

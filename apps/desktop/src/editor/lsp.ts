@@ -125,6 +125,8 @@ const SEVERITY: Record<LspDiagnostic['severity'], monaco.MarkerSeverity> = {
 
 function onDiagnostics(ev: Extract<ServerEvent, { type: 'lsp.diagnostics' }>) {
   if (ev.projectId !== useStore.getState().project?.id) return;
+  // A late result for a file that was closed meanwhile must not bring its squiggles back.
+  if (!synced.has(ev.path)) return;
   const model = monaco.editor.getModel(monaco.Uri.from({ scheme: 'file', path: '/' + ev.path }));
   const lang = model && langOf(model);
   if (!model || !lang) return;
@@ -177,17 +179,20 @@ function toItem(c: LspCompletion, fallback: monaco.IRange, ctx: { lang: Lang; pr
  * to Monaco, so ⌘Z undoes them there.
  */
 async function applyElsewhere(res: { files: LspFileEdit[]; skipped?: number }, here: string, what = 'Rename') {
-  const st = useStore.getState();
   let files = 0;
   for (const f of res.files) {
     if (f.path === here || !f.edits.length || !inProject({ path: f.path, start: f.edits[0].start, end: f.edits[0].end })) continue;
-    let text = st.files[f.path];
+    // Read state fresh after every await: the person may have typed in another file meanwhile.
+    let text = useStore.getState().files[f.path];
     if (text == null) {
       try { text = (await call('fs_read', { path: f.path })) as string; } catch { continue; }
-      useStore.getState().setDisk(f.path, text);
+      if (useStore.getState().files[f.path] == null) useStore.getState().setDisk(f.path, text);
+      text = useStore.getState().files[f.path] ?? text;
     }
-    const m = modelAt(f.path) ?? monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: 'file', path: '/' + f.path }));
-    if (m.getValue() !== text) m.setValue(text);
+    const live = modelAt(f.path);
+    // An open editor holds the newest text: never reset it to an older copy.
+    if (live && live.getValue() !== text) { log('app', 'warn', `${what} skipped ${f.path}: it changed while the edits were computed.`); continue; }
+    const m = live ?? monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: 'file', path: '/' + f.path }));
     m.pushEditOperations([], f.edits.map(textEdit), () => null);
     useStore.getState().setFile(f.path, m.getValue());
     files++;
@@ -260,21 +265,25 @@ export const useTrail = create<{ path: string | null; trail: string[] }>(() => (
 
 function trackTrail(ed: monaco.editor.ICodeEditor) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Each lookup gets a number; only the newest may publish, so a slow old one can't win.
+  let gen = 0;
   const update = () => {
     clearTimeout(timer);
+    const mine = ++gen;
     timer = setTimeout(async () => {
       const m = ed.getModel();
       const pos = ed.getPosition();
       if (!m || !pos || !langOf(m) || m.uri.scheme !== 'file') return;
       const path = pathOf(m);
       const trail = await symbolTrail(path, pos.lineNumber, pos.column);
-      if (ed.getModel() === m) useTrail.setState({ path, trail });
+      if (mine === gen && ed.getModel() === m) useTrail.setState({ path, trail });
     }, 200);
   };
   ed.onDidChangeCursorPosition(update);
   ed.onDidFocusEditorText(update);
   ed.onDidChangeModelContent(update);
-  ed.onDidDispose(() => clearTimeout(timer));
+  ed.onDidChangeModel(() => { gen++; });
+  ed.onDidDispose(() => { gen++; clearTimeout(timer); });
 }
 
 async function formatEdits(model: monaco.editor.ITextModel, range: monaco.IRange | null, opts: { tabSize: number; insertSpaces: boolean }) {
@@ -292,8 +301,10 @@ async function formatBeforeSave(path: string) {
   const m = modelAt(path);
   if (!m || !langOf(m)) return;
   const o = m.getOptions();
+  const text = m.getValue();
   const edits = await formatEdits(m, null, { tabSize: o.tabSize, insertSpaces: o.insertSpaces });
-  if (!edits?.length) return;
+  // The edits fit the text sent with the request: skip them if the person typed meanwhile.
+  if (!edits?.length || m.isDisposed() || m.getValue() !== text) return;
   m.pushStackElement();
   m.pushEditOperations([], edits.map(textEdit), () => null);
   m.pushStackElement();
@@ -419,6 +430,7 @@ export function wireLsp() {
       async provideHover(model, pos) {
         const pid = projectId(lang);
         if (!pid || langOf(model) !== lang) return null;
+        await flush(model, lang, pid);
         const md = await lsp<string | null>(lang, 'lsp_hover', { projectId: pid, path: pathOf(model), line: pos.lineNumber, col: pos.column });
         if (!md) return null;
         const word = model.getWordAtPosition(pos);
@@ -483,6 +495,7 @@ export function wireLsp() {
       async provideReferences(model, pos) {
         const pid = projectId(lang);
         if (!pid || langOf(model) !== lang) return null;
+        await flush(model, lang, pid);
         const locs = await lsp<LspLocation[]>(lang, 'lsp_references', { projectId: pid, path: pathOf(model), line: pos.lineNumber, col: pos.column });
         return (locs ?? []).filter(inProject).map((l) => ({ uri: monaco.Uri.from({ scheme: 'file', path: '/' + l.path }), range: rangeOf(l) }));
       },
@@ -492,6 +505,7 @@ export function wireLsp() {
         const pid = projectId(lang);
         if (!pid || langOf(model) !== lang) return null;
         const path = pathOf(model);
+        await flush(model, lang, pid);
         const res = await lsp<LspRenameResult>(lang, 'lsp_rename', { projectId: pid, path, line: pos.lineNumber, col: pos.column, newName });
         if (!res || !res.files.length) return { edits: [], rejectReason: 'Nothing to rename here.' };
         await applyElsewhere(res, path);
@@ -503,6 +517,7 @@ export function wireLsp() {
       async provideDefinition(model, pos) {
         const pid = projectId(lang);
         if (!pid || langOf(model) !== lang) return null;
+        await flush(model, lang, pid);
         const locs = await lsp<LspLocation[]>(lang, 'lsp_definition', { projectId: pid, path: pathOf(model), line: pos.lineNumber, col: pos.column });
         return (locs ?? []).filter(inProject).map((l) => ({
           uri: monaco.Uri.from({ scheme: 'file', path: '/' + l.path }),
