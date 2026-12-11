@@ -30,6 +30,6 @@ export const DEMO_SETTINGS: ProjectSettings = {
   riskyPaths: [],
   reviewEverything: false,
   model: 'opencode/big-pickle',
-  fastModel: 'opencode/deepseek-v4.1-flash-free',
+  fastModel: 'auto',
   fallbackModels: [],
 };

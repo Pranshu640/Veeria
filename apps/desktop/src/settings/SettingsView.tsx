@@ -89,7 +89,7 @@ export function SettingsView() {
                   <Row label="Writes code" hint="Plans the change and proposes each file." keys="model provider strong">
                     <ModelButton full={settings.model} role="strong" />
                   </Row>
-                  <Row label="Explains and grades" hint="Answers questions on cards and checks Coach mode." keys="model provider fast">
+                  <Row label="Explains and grades" hint="Answers questions on cards and grades Coach mode. Follows the service that writes code unless you pick a model." keys="model provider fast">
                     <ModelButton full={settings.fastModel} role="fast" />
                   </Row>
                   <Row label="When a free model is busy" hint="Tried in order once OpenCode's free models hit their limit. Only providers with a key are used." keys="fallback model openrouter">
@@ -258,6 +258,13 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 }
 
 function ModelButton({ full, role }: { full: string; role: 'strong' | 'fast' }) {
+  if (full === 'auto') {
+    return (
+      <button className="btn sm" onClick={() => useStore.getState().setPicker(true, role)}>
+        Same service as Writes code <Icon name="chevd" size={12} />
+      </button>
+    );
+  }
   const { provider, model } = splitFull(full);
   return (
     <button className="btn sm mono" onClick={() => useStore.getState().setPicker(true, role)}>
