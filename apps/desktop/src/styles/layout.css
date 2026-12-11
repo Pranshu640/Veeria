@@ -619,6 +619,10 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-tl-err { color: var(--removed); font-size: 11.5px; }
 .vx-tl-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 
+/* Editor items in the status bar (VEE-049) */
+.vx-status-ed { display: inline-flex; align-items: center; gap: 16px; white-space: nowrap; }
+.vx-status-menu { top: auto; bottom: calc(var(--statusbar-h) + 4px); max-height: 60vh; overflow-y: auto; }
+
 /* File previews: images, binary files, Markdown (VEE-048) */
 .vx-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .vx-preview-bar { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); font-size: 12px; }
