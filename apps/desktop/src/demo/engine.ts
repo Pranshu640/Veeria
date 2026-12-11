@@ -208,11 +208,32 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     return { questionId: id, correct: ok, feedback: ok ? 'Right. document.cookie cannot see an httpOnly cookie, so injected scripts cannot steal the session.' : 'Not this one. httpOnly hides the cookie from JavaScript; sameSite is what limits cross-site requests and secure limits plain http.' };
   }
 
+  // End-of-tour questions for the GET /tasks walkthrough (VEE-029 T5).
+  const TOUR_QS = [
+    { id: 'tq1', question: 'Why can the GET /tasks handler use req.user without checking it?', choices: [], file: 'src/routes/tasks.ts', range: { start: 7, end: 11 } },
+    { id: 'tq2', question: 'Where is ?limit applied?', choices: ['In the SQL query', 'In memory, after every row was loaded', 'In requireSession'], file: 'src/models/task.ts', range: { start: 10, end: 13 } },
+  ];
+  const tourRight: Record<string, string[]> = {};
+  function gradeTour(id: string, a: string) {
+    if (id === 'tq1') {
+      const ok = /session|middleware|before|401/i.test(a);
+      return { questionId: id, correct: ok, feedback: ok ? 'Right. requireSession runs first and ends the request with 401 when there is no session, so the handler only runs with a user.' : 'Not quite. Look at what runs before the handler on this route: requireSession.' };
+    }
+    const ok = a === 'In memory, after every row was loaded';
+    return { questionId: id, correct: ok, feedback: ok ? 'Right. listTasks has no LIMIT; the handler slices the full result.' : 'Not this one. listTasks has no LIMIT, so the slice happens in the handler after all rows came back.' };
+  }
+
   async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {
     switch (name) {
       case 'questions_answer': {
-        const { answers } = args as ClientCalls['questions_answer'];
+        const { answers, setId } = args as ClientCalls['questions_answer'];
         await sleep(900);
+        if (setId.startsWith('tq-')) {
+          const feedback = Object.entries(answers).map(([id, a]) => gradeTour(id, a));
+          tourRight[setId] = [...new Set([...(tourRight[setId] ?? []), ...feedback.filter((f) => f.correct).map((f) => f.questionId)])];
+          emit({ type: 'questions.graded', setId, feedback, cleared: TOUR_QS.every((q) => tourRight[setId].includes(q.id)) });
+          return feedback;
+        }
         const feedback = Object.entries(answers).map(([id, a]) => { attempts[id] = (attempts[id] ?? 0) + 1; return grade(id, a); });
         cleared = cleared || QS.questions.every((q) => (attempts[q.id] ?? 0) >= 2 || (attempts[q.id] && (feedback.find((f) => f.questionId === q.id)?.correct ?? true)));
         // A question answered right earlier stays right.
@@ -261,6 +282,13 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         walks.unshift(full);
         setTimeout(() => emit({ type: 'walkthrough.updated', walkthrough: full }), 900);
         return bare;
+      }
+      case 'walkthrough_quiz': {
+        const { walkthroughId, threadId } = args as ClientCalls['walkthrough_quiz'];
+        await sleep(700);
+        const set = { id: `tq-${walkthroughId}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
+        emit({ type: 'questions.asked', set });
+        return set;
       }
       case 'walkthrough_list':
         return walks;
