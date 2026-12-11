@@ -63,6 +63,8 @@ struct Persist {
     thread_project: HashMap<Id, Id>,
     /// Assistant text so far, per OpenCode message id: (thread, text).
     drafts: HashMap<Id, (Id, String)>,
+    /// Threads deleted in this run: late events for them are not saved (VEE-052).
+    deleted: HashSet<Id>,
 }
 
 struct ProjectRt {
@@ -882,7 +884,7 @@ impl Engine {
         let store = &self.0.store;
         let (thread, plan) = {
             let mut p = self.0.persist.lock().unwrap();
-            match ev {
+            let (thread, plan) = match ev {
                 ServerEvent::AgentDelta {
                     thread_id,
                     message_id,
@@ -905,11 +907,15 @@ impl Engine {
                 | ServerEvent::LogAdded { .. }
                 | ServerEvent::WalkthroughUpdated { .. }
                 | ServerEvent::LspDiagnostics { .. }
+                | ServerEvent::ThreadDeleted { .. }
                 | ServerEvent::CommandOutput { .. } => return,
                 ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } => {
                     (Some(run.thread_id.clone()), None)
                 }
                 ServerEvent::ThreadUpdated { thread } => {
+                    if p.deleted.contains(&thread.id) {
+                        return;
+                    }
                     p.thread_project
                         .insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -962,7 +968,11 @@ impl Engine {
                     let plan = step.and_then(|s| p.step_plan.get(&s).cloned());
                     (thread, plan)
                 }
+            };
+            if thread.as_ref().is_some_and(|t| p.deleted.contains(t)) {
+                return;
             }
+            (thread, plan)
         };
         if let Err(e) = store.add_event(thread.as_deref(), at, ev) {
             tracing::warn!("saving event: {e}");
@@ -1183,6 +1193,8 @@ impl Engine {
         let pid = project_id_for(&root);
         if let Some(p) = self.0.st.lock().unwrap().projects.get(&pid) {
             let settings = p.gate.lock().unwrap().settings.clone();
+            // Opening it again moves it to the top of the recent list (and back onto it).
+            self.0.store.upsert_project(&p.project, now_ms())?;
             return Ok(ProjectOpened {
                 project: p.project.clone(),
                 settings,
@@ -3255,6 +3267,129 @@ impl Engine {
             .collect())
     }
 
+    /// Leave a project out of `projects_recent` until it's opened again (VEE-052).
+    /// Nothing on disk or in its history is removed.
+    pub fn projects_forget(&self, project_id: &str) -> Result<()> {
+        if !self.0.store.hide_project(project_id)? {
+            bail!("unknown project {project_id}");
+        }
+        Ok(())
+    }
+
+    /// Give a thread a new title (VEE-052).
+    pub fn thread_rename(&self, thread_id: &str, title: &str) -> Result<Thread> {
+        const MAX_TITLE: usize = 120;
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            bail!("a chat needs a title");
+        }
+        let title: String = title.chars().take(MAX_TITLE).collect();
+        let at = now_ms();
+        if !self.0.store.rename_thread(thread_id, &title, at)? {
+            bail!("unknown thread {thread_id}");
+        }
+        let live = {
+            let mut st = self.0.st.lock().unwrap();
+            st.threads.get_mut(thread_id).map(|t| {
+                t.thread.title = title.clone();
+                t.thread.clone()
+            })
+        };
+        let thread = match live {
+            Some(t) => t,
+            None => {
+                let mut t = self
+                    .0
+                    .store
+                    .thread(thread_id)?
+                    .ok_or_else(|| anyhow!("unknown thread {thread_id}"))?
+                    .thread;
+                if t.status == ThreadStatus::Working {
+                    t.status = ThreadStatus::Idle;
+                }
+                t
+            }
+        };
+        self.emit(ServerEvent::ThreadUpdated {
+            thread: thread.clone(),
+        });
+        Ok(thread)
+    }
+
+    /// Delete a thread and its chat (VEE-052). A working thread is cancelled first,
+    /// and its unfinished plans are abandoned. Refused while one of its steps is
+    /// under review, because its hunks are half decided. Plans, proposals, quiz
+    /// results and checkpoints stay: they record who wrote and reviewed the code.
+    pub async fn thread_delete(&self, thread_id: &str) -> Result<()> {
+        let pid = self.thread_project(thread_id)?;
+        let plans = match self.gate(&pid) {
+            Ok(g) => g.lock().unwrap().thread_plans(thread_id),
+            Err(_) => vec![],
+        };
+        let open_review = plans.iter().any(|p| {
+            p.status != PlanStatus::Abandoned
+                && p.steps
+                    .iter()
+                    .any(|s| matches!(s.status, StepStatus::Proposed | StepStatus::Reviewing))
+        });
+        if open_review {
+            bail!("this chat has a change under review: finish or skip that step before deleting the chat");
+        }
+        let status = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .get(thread_id)
+            .map(|t| t.thread.status);
+        if matches!(
+            status,
+            Some(ThreadStatus::Working | ThreadStatus::AwaitingYou)
+        ) {
+            if let Err(e) = self.cancel(thread_id).await {
+                tracing::warn!("cancelling {thread_id} before deleting it: {e}");
+            }
+        }
+        if let Ok(g) = self.gate(&pid) {
+            for p in &plans {
+                if matches!(
+                    p.status,
+                    PlanStatus::Draft | PlanStatus::Approved | PlanStatus::InProgress
+                ) {
+                    let _ = g.lock().unwrap().abandon_plan(&p.id);
+                    self.save_plan(thread_id, &p.id);
+                }
+            }
+        }
+        self.0
+            .persist
+            .lock()
+            .unwrap()
+            .deleted
+            .insert(thread_id.to_string());
+        self.stop_thread_commands(thread_id);
+        {
+            let mut st = self.0.st.lock().unwrap();
+            st.threads.remove(thread_id);
+            st.last_activity.remove(thread_id);
+        }
+        if !self.0.store.delete_thread(thread_id)? {
+            bail!("unknown thread {thread_id}");
+        }
+        self.0
+            .persist
+            .lock()
+            .unwrap()
+            .thread_project
+            .remove(thread_id);
+        self.emit(ServerEvent::ThreadDeleted {
+            thread_id: thread_id.to_string(),
+            project_id: pid,
+        });
+        Ok(())
+    }
+
     /// A project's threads, most recently active first.
     pub fn threads_list(&self, project_id: &str) -> Result<Vec<ThreadSummary>> {
         let mut list = self.0.store.threads(project_id)?;
@@ -4697,6 +4832,122 @@ mod tests {
 
     /// lsp_sync routes JS/TS files to TypeScript 7's server and Python to ty, with
     /// diagnostics arriving as `lsp.diagnostics` either way (skips missing servers).
+    #[tokio::test]
+    async fn chats_can_be_renamed_and_deleted() {
+        use crate::gate::{PlanArgs, PlanStepArgs, ProposeArgs};
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.py"), "def a():\n    return 1\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let a = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let b = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        e.0.store
+            .add_message("m1", &a.id, "user", "hi", None, now_ms())
+            .unwrap();
+        let mut rx = e.subscribe();
+
+        let t = e.thread_rename(&a.id, "  Fix   the\ncart  ").unwrap();
+        assert_eq!(t.title, "Fix the cart");
+        assert!(
+            matches!(rx.try_recv(), Ok(ServerEvent::ThreadUpdated { thread }) if thread.title == "Fix the cart")
+        );
+        assert!(e.thread_rename(&a.id, "   ").is_err());
+        assert!(e.thread_rename("thr_nope", "x").is_err());
+        let list = e.threads_list(&pid).unwrap();
+        assert!(list.iter().any(|t| t.thread.title == "Fix the cart"));
+
+        // A step under review blocks the delete.
+        let plan_args = |file: &str| PlanArgs {
+            goal: "g".into(),
+            entry_symbol: "a".into(),
+            steps: vec![PlanStepArgs {
+                file: file.into(),
+                intent: "change a".into(),
+                ..Default::default()
+            }],
+        };
+        let g = e.gate(&pid).unwrap();
+        let pb = {
+            let mut g = g.lock().unwrap();
+            let (pa, _) = g
+                .create_plan(&a.id, ThreadMode::Review, plan_args("a.py"))
+                .unwrap();
+            let pa = g.approve_plan(&pa.id).unwrap();
+            g.propose(ProposeArgs {
+                step_id: pa.steps[0].id.clone(),
+                file: "a.py".into(),
+                content: Some("def a():\n    return 2\n".into()),
+                ..Default::default()
+            })
+            .unwrap();
+            let (pb, _) = g
+                .create_plan(&b.id, ThreadMode::Review, plan_args("a.py"))
+                .unwrap();
+            g.approve_plan(&pb.id).unwrap()
+        };
+        let err = e.thread_delete(&a.id).await.unwrap_err().to_string();
+        assert!(err.contains("under review"), "{err}");
+        assert!(e.0.store.thread(&a.id).unwrap().is_some());
+
+        // B has an approved plan and no open review: it goes, and the plan is abandoned.
+        while rx.try_recv().is_ok() {}
+        e.thread_delete(&b.id).await.unwrap();
+        assert!(e.0.store.thread(&b.id).unwrap().is_none());
+        assert!(!e
+            .threads_list(&pid)
+            .unwrap()
+            .iter()
+            .any(|t| t.thread.id == b.id));
+        assert_eq!(
+            g.lock().unwrap().plan(&pb.id).unwrap().status,
+            PlanStatus::Abandoned
+        );
+        let mut saw_deleted = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let ServerEvent::ThreadDeleted {
+                thread_id,
+                project_id,
+            } = ev
+            {
+                assert_eq!(
+                    (thread_id.as_str(), project_id.as_str()),
+                    (b.id.as_str(), pid.as_str())
+                );
+                saw_deleted = true;
+            }
+        }
+        assert!(saw_deleted);
+        // A late event for the deleted thread is not saved, and doesn't bring it back.
+        e.emit(ServerEvent::AgentError {
+            thread_id: b.id.clone(),
+            message: "late".into(),
+        });
+        assert!(e.0.store.events(&b.id).unwrap().is_empty());
+        assert!(e.0.store.thread(&b.id).unwrap().is_none());
+        assert!(e.thread_delete(&b.id).await.is_err());
+        assert!(e.thread_load(&a.id).is_ok());
+
+        // Forgetting a project hides it from the recent list until it's opened again.
+        assert_eq!(e.projects_recent().unwrap().len(), 1);
+        e.projects_forget(&pid).unwrap();
+        assert!(e.projects_recent().unwrap().is_empty());
+        assert!(e.projects_forget("proj_nope").is_err());
+        e.open_project(root.to_str().unwrap()).await.unwrap();
+        assert_eq!(e.projects_recent().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn context_note_describes_selection_problems_and_tabs() {
         let d = tempfile::tempdir().unwrap();

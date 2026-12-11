@@ -855,6 +855,9 @@ pub enum FeedItem {
 pub enum ServerEvent {
     #[serde(rename = "thread.updated")]
     ThreadUpdated { thread: Thread },
+    /// The thread and its chat are gone (VEE-052); drop it from lists and close it.
+    #[serde(rename = "thread.deleted")]
+    ThreadDeleted { thread_id: Id, project_id: Id },
     #[serde(rename = "agent.delta")]
     AgentDelta {
         thread_id: Id,
@@ -980,6 +983,8 @@ pub mod calls {
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
         pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode, pub context: Option<EditorContext> }
         pub struct ThreadCancel { pub thread_id: Id }
+        pub struct ThreadRename { pub thread_id: Id, pub title: String }
+        pub struct ThreadDelete { pub thread_id: Id }
         pub struct ClarifyAnswer { pub thread_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct PlanUpdate { pub plan_id: Id, pub steps: Vec<Step>, pub comment: Option<String> }
         pub struct PlanApprove { pub plan_id: Id }
@@ -1027,6 +1032,7 @@ pub mod calls {
         pub struct ThreadsList { pub project_id: Id }
         pub struct ThreadLoad { pub thread_id: Id }
         pub struct ProjectsRecent {}
+        pub struct ProjectsForget { pub project_id: Id }
         pub struct UsageSummary { pub days: Option<u32> }
         pub struct SettingsGet { pub project_id: Option<Id> }
         /// Moves to the OS Trash unless `permanent` is true.

@@ -578,6 +578,8 @@ export type ProjectSummary = { id: string, name: string, rootPath: string, opene
  */
 exists: boolean, };
 
+export type ProjectsForget = { projectId: string, };
+
 export type ProjectsRecent = Record<symbol, never>;
 
 /**
@@ -645,7 +647,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "thread.deleted", threadId: string, projectId: string, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 
@@ -709,6 +711,8 @@ export type ThreadCancel = { threadId: string, };
 
 export type ThreadCreate = { projectId: string, title: string | null, mode: ThreadMode, };
 
+export type ThreadDelete = { threadId: string, };
+
 /**
  * Everything needed to rebuild a thread's panel: replay `items` in order.
  */
@@ -721,6 +725,8 @@ plan?: Plan, };
 export type ThreadLoad = { threadId: string, };
 
 export type ThreadMode = "review" | "coach";
+
+export type ThreadRename = { threadId: string, title: string, };
 
 export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, context: EditorContext | null, };
 

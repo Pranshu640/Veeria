@@ -9,6 +9,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-thread-create`
 - `allow-thread-send`
 - `allow-thread-cancel`
+- `allow-thread-rename`
+- `allow-thread-delete`
+- `allow-projects-forget`
 - `allow-clarify-answer`
 - `allow-plan-update`
 - `allow-plan-approve`
@@ -1330,6 +1333,32 @@ Denies the project_settings_update command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-projects-forget`
+
+</td>
+<td>
+
+Enables the projects_forget command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-projects-forget`
+
+</td>
+<td>
+
+Denies the projects_forget command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-projects-recent`
 
 </td>
@@ -1564,6 +1593,32 @@ Denies the thread_create command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-thread-delete`
+
+</td>
+<td>
+
+Enables the thread_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-delete`
+
+</td>
+<td>
+
+Denies the thread_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-thread-load`
 
 </td>
@@ -1583,6 +1638,32 @@ Enables the thread_load command without any pre-configured scope.
 <td>
 
 Denies the thread_load command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-thread-rename`
+
+</td>
+<td>
+
+Enables the thread_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-rename`
+
+</td>
+<td>
+
+Denies the thread_rename command without any pre-configured scope.
 
 </td>
 </tr>
