@@ -55,7 +55,9 @@ say "Signing as: $APPLE_SIGNING_IDENTITY"
 NOTARY_PROFILE="${NOTARY_PROFILE:-veeria-notary}"
 NOTARY_ARGS=()
 if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
+  [[ -r "$APPLE_API_KEY_PATH" ]] || die "APPLE_API_KEY_PATH ($APPLE_API_KEY_PATH) is not a readable file"
   NOTARY_ARGS=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+  xcrun notarytool history "${NOTARY_ARGS[@]}" >/dev/null 2>&1 || die "Apple rejected the API key $APPLE_API_KEY; check the key ID, issuer ID and .p8 file"
   say "Notarizing with App Store Connect API key $APPLE_API_KEY"
 elif xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
   NOTARY_ARGS=(--keychain-profile "$NOTARY_PROFILE")
@@ -65,9 +67,9 @@ else
   xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <your Apple ID email> --team-id $TEAM_ID
 See docs/release-mac.md, step 2."
 fi
-# Tauri's own notarization step only reads env vars; we notarize ourselves
-# with notarytool instead, so keep Tauri from half-doing it.
-unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+# Tauri notarizes on its own when it sees these env vars; we notarize with
+# notarytool ourselves (NOTARY_ARGS keeps what we need), so hide them from it.
+unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
 
 if [[ $CHECK_ONLY -eq 1 ]]; then
   say "Setup looks good. Team ID $TEAM_ID. Run scripts/release-mac.sh to build."
