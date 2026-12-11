@@ -134,9 +134,11 @@ function EmptyThread() {
   const send = useStore.getState().send;
   const core = useStore((s) => s.core);
   const sample = useStore((s) => isSample(s.project?.rootPath));
-  const ideas = core && !sample
-    ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
-    : ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests'];
+  const ideas = !core
+    ? ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests']
+    : sample
+      ? ['Make sign-ins last 30 days', 'Walk me through GET /tasks', 'Run the tests']
+      : ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
