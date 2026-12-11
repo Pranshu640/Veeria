@@ -428,6 +428,57 @@ impl Engine {
         c.references(&rel, line, col).await
     }
 
+    pub async fn lsp_document_symbols(
+        &self,
+        project_id: &str,
+        path: &str,
+    ) -> Result<Vec<LspSymbol>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.document_symbols(&rel).await
+    }
+
+    /// Formatting edits (whole document without `range`). Nothing is written.
+    pub async fn lsp_format(
+        &self,
+        project_id: &str,
+        path: &str,
+        range: Option<LspRange>,
+        tab_size: Option<u32>,
+        insert_spaces: Option<bool>,
+    ) -> Result<Vec<LspTextEdit>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.format(
+            &rel,
+            range.map(|r| (r.start, r.end)),
+            tab_size.unwrap_or(2),
+            insert_spaces.unwrap_or(true),
+        )
+        .await
+    }
+
+    pub async fn lsp_code_actions(
+        &self,
+        project_id: &str,
+        path: &str,
+        start: TextPos,
+        end: TextPos,
+        diagnostics: Option<Vec<LspDiagnostic>>,
+    ) -> Result<Vec<LspCodeAction>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.code_actions(&rel, &start, &end, &diagnostics.unwrap_or_default())
+            .await
+    }
+
+    pub async fn lsp_code_action_resolve(
+        &self,
+        project_id: &str,
+        path: &str,
+        resolve: &str,
+    ) -> Result<LspCodeAction> {
+        let (_, c) = self.lsp_for(project_id, path).await?;
+        c.code_action_resolve(resolve).await
+    }
+
     /// The edits renaming the symbol at `line:col` would make. Nothing is written: the
     /// UI applies them like the person's own edits.
     pub async fn lsp_rename(

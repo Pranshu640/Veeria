@@ -455,6 +455,61 @@ async fn lsp_references(
 }
 
 #[tauri::command]
+async fn lsp_document_symbols(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+) -> Res<Vec<LspSymbol>> {
+    engine
+        .lsp_document_symbols(&project_id, &path)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_format(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    range: Option<LspRange>,
+    tab_size: Option<u32>,
+    insert_spaces: Option<bool>,
+) -> Res<Vec<LspTextEdit>> {
+    engine
+        .lsp_format(&project_id, &path, range, tab_size, insert_spaces)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_code_actions(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    start: TextPos,
+    end: TextPos,
+    diagnostics: Option<Vec<LspDiagnostic>>,
+) -> Res<Vec<LspCodeAction>> {
+    engine
+        .lsp_code_actions(&project_id, &path, start, end, diagnostics)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_code_action_resolve(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    resolve: String,
+) -> Res<LspCodeAction> {
+    engine
+        .lsp_code_action_resolve(&project_id, &path, &resolve)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn lsp_completion_resolve(
     engine: State<'_, Engine>,
     project_id: String,
@@ -576,6 +631,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             lsp_signature_help,
             lsp_references,
             lsp_rename,
+            lsp_document_symbols,
+            lsp_format,
+            lsp_code_actions,
+            lsp_code_action_resolve,
             models_list,
             models_set_key,
             models_keys,

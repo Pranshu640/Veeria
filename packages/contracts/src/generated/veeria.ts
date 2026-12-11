@@ -267,6 +267,27 @@ export type LogSource = "engine" | "opencode";
 
 export type LspClose = { projectId: string, path: string, };
 
+/**
+ * A quick fix or refactor. `edits` is absent until resolved when the server
+ * fills it in lazily; then `resolve` is set.
+ */
+export type LspCodeAction = { title: string, 
+/**
+ * e.g. "quickfix", "refactor.extract", "source.organizeImports".
+ */
+kind?: string, preferred: boolean, edits?: Array<LspFileEdit>, resolve?: string, 
+/**
+ * Shown greyed out with this reason.
+ */
+disabledReason?: string, };
+
+export type LspCodeActionResolve = { projectId: string, path: string, resolve: string, };
+
+/**
+ * Pass the diagnostics under the cursor to get their quick fixes.
+ */
+export type LspCodeActions = { projectId: string, path: string, start: TextPos, end: TextPos, diagnostics: Array<LspDiagnostic> | null, };
+
 export type LspCompletion = { label: string, kind: LspCompletionKind, detail?: string, 
 /**
  * Markdown.
@@ -312,11 +333,18 @@ export type LspDefinition = { projectId: string, path: string, line: number, col
  */
 export type LspDiagnostic = { start: TextPos, end: TextPos, severity: Severity, message: string, code?: string, source?: string, };
 
+export type LspDocumentSymbols = { projectId: string, path: string, };
+
 export type LspFileEdit = { 
 /**
  * Project-relative.
  */
 path: string, edits: Array<LspTextEdit>, };
+
+/**
+ * Whole document when `range` is absent. Returns edits; nothing is written.
+ */
+export type LspFormat = { projectId: string, path: string, range: LspRange | null, tabSize: number | null, insertSpaces: boolean | null, };
 
 /**
  * `line`/`col` are 1-based.
@@ -330,6 +358,8 @@ export type LspLocation = {
 path: string, start: TextPos, end: TextPos, };
 
 export type LspParameter = { label: string, documentation?: string, };
+
+export type LspRange = { start: TextPos, end: TextPos, };
 
 export type LspReferences = { projectId: string, path: string, line: number, col: number, };
 
@@ -349,6 +379,20 @@ export type LspSignature = { label: string, documentation?: string, parameters: 
 export type LspSignatureHelp = { signatures: Array<LspSignature>, activeSignature: number, activeParameter: number, };
 
 export type LspSignatureHelpArgs = { projectId: string, path: string, line: number, col: number, };
+
+/**
+ * One entry of a file's outline; `children` nest by range.
+ */
+export type LspSymbol = { name: string, detail?: string, kind: LspSymbolKind, start: TextPos, end: TextPos, 
+/**
+ * The name itself, to place the cursor on.
+ */
+selectionStart: TextPos, selectionEnd: TextPos, children: Array<LspSymbol>, };
+
+/**
+ * What a document symbol is (LSP SymbolKind, by name).
+ */
+export type LspSymbolKind = "file" | "module" | "namespace" | "package" | "class" | "method" | "property" | "field" | "constructor" | "enum" | "interface" | "function" | "variable" | "constant" | "string" | "number" | "boolean" | "array" | "object" | "key" | "null" | "enum-member" | "struct" | "event" | "operator" | "type-parameter";
 
 export type LspSync = { projectId: string, path: string, text: string, };
 
