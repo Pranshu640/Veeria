@@ -7,6 +7,7 @@ import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
 import { isSample } from '../onboarding/sample';
 import { Tip } from '../onboarding/Tips';
+import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 
 export function AgentPanel() {
@@ -98,7 +99,7 @@ function TourCard({ walk }: { walk: Walkthrough }) {
           : <button className="btn sm" onClick={() => st().playWalkthrough(walk)}><Icon name="play" size={12} /> Play again</button>}
         {quizzing
           ? <span className="muted px" style={{ fontSize: 12 }}>writing questions…</span>
-          : !quizzed && walk.notesReady && <button className="btn sm ghost" onClick={() => void st().quizTour(walk.id)}><Icon name="ask" size={12} /> Check my understanding</button>}
+          : !playing && !quizzed && walk.notesReady && <button className="btn sm ghost" onClick={() => void st().quizTour(walk.id)}><Icon name="ask" size={12} /> Check my understanding</button>}
       </div>
     </div>
   );
@@ -145,7 +146,7 @@ function FeedRow({ item }: { item: FeedItem }) {
       return (
         <div className="vx-msg-agent">
           <div className="vx-avatar"><Lumi mood={item.done ? 'awake' : 'awake'} /></div>
-          <div className="vx-msg-body">{item.text}{!item.done && <span className="vx-caret" />}</div>
+          <div className="vx-msg-body"><Markdown text={item.text} tail={!item.done && <span className="vx-caret" />} /></div>
         </div>
       );
     case 'tools':

@@ -9,20 +9,13 @@ import type {
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
   FsCopy, FsImport, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
-  WalkthroughCreate, WalkthroughList, WalkthroughGet,
+  WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet,
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents,
   LspSync, LspClose, LspHover, LspDefinition,
 } from './generated/veeria';
 
 export type Id = string;
-
-/**
- * Provisional until the core's ts-rs types land (VEE-029 T5, agreed with the engine thread):
- * questions about a finished walkthrough. Returns a QuestionSet and emits questions.asked;
- * grading goes through questions_answer as for plan questions. The set carries walkthroughId.
- */
-export type WalkthroughQuiz = { walkthroughId: string; threadId: string };
 
 /** Calls from the UI to the core, invoked as "plugin:veeria|<key>" (crate tauri-plugin-veeria). */
 export interface ClientCalls {
@@ -79,6 +72,8 @@ export interface ClientCalls {
   lsp_close: LspClose;
   lsp_hover: LspHover;
   lsp_definition: LspDefinition;
+  ownership_get: OwnershipGet;
+  module_graph: ModuleGraphGet;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';

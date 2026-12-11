@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-lsp-code-action-resolve"
+description = "Enables the lsp_code_action_resolve command without any pre-configured scope."
+commands.allow = ["lsp_code_action_resolve"]
+
+[[permission]]
+identifier = "deny-lsp-code-action-resolve"
+description = "Denies the lsp_code_action_resolve command without any pre-configured scope."
+commands.deny = ["lsp_code_action_resolve"]

@@ -161,6 +161,40 @@ impl ProjectIndex {
         resolve(&self.by_short(), file, sym.class.as_deref(), &sym.calls)
     }
 
+    /// Cross-file calls, per (caller file, callee file): (call sites, any certain).
+    /// Each call site counts once per callee file, so `foo(); foo();` is two calls.
+    /// Module-level calls count too.
+    pub fn file_calls(&self) -> Vec<((String, String), (u32, bool))> {
+        let idx = self.by_short();
+        let mut m: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+        for (f, fs) in self.files() {
+            let sites = fs
+                .symbols
+                .iter()
+                .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
+                .chain(fs.top_level_calls.iter().map(|c| (None, c)));
+            for (class, call) in sites {
+                // Per callee file: whether any target there is certain.
+                let mut per_file: BTreeMap<String, bool> = BTreeMap::new();
+                for (id, certain) in resolve(&idx, f, class, std::slice::from_ref(call)) {
+                    let Some((to, _)) = id.split_once("::") else {
+                        continue;
+                    };
+                    if to == f {
+                        continue;
+                    }
+                    *per_file.entry(to.to_string()).or_insert(false) |= certain;
+                }
+                for (to, certain) in per_file {
+                    let e = m.entry((f.clone(), to)).or_insert((0, false));
+                    e.0 += 1;
+                    e.1 |= certain;
+                }
+            }
+        }
+        m.into_iter().collect()
+    }
+
     /// Who calls `short`? Returns (caller file, caller symbol, certain).
     pub fn callers_of(&self, target_file: &str, target: &Symbol) -> Vec<(String, Symbol, bool)> {
         let idx = self.by_short();
@@ -772,6 +806,24 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, src).unwrap();
+    }
+
+    #[test]
+    fn file_calls_count_each_call_site_and_module_level_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "b.py", "def foo():\n    return 1\n");
+        write(
+            root,
+            "a.py",
+            "from b import foo\n\ndef run():\n    foo()\n    foo()\n",
+        );
+        write(root, "c.py", "from b import foo\n\nfoo()\n");
+        let mut idx = ProjectIndex::new(root);
+        idx.refresh();
+        let calls: std::collections::HashMap<_, _> = idx.file_calls().into_iter().collect();
+        assert_eq!(calls[&("a.py".to_string(), "b.py".to_string())].0, 2);
+        assert_eq!(calls[&("c.py".to_string(), "b.py".to_string())].0, 1);
     }
 
     #[test]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-lsp-completion-resolve"
+description = "Enables the lsp_completion_resolve command without any pre-configured scope."
+commands.allow = ["lsp_completion_resolve"]
+
+[[permission]]
+identifier = "deny-lsp-completion-resolve"
+description = "Denies the lsp_completion_resolve command without any pre-configured scope."
+commands.deny = ["lsp_completion_resolve"]
