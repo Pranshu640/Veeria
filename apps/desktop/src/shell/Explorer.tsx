@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from './Icon';
 import { useGit } from '../git/git';
+import { importDropped, importInto, importTarget, onOsDrop, pickAndImport } from './importFiles';
 
 const GIT_COLOR: Record<string, string> = { M: 'var(--accent-text)', A: 'var(--added)', '?': 'var(--added)', D: 'var(--removed)', R: 'var(--accent-text)' };
 
@@ -176,6 +177,43 @@ export function Explorer() {
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
+  // ⌘I imports where you are in the tree.
+  useEffect(() => { importTarget.dir = here(); });
+
+  const revealImported = (made: string[]) => {
+    if (!made.length) return;
+    expand(ancestors(made[0]));
+    setSel(made);
+    requestAnimationFrame(() => treeRef.current?.querySelector(`[data-path="${CSS.escape(made[0])}"]`)?.scrollIntoView({ block: 'nearest' }));
+  };
+  const revealRef = useRef(revealImported);
+  revealRef.current = revealImported;
+  useEffect(() => {
+    const on = (e: Event) => { setErr(null); revealRef.current((e as CustomEvent<string[]>).detail); };
+    const onErr = (e: Event) => setErr((e as CustomEvent<string>).detail);
+    window.addEventListener('vx-imported', on);
+    window.addEventListener('vx-explorer-error', onErr);
+    return () => { window.removeEventListener('vx-imported', on); window.removeEventListener('vx-explorer-error', onErr); };
+  }, []);
+
+  // Files dragged in from Finder (the app gets their paths, not a browser drop): highlight the
+  // folder under the pointer, and copy them there on drop.
+  const dropRef = useRef<string | null>(null);
+  useEffect(() => onOsDrop(({ type, paths, x, y }) => {
+    const over = type === 'over' || type === 'enter' || type === 'drop' ? document.elementFromPoint(x, y) : null;
+    const inTree = over && treeRef.current?.contains(over);
+    const row = inTree ? (over.closest('[data-path]') as HTMLElement | null) : null;
+    const to = !inTree ? null : row ? (row.classList.contains('dir') ? row.dataset.path! : parentOf(row.dataset.path!)) : '';
+    if (type === 'drop') {
+      setDropTo(null);
+      dropRef.current = null;
+      if (to != null && paths.length) void run(async () => { await importInto(paths, to); });
+      return;
+    }
+    if (type === 'leave') { setDropTo(null); dropRef.current = null; return; }
+    if (to !== dropRef.current) { dropRef.current = to; setDropTo(to); }
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const click = (e: React.MouseEvent, n: TreeNode) => {
     if (e.metaKey || e.ctrlKey) {
       setSel((s) => (s.includes(n.path) ? s.filter((x) => x !== n.path) : [...s, n.path]));
@@ -236,8 +274,10 @@ export function Explorer() {
       e.dataTransfer.effectAllowed = 'move';
     },
     onDragOver: (e: React.DragEvent, node: TreeNode) => {
-      if (!e.dataTransfer.types.includes('application/x-veeria-paths')) return;
+      const kind = dragKind(e);
+      if (!kind) return;
       e.preventDefault();
+      if (kind === 'files') e.dataTransfer.dropEffect = 'copy';
       e.stopPropagation();
       setDropTo(node.file ? parentOf(node.path) : node.path);
     },
@@ -245,9 +285,12 @@ export function Explorer() {
       e.preventDefault();
       e.stopPropagation();
       const raw = e.dataTransfer.getData('application/x-veeria-paths');
-      const to = dropTo;
+      // The folder under the pointer (as the highlight shows it), read from the drop itself.
+      const row = (e.target as HTMLElement).closest('[data-path]') as HTMLElement | null;
+      const to = row && treeRef.current?.contains(row) ? (row.classList.contains('dir') ? row.dataset.path! : parentOf(row.dataset.path!)) : dropTo ?? '';
       setDropTo(null);
       if (raw && to != null) move(JSON.parse(raw), to);
+      else if (!raw && to != null && e.dataTransfer.files.length) void run(async () => { await importDropped([...e.dataTransfer.files], to); });
     },
   };
   const targets = menu?.node && sel.includes(menu.node.path) && sel.length > 1 ? sel : menu?.node ? [menu.node.path] : [];
@@ -272,7 +315,7 @@ export function Explorer() {
         tabIndex={0}
         onKeyDown={onKey}
         onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setSel([]); setMenu({ x: e.clientX, y: e.clientY, node: null }); } }}
-        onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-veeria-paths')) { e.preventDefault(); setDropTo(''); } }}
+        onDragOver={(e) => { if (dragKind(e)) { e.preventDefault(); setDropTo(''); } }}
         onDragLeave={(e) => { if (e.target === e.currentTarget) setDropTo(null); }}
         onDrop={rowProps.onDrop}
         onClick={(e) => { if (e.target === e.currentTarget) setSel([]); }}
@@ -304,6 +347,7 @@ export function Explorer() {
                 {n?.file && targets.length === 1 && item('Open', () => useStore.getState().open(n.path), '↵')}
                 {item('New file', () => startNew('new-file', dir))}
                 {item('New folder', () => startNew('new-dir', dir))}
+                {useStore.getState().core && item('Import files here…', () => void run(async () => { await pickAndImport(dir); }), '⌘I')}
                 {n && <div className="vx-menu-sep" />}
                 {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
                 {n?.file && targets.length === 1 && item('Duplicate', () => {
@@ -323,6 +367,12 @@ export function Explorer() {
       )}
     </>
   );
+}
+
+/** A drag the tree takes: its own rows being moved, or files from outside (browser demo). */
+function dragKind(e: React.DragEvent): 'move' | 'files' | null {
+  const t = e.dataTransfer.types;
+  return t.includes('application/x-veeria-paths') ? 'move' : t.includes('Files') ? 'files' : null;
 }
 
 function openTerminalAt(rel: string) {

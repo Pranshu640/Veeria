@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-module-graph"
+description = "Enables the module_graph command without any pre-configured scope."
+commands.allow = ["module_graph"]
+
+[[permission]]
+identifier = "deny-module-graph"
+description = "Denies the module_graph command without any pre-configured scope."
+commands.deny = ["module_graph"]

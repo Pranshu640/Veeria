@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "e2e:lock": "node e2e/review-lock.mjs",
     "e2e:smoke": "node e2e/smoke.mjs",
-    "bundle": "node ../../scripts/fetch-opencode.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "bundle": "node ../../scripts/fetch-opencode.mjs && node ../../scripts/fetch-typescript.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
     "e2e:a11y": "node e2e/a11y.mjs"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@veeria/contracts": "workspace:*",
     "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
     "elkjs": "^0.12.2",
     "marked": "^18.4.1",

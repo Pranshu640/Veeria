@@ -64,6 +64,10 @@ CREATE TABLE rewinds (
     at INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX rewinds_step ON rewinds(step_id, at);
 "#,
+    // v4, 2026-12-10: a project can be forgotten from the recent list (VEE-052)
+    r#"
+ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -174,7 +178,7 @@ impl Store {
         self.with(|db| {
             db.execute(
                 "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES (?1, ?2, ?3, 'null', ?4)
-                 ON CONFLICT(id) DO UPDATE SET name = ?3, root_path = ?2, opened_at = ?4",
+                 ON CONFLICT(id) DO UPDATE SET name = ?3, root_path = ?2, opened_at = ?4, hidden = 0",
                 params![p.id, p.root_path, p.name, at as i64],
             )
         })?;
@@ -260,7 +264,7 @@ impl Store {
 
     pub fn recent_projects(&self, limit: u32) -> Result<Vec<ProjectRow>> {
         self.with(|db| {
-            let mut st = db.prepare("SELECT id, root_path, name, settings, opened_at FROM projects ORDER BY opened_at DESC LIMIT ?1")?;
+            let mut st = db.prepare("SELECT id, root_path, name, settings, opened_at FROM projects WHERE hidden = 0 ORDER BY opened_at DESC LIMIT ?1")?;
             let rows = st.query_map(params![limit], |r| {
                 Ok(ProjectRow {
                     id: r.get(0)?,
@@ -274,7 +278,44 @@ impl Store {
         })
     }
 
+    /// Leave a project out of the recent list until it's opened again. Its threads
+    /// and history stay. Returns false for an unknown project.
+    pub fn hide_project(&self, project_id: &str) -> Result<bool> {
+        let n = self.with(|db| {
+            db.execute(
+                "UPDATE projects SET hidden = 1 WHERE id = ?1",
+                params![project_id],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
     // ---- threads and messages
+
+    pub fn rename_thread(&self, id: &str, title: &str, at: u64) -> Result<bool> {
+        let n = self.with(|db| {
+            db.execute(
+                "UPDATE threads SET title = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, title, at as i64],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
+    /// Delete a thread's conversation: the thread, its messages and its events.
+    /// Plans, proposals, question sets and checkpoints stay, because they are the
+    /// project's record of who wrote and reviewed what (ownership, walkthroughs).
+    pub fn delete_thread(&self, id: &str) -> Result<bool> {
+        let n = self.with(|db| {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("DELETE FROM messages WHERE thread_id = ?1", params![id])?;
+            tx.execute("DELETE FROM events WHERE thread_id = ?1", params![id])?;
+            let n = tx.execute("DELETE FROM threads WHERE id = ?1", params![id])?;
+            tx.commit()?;
+            Ok(n)
+        })?;
+        Ok(n > 0)
+    }
 
     pub fn upsert_thread(&self, t: &Thread, at: u64) -> Result<()> {
         self.with(|db| {
@@ -370,6 +411,39 @@ impl Store {
             rows.collect()
         })?;
         Ok(rows.iter().filter_map(|s| uj(s)).collect())
+    }
+
+    /// Everything Learn scores from: plans with their last update, their proposals
+    /// (hunks with decisions), and the project's question sets with `cleared`.
+    pub fn learning(&self, project_id: &str) -> Result<LearningRows> {
+        let plans: Vec<(String, i64)> = self.with(|db| {
+            let mut st = db.prepare(
+                "SELECT body, updated_at FROM plans WHERE project_id = ?1 ORDER BY updated_at",
+            )?;
+            let rows = st.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        let plans: Vec<(Plan, u64)> = plans
+            .iter()
+            .filter_map(|(b, at)| Some((uj::<Plan>(b)?, *at as u64)))
+            .collect();
+        let ids: Vec<String> = plans.iter().map(|(p, _)| p.id.clone()).collect();
+        let proposals = self.proposals(&ids)?;
+        let sets: Vec<(String, i64)> = self.with(|db| {
+            let mut st =
+                db.prepare("SELECT body, cleared FROM question_sets WHERE project_id = ?1")?;
+            let rows = st.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        let sets = sets
+            .iter()
+            .filter_map(|(b, c)| Some((uj::<QuestionSet>(b)?, *c != 0)))
+            .collect();
+        Ok(LearningRows {
+            plans,
+            proposals,
+            question_sets: sets,
+        })
     }
 
     pub fn save_proposal(&self, plan_id: &str, p: &StoredProposal, at: u64) -> Result<()> {
@@ -695,6 +769,13 @@ fn row_thread(r: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
     })
 }
 
+/// See [`Store::learning`].
+pub struct LearningRows {
+    pub plans: Vec<(Plan, u64)>,
+    pub proposals: Vec<StoredProposal>,
+    pub question_sets: Vec<(QuestionSet, bool)>,
+}
+
 /// What the gate keeps per step, in a form that survives restarts.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -708,6 +789,65 @@ pub struct StoredProposal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_delete_and_forget() {
+        let s = Store::memory().unwrap();
+        let p = Project {
+            id: "proj_1".into(),
+            name: "shop".into(),
+            root_path: "/x/shop".into(),
+            languages: vec![],
+            branch: "main".into(),
+        };
+        s.upsert_project(&p, 1).unwrap();
+        let t = |id: &str| Thread {
+            id: id.into(),
+            project_id: "proj_1".into(),
+            title: "chat".into(),
+            mode: ThreadMode::Review,
+            status: ThreadStatus::Idle,
+        };
+        s.upsert_thread(&t("thr_1"), 2).unwrap();
+        s.upsert_thread(&t("thr_2"), 2).unwrap();
+        for th in ["thr_1", "thr_2"] {
+            s.add_message(&format!("m_{th}"), th, "user", "hi", None, 3)
+                .unwrap();
+            s.add_event(
+                Some(th),
+                4,
+                &ServerEvent::AgentError {
+                    thread_id: th.into(),
+                    message: "x".into(),
+                },
+            )
+            .unwrap();
+        }
+
+        assert!(s.rename_thread("thr_1", "Fix the cart total", 5).unwrap());
+        let got = s.thread("thr_1").unwrap().unwrap();
+        assert_eq!(got.thread.title, "Fix the cart total");
+        assert_eq!(got.updated_at, 5);
+        assert!(!s.rename_thread("nope", "x", 5).unwrap());
+
+        assert!(s.delete_thread("thr_1").unwrap());
+        assert!(s.thread("thr_1").unwrap().is_none());
+        assert!(s.messages("thr_1").unwrap().is_empty());
+        assert!(s.events("thr_1").unwrap().is_empty());
+        assert!(!s.delete_thread("thr_1").unwrap());
+        // The other thread is untouched.
+        assert_eq!(s.messages("thr_2").unwrap().len(), 1);
+        assert_eq!(s.events("thr_2").unwrap().len(), 1);
+        assert_eq!(s.threads("proj_1").unwrap().len(), 1);
+
+        assert!(s.hide_project("proj_1").unwrap());
+        assert!(s.recent_projects(10).unwrap().is_empty());
+        assert!(!s.hide_project("nope").unwrap());
+        // Opening it again brings it back, threads and all.
+        s.upsert_project(&p, 6).unwrap();
+        assert_eq!(s.recent_projects(10).unwrap().len(), 1);
+        assert_eq!(s.threads("proj_1").unwrap().len(), 1);
+    }
 
     #[test]
     fn roundtrip() {

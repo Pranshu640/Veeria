@@ -9,6 +9,12 @@ import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let msgSeq = 0;
 
+/**
+ * Files dropped on the browser demo, by the stand-in path fs_import receives (the demo has no
+ * disk). Filled by shell/importFiles.ts.
+ */
+export const demoUploads = new Map<string, string>();
+
 export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   const files: Record<string, string> = { ...TASKLY_FILES };
   const plan = structuredClone(PLAN);
@@ -266,6 +272,23 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         files[to] = files[from];
         return;
       }
+      case 'fs_import': {
+        const { paths, dir } = args as ClientCalls['fs_import'];
+        const out: string[] = [];
+        for (const src of paths) {
+          const name = src.split('/').pop() ?? 'file';
+          const taken = (n: string) => Object.keys(files).some((k) => k === (dir ? `${dir}/${n}` : n) || k.startsWith((dir ? `${dir}/${n}` : n) + '/'));
+          const dot = name.lastIndexOf('.');
+          const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+          let n = name;
+          for (let i = 2; taken(n); i++) n = `${stem} ${i}${ext}`;
+          const rel = dir ? `${dir}/${n}` : n;
+          lockCheck(rel);
+          files[rel] = demoUploads.get(src) ?? '';
+          out.push(rel);
+        }
+        return out;
+      }
       case 'fs_delete': {
         const { path } = args as ClientCalls['fs_delete'];
         lockCheck(path);
@@ -286,9 +309,22 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       case 'walkthrough_quiz': {
         const { walkthroughId, threadId } = args as ClientCalls['walkthrough_quiz'];
         await sleep(700);
-        const set = { id: `tq-${walkthroughId}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
+        const set = { id: `tq-${walkthroughId}-${Date.now().toString(36)}`, threadId, walkthroughId, required: false, questions: TOUR_QS };
         emit({ type: 'questions.asked', set });
         return set;
+      }
+      case 'ownership_get': {
+        const { projectId } = args as ClientCalls['ownership_get'];
+        // Loaded lazily: these read the store, and the store loads this engine (via the
+        // bridge), so a static import is a cycle that breaks the production bundle.
+        const { demoOwnership } = await import('./ownership');
+        return demoOwnership(projectId);
+      }
+      case 'module_graph': {
+        const { projectId, folder } = args as ClientCalls['module_graph'];
+        const [{ demoOwnership }, { demoModuleGraph }] = await Promise.all([import('./ownership'), import('./imports')]);
+        const own = demoOwnership(projectId);
+        return demoModuleGraph((f) => own.files.find((x) => x.file === f)?.score ?? 0, folder);
       }
       case 'walkthrough_list':
         return walks;

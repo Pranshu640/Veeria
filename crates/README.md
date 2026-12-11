@@ -47,6 +47,13 @@ what was accepted, rejected (with reasons) or rewritten.
 
 Project settings live in `.veeria/settings.json`; extra risk rules for the agent in `.veeria/guidelines.md`.
 
+After every step the core runs these checks: syntax (tree-sitter), types
+(VEE-045), and the project's check command when it is set. The types check
+asks the file's language server (ty, or TypeScript 7) for errors in the text
+before and after the step. Only errors the step added fail it, matched by code
+and message. With no server, or no answer within 30 s, the check is skipped
+and the skip is noted in the Output panel.
+
 ## Call graph
 
 tree-sitter for JavaScript, TypeScript/TSX and Python: functions, methods,
@@ -65,8 +72,10 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | project_open | rootPath | ProjectOpened |
 | project_settings_update | projectId, settings | ProjectSettings |
 | thread_create | projectId, title?, mode | Thread |
-| thread_send | threadId, text, mode, files? | – (a message while a plan/clarify card is open answers it); files are absolute paths: images and PDFs go to the model as file parts, text files are inlined) |
+| thread_send | threadId, text, mode, context?, files? | – (a message while a plan/clarify card is open answers it; `context` = {activeFile?, selection?: {start, end, text}, openFiles, problems?} adds a "[veeria editor context]" block before the text; `files` are absolute paths: images and PDFs go to the model as file parts, text files are inlined) |
 | thread_cancel | threadId | – |
+| thread_rename | threadId, title | Thread (whitespace collapsed, max 120 chars; also sent as thread.updated) |
+| thread_delete | threadId | – (cancels a working thread and abandons its unfinished plans; refused while one of its steps is under review; then `thread.deleted {threadId, projectId}`. Plans, proposals, quiz results and checkpoints stay, so ownership doesn't change) |
 | clarify_answer | threadId, answers | – |
 | plan_update | planId, steps, comment? | Plan |
 | plan_approve | planId | Plan |
@@ -92,20 +101,34 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | fs_rename | from, to | – (refused while a step touching either path is in review) |
 | fs_delete | path, permanent? | – (to the OS Trash unless permanent; same gate; never falls back to a permanent delete) |
 | fs_copy | from, to | – (Duplicate; refuses to replace anything) |
+| fs_import | paths (absolute, from anywhere), dir (project-relative, "" = root) | string[] (created paths; a taken name gets " 2", " 3"…; never replaces; .git refused) |
 | search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
 | projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
+| projects_forget | projectId | – (hides it from projects_recent until it's opened again; nothing is deleted) |
 | threads_list | projectId | ThreadSummary[] (most recently active first; `messageCount` 0 = never used). A thread named "New thread" takes its title from the first message (thread.updated). |
 | thread_load | threadId | ThreadFeed: messages and events in time order, plus the latest plan |
 | usage_summary | days? (30) | UsageDay[] |
 | walkthrough_create | projectId, entry (function/route name, node id or file), title? | Walkthrough (stops in call order; notes follow in `walkthrough.updated`) |
 | walkthrough_list / walkthrough_get | projectId / walkthroughId | Walkthrough[] (newest first) / Walkthrough |
+| walkthrough_quiz | walkthroughId, threadId | QuestionSet (1 to 3 questions with walkthroughId set, also sent as `questions.asked`; answer with questions_answer) |
+| ownership_get | projectId | ProjectOwnership (score 0 to 100 per touched file and for the project, from decided hunks, applied Coach steps and cleared questions in veeria.db) |
+| module_graph | projectId, folder? | ModuleGraph (files with ownership score, cross-file call edges; at most 400 files, `truncated` when cut) |
 | log_recent | projectId? | LogLine[] (last 1000 Output panel lines, oldest first) |
 | settings_get | projectId? | SettingsSnapshot {app, project? (effective), projectSource?, fileKeys} |
 | settings_update | projectId?, app?, project? | SettingsSnapshot (applied live; emits `settings.changed`) |
-| lsp_sync | projectId, path, text | – (opens or updates a .py file in the Python language server; diagnostics follow as `lsp.diagnostics`) |
+| lsp_sync | projectId, path, text | – (opens or updates a Python or JS/TS file in its language server; diagnostics follow as `lsp.diagnostics`) |
 | lsp_close | projectId, path | – |
 | lsp_hover | projectId, path, line, col (1-based) | string? (markdown) |
 | lsp_definition | projectId, path, line, col | LspLocation[] {path, start, end} |
+| lsp_completion | projectId, path, line, col | LspCompletionList {items: LspCompletion[] (label, kind, detail?, documentation?, insertText, snippet, range?, additionalEdits (auto-imports), sortText?, filterText?, resolve?), incomplete} |
+| lsp_completion_resolve | projectId, path, resolve (from an item) | LspCompletion with docs and auto-import edits filled in |
+| lsp_signature_help | projectId, path, line, col | LspSignatureHelp? {signatures: {label, documentation?, parameters: {label, documentation?}[]}[], activeSignature, activeParameter} |
+| lsp_references | projectId, path, line, col | LspLocation[] (declaration included) |
+| lsp_rename | projectId, path, line, col, newName | LspRenameResult {files: {path, edits: {start, end, newText}[]}[], skipped}: edits only, nothing is written; edits outside the project or in node_modules are dropped and counted in `skipped` |
+| lsp_document_symbols | projectId, path | LspSymbol[] (tree: name, detail?, kind, start, end, selectionStart, selectionEnd, children) |
+| lsp_format | projectId, path, range? {start, end}, tabSize? (2), insertSpaces? (true) | LspTextEdit[] (nothing is written) |
+| lsp_code_actions | projectId, path, start, end, diagnostics? | LspCodeAction[] {title, kind?, preferred, edits?: LspFileEdit[], resolve?, disabledReason?}; the server's own diagnostics in range are sent along |
+| lsp_code_action_resolve | projectId, path, resolve | LspCodeAction with `edits` filled in |
 | command_answer | runId, approve, note? | – (approve runs it now; decline tells the agent, with the note) |
 | command_cancel | runId | – (stops a running command; declines a pending one) |
 | commands_list | threadId | CommandRun[] (oldest first, from veeria.db) |
@@ -114,7 +137,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | models_keys | – | ProviderKey[] {provider, storedIn: "keychain" or "file"} (never the key) |
 | models_remove_key | provider | – (deleted from the keychain; idle OpenCode runs restart without it) |
 
-Events on `veeria://event`: `thread.updated`, `agent.delta` (`done: true` ends a
+Events on `veeria://event`: `thread.updated`, `thread.deleted`, `agent.delta` (`done: true` ends a
 turn), `agent.tool`, `agent.status`, `agent.error`, `clarify.asked`,
 `plan.proposed`, `plan.updated`, `step.proposed`, `hunk.updated`,
 `hunk.answered`, `step.applied`, `check.result`, `coach.hints` (coach-mode steps
@@ -130,10 +153,19 @@ reason; `blocked`: veeria refused it, show `blockedReason`), `command.output`
 {threadId, runId, stream: stdout|stderr, chunk} (live output, not stored),
 `command.updated` {run} (running, rejected, done, failed, timed-out, cancelled;
 `exitCode`, `durationMs` and `outputTail`, the last 16 KB, when it ends), `lsp.diagnostics` {projectId, path,
-diagnostics: LspDiagnostic[]} (Python only, from Astral's `ty server`; found via
-`VEERIA_PY_LSP`, a `ty` bundled next to the app, then PATH: ty,
-basedpyright-langserver, pyright-langserver. With no server installed the lsp
-calls fail with "no Python language server found").
+diagnostics: LspDiagnostic[]}. One language server per project and language:
+Python (.py, .pyi) uses Astral's `ty server`, found via `VEERIA_PY_LSP`, a `ty`
+bundled next to the app, then PATH (ty, basedpyright-langserver,
+pyright-langserver). JS/TS (.ts .tsx .mts .cts .js .jsx .mjs .cjs, VEE-041) uses
+TypeScript 7's native `tsc --lsp --stdio`, found via `VEERIA_TS_LSP`, the
+project's own `node_modules/@typescript/typescript-<platform>/lib/tsc`, the copy
+shipped with the app (`typescript/lib/tsc` in its resources, fetched by
+`scripts/fetch-typescript.mjs`), the dev copy that script leaves in
+src-tauri/resources/typescript, then a `tsc` on PATH that is version 7 or later.
+TypeScript 7 only answers pull requests (`textDocument/diagnostic`), so the core
+pulls after each sync and re-checks other open files. The event is the same
+either way. With no server, the lsp calls fail with "no Python language server
+found" or "no TypeScript 7 language server found").
 
 Project settings precedence, strongest first, merged key by key: the repo's
 `.veeria/settings.json` (only the keys it sets; listed in `fileKeys`), the project's
@@ -261,6 +293,13 @@ a temp dir): `XDG_DATA_HOME/opencode/{opencode.db, log/, snapshot/, repos/, auth
 `XDG_CACHE_HOME/opencode/bin`, and the npm cache (`npm_config_cache`). macOS uses
 the same XDG variables when they are set. Threads survive restarts because veeria
 rebuilds context from veeria.db into the first prompt of a fresh session.
+
+No sidecar outlives veeria. The app's exit event and SIGTERM, SIGINT or SIGHUP
+(`Engine::stop_on_signals`) both run `shutdown`. Each run also writes its
+sidecar's pid to `opencode.pid`. After a crash, a force quit or a SIGKILL, the
+next start stops any `opencode serve` still running from a dead veeria and
+removes its runtime dir. Language servers exit on their own when their pipe
+closes.
 
 ## Running it
 

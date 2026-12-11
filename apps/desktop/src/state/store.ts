@@ -738,7 +738,7 @@ export const useStore = create<State>((set, get) => ({
       // A core without walkthroughs: veeria explains it in the thread instead.
       const threadId = get().threadId;
       if (/not found|unknown|command/i.test(String(err)) && threadId) {
-        void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode });
+        void safeCall('thread_send', { threadId, text: `Walk me through ${t}, function by function, in the order the code runs.`, mode: get().thread.mode, context: null });
       } else set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't build that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
       return;
     }
@@ -774,16 +774,23 @@ export const useStore = create<State>((set, get) => ({
     const p = get().project;
     if (!p || get().quizzing) return;
     set({ tour: null, quizzing: walkId });
+    // The quiz lands in the thread it started in: if you open another thread or project
+    // while it is being written, it is dropped here (the core still saves it to its thread).
+    let threadId = get().threadId;
+    const still = () => get().project?.id === p.id && get().threadId === threadId;
     try {
-      let threadId = get().threadId;
       if (!threadId) {
-        threadId = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        const made = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        if (!still()) return;
+        threadId = made;
         set({ threadId, threadOrigin: 'new' });
       }
-      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet & { walkthroughId?: string };
+      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet;
+      if (!still()) return;
       // questions.asked usually lands first; this covers a core that only returns the set.
       set((s) => (s.feed.some((f) => f.kind === 'questions' && f.set.id === qs.id) ? {} : { feed: [...s.feed, { kind: 'questions', id: nid('q'), set: { walkthroughId: walkId, ...qs } }] }));
     } catch (err) {
+      if (!still()) return;
       const old = /not found|unknown|command/i.test(String(err));
       set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: old ? 'This version of veeria can\'t write questions about a walkthrough yet.' : `Couldn't write questions about that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
     } finally {
@@ -849,7 +856,7 @@ export const useStore = create<State>((set, get) => ({
     const { files, saved } = get();
     const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
     void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
-      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, ...(paths.length ? { files: paths } : {}) });
+      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: null, ...(paths.length ? { files: paths } : {}) });
     });
   },
   answerQuestions(setId, answers) {

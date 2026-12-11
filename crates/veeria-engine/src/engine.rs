@@ -46,7 +46,7 @@ struct Inner {
     /// waits on the state or gate locks.
     persist: Mutex<Persist>,
     /// Python language servers, one per project, started on first use.
-    lsp: tokio::sync::Mutex<HashMap<Id, Arc<crate::lsp::LspClient>>>,
+    lsp: tokio::sync::Mutex<HashMap<(Id, crate::lsp::LspLang), Arc<crate::lsp::LspClient>>>,
     /// Recent Output panel lines (not stored in veeria.db).
     logs: Mutex<std::collections::VecDeque<LogLine>>,
     /// Provider keys (VEE-034): the OS keychain, or keys.json without one.
@@ -64,6 +64,8 @@ struct Persist {
     thread_project: HashMap<Id, Id>,
     /// Assistant text so far, per OpenCode message id: (thread, text).
     drafts: HashMap<Id, (Id, String)>,
+    /// Threads deleted in this run: late events for them are not saved (VEE-052).
+    deleted: HashSet<Id>,
 }
 
 struct ProjectRt {
@@ -104,6 +106,10 @@ struct CmdRt {
     /// Stops it while it runs.
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
+
+/// How long the after-step type check waits for the language server (a cold
+/// TypeScript project can take a while to load).
+const TYPES_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct QSet {
     set: QuestionSet,
@@ -181,7 +187,12 @@ fn gate_err(e: GateError) -> anyhow::Error {
 impl Engine {
     pub async fn start(cfg: EngineConfig) -> Result<Engine> {
         std::fs::create_dir_all(&cfg.data_dir)?;
-        opencode::Isolation::sweep(&cfg.data_dir);
+        let reaped = opencode::Isolation::sweep(&cfg.data_dir);
+        if reaped > 0 {
+            tracing::warn!(
+                "stopped {reaped} OpenCode sidecar(s) left running by an earlier veeria"
+            );
+        }
         let store = Store::open(&cfg.data_dir.join("veeria.db"))?;
         match store.import_legacy(&cfg.data_dir) {
             Ok(0) => {}
@@ -258,22 +269,34 @@ impl Engine {
 
     // ---------------------------------------------------------------- language server
 
-    /// The project's Python language server, started on first use.
-    async fn python_lsp(&self, project_id: &str) -> Result<Arc<crate::lsp::LspClient>> {
+    /// The project's language server for `lang`, started on first use.
+    async fn lsp_client(
+        &self,
+        project_id: &str,
+        lang: crate::lsp::LspLang,
+    ) -> Result<Arc<crate::lsp::LspClient>> {
+        use crate::lsp::LspLang;
         let mut map = self.0.lsp.lock().await;
-        if let Some(c) = map.get(project_id) {
+        let key = (project_id.to_string(), lang);
+        if let Some(c) = map.get(&key) {
             return Ok(c.clone());
         }
         let root = self.gate(project_id)?.lock().unwrap().root.clone();
-        let cmd = crate::lsp::find_python_server().ok_or_else(|| {
-            anyhow!("no Python language server found (install ty, or set VEERIA_PY_LSP)")
+        let cmd = crate::lsp::find_server(lang, &root).ok_or_else(|| match lang {
+            LspLang::Python => {
+                anyhow!("no Python language server found (install ty, or set VEERIA_PY_LSP)")
+            }
+            LspLang::TypeScript => anyhow!(
+                "no TypeScript 7 language server found (add typescript@7 to the project, or set VEERIA_TS_LSP)"
+            ),
         })?;
         self.log(
             Some(project_id),
             LogSource::Engine,
             LogLevel::Info,
             format!(
-                "starting the Python language server ({})",
+                "starting the {} language server ({})",
+                lang.label(),
                 cmd.program.display()
             ),
         );
@@ -292,35 +315,43 @@ impl Engine {
                 Some(project_id),
                 LogSource::Engine,
                 LogLevel::Error,
-                format!("Python language server: {err:#}"),
+                format!("{} language server: {err:#}", lang.label()),
             );
             err
         })?;
-        map.insert(project_id.into(), client.clone());
+        map.insert(key, client.clone());
         Ok(client)
     }
 
-    fn lsp_rel(&self, project_id: &str, path: &str) -> Result<String> {
+    fn lsp_rel(&self, project_id: &str, path: &str) -> Result<(String, crate::lsp::LspLang)> {
         let root = self.gate(project_id)?.lock().unwrap().root.clone();
         let rel = crate::gate::rel_in(&root, path).map_err(gate_err)?;
-        if !rel.ends_with(".py") && !rel.ends_with(".pyi") {
-            bail!("language server support is for Python files; {rel} is handled in the editor");
+        match crate::lsp::LspLang::of(&rel) {
+            Some(lang) => Ok((rel, lang)),
+            None => bail!(
+                "language server support is for Python, TypeScript and JavaScript files; {rel} is handled in the editor"
+            ),
         }
-        Ok(rel)
     }
 
-    /// Sends a Python file's current text (on open and on every change).
+    /// Sends a file's current text (on open and on every change).
     pub async fn lsp_sync(&self, project_id: &str, path: &str, text: &str) -> Result<()> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .set_text(&rel, text)
             .await
     }
 
     pub async fn lsp_close(&self, project_id: &str, path: &str) -> Result<()> {
-        let rel = self.lsp_rel(project_id, path)?;
-        let c = self.0.lsp.lock().await.get(project_id).cloned();
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        let c = self
+            .0
+            .lsp
+            .lock()
+            .await
+            .get(&(project_id.to_string(), lang))
+            .cloned();
         match c {
             Some(c) => c.close(&rel).await,
             None => Ok(()),
@@ -334,8 +365,8 @@ impl Engine {
         line: u32,
         col: u32,
     ) -> Result<Option<String>> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .hover(&rel, line, col)
             .await
@@ -348,11 +379,132 @@ impl Engine {
         line: u32,
         col: u32,
     ) -> Result<Vec<LspLocation>> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .definition(&rel, line, col)
             .await
+    }
+
+    async fn lsp_for(
+        &self,
+        project_id: &str,
+        path: &str,
+    ) -> Result<(String, Arc<crate::lsp::LspClient>)> {
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        Ok((rel, self.lsp_client(project_id, lang).await?))
+    }
+
+    pub async fn lsp_completion(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<LspCompletionList> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.completion(&rel, line, col).await
+    }
+
+    pub async fn lsp_completion_resolve(
+        &self,
+        project_id: &str,
+        path: &str,
+        resolve: &str,
+    ) -> Result<LspCompletion> {
+        let (_, c) = self.lsp_for(project_id, path).await?;
+        c.completion_resolve(resolve).await
+    }
+
+    pub async fn lsp_signature_help(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Option<LspSignatureHelp>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.signature_help(&rel, line, col).await
+    }
+
+    pub async fn lsp_references(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+    ) -> Result<Vec<LspLocation>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.references(&rel, line, col).await
+    }
+
+    pub async fn lsp_document_symbols(
+        &self,
+        project_id: &str,
+        path: &str,
+    ) -> Result<Vec<LspSymbol>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.document_symbols(&rel).await
+    }
+
+    /// Formatting edits (whole document without `range`). Nothing is written.
+    pub async fn lsp_format(
+        &self,
+        project_id: &str,
+        path: &str,
+        range: Option<LspRange>,
+        tab_size: Option<u32>,
+        insert_spaces: Option<bool>,
+    ) -> Result<Vec<LspTextEdit>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.format(
+            &rel,
+            range.map(|r| (r.start, r.end)),
+            tab_size.unwrap_or(2),
+            insert_spaces.unwrap_or(true),
+        )
+        .await
+    }
+
+    pub async fn lsp_code_actions(
+        &self,
+        project_id: &str,
+        path: &str,
+        start: TextPos,
+        end: TextPos,
+        diagnostics: Option<Vec<LspDiagnostic>>,
+    ) -> Result<Vec<LspCodeAction>> {
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.code_actions(&rel, &start, &end, &diagnostics.unwrap_or_default())
+            .await
+    }
+
+    pub async fn lsp_code_action_resolve(
+        &self,
+        project_id: &str,
+        path: &str,
+        resolve: &str,
+    ) -> Result<LspCodeAction> {
+        let (_, c) = self.lsp_for(project_id, path).await?;
+        c.code_action_resolve(resolve).await
+    }
+
+    /// The edits renaming the symbol at `line:col` would make. Nothing is written: the
+    /// UI applies them like the person's own edits.
+    pub async fn lsp_rename(
+        &self,
+        project_id: &str,
+        path: &str,
+        line: u32,
+        col: u32,
+        new_name: &str,
+    ) -> Result<LspRenameResult> {
+        let name = new_name.trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            bail!("a new name can't be empty or contain spaces");
+        }
+        let (rel, c) = self.lsp_for(project_id, path).await?;
+        c.rename(&rel, line, col, name).await
     }
 
     // ---------------------------------------------------------------- walkthroughs
@@ -488,6 +640,129 @@ impl Engine {
             .ok_or_else(|| anyhow!("unknown walkthrough {walkthrough_id}"))
     }
 
+    /// End-of-tour questions (VEE-029 T5): 2 or 3 questions about the tour's stops,
+    /// posted to `thread_id` like the agent's own. Answers go through `questions_answer`.
+    pub async fn walkthrough_quiz(
+        &self,
+        walkthrough_id: &str,
+        thread_id: &str,
+    ) -> Result<QuestionSet> {
+        const PER_STOP_LINES: usize = 60;
+        let w = self.walkthrough_get(walkthrough_id)?;
+        let pid = self.thread_project(thread_id)?;
+        if pid != w.project_id {
+            bail!("that walkthrough belongs to another project");
+        }
+        let root = self.gate(&pid)?.lock().unwrap().root.clone();
+        let mut body = String::new();
+        for s in &w.stops {
+            let text = std::fs::read_to_string(root.join(&s.file)).unwrap_or_default();
+            let code: Vec<&str> = text
+                .lines()
+                .skip(s.lines.start.saturating_sub(1) as usize)
+                .take((s.lines.end + 1).saturating_sub(s.lines.start) as usize)
+                .take(PER_STOP_LINES)
+                .collect();
+            body.push_str(&format!(
+                "stop: {}\nfile: {} lines {}-{}\nnote: {}\n```\n{}\n```\n\n",
+                s.id,
+                s.file,
+                s.lines.start,
+                s.lines.end,
+                if s.note.is_empty() { "(none)" } else { &s.note },
+                code.join("\n")
+            ));
+        }
+        let prompt = format!(
+            "You are veeria. A developer just finished a walkthrough of this code, titled \"{}\". Write 2 or 3 short questions that check they understood how it works: the flow between stops, why a step exists, an edge case or side effect. Not trivia about names or syntax. Each question is about one stop. Plain words, no emoji, no exclamation marks.\n\n{body}Reply with JSON only: [{{\"stop\": \"<stop id>\", \"question\": \"...\", \"expected\": \"what a good answer mentions\", \"choices\": []}}]. Leave choices empty for free-text answers.",
+            w.title
+        );
+        let answer = self.oneshot(&pid, &prompt).await?;
+        let Some(Value::Array(items)) = extract_json(&answer) else {
+            bail!("veeria could not write questions for this tour right now");
+        };
+        let questions: Vec<ComprehensionQuestion> = items
+            .iter()
+            .filter_map(|i| {
+                let q = i["question"].as_str()?.trim();
+                if q.is_empty() {
+                    return None;
+                }
+                let stop = i["stop"]
+                    .as_str()
+                    .and_then(|id| w.stops.iter().find(|s| s.id == id));
+                Some(ComprehensionQuestion {
+                    id: new_id("cq"),
+                    question: q.to_string(),
+                    expected: i["expected"].as_str().map(|e| e.trim().to_string()),
+                    choices: i["choices"]
+                        .as_array()
+                        .map(|c| {
+                            c.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    file: stop.map(|s| s.file.clone()),
+                    range: stop.map(|s| s.lines.clone()),
+                })
+            })
+            .take(3)
+            .collect();
+        if questions.is_empty() {
+            bail!("veeria could not write questions for this tour right now");
+        }
+        let set = QuestionSet {
+            id: new_id("qs"),
+            thread_id: thread_id.into(),
+            plan_id: None,
+            walkthrough_id: Some(w.id.clone()),
+            required: false,
+            questions,
+        };
+        Ok(self.post_questions(&pid, set))
+    }
+
+    // ---------------------------------------------------------------- Learn (VEE-028)
+
+    /// How well you know this project, scored from veeria.db.
+    pub fn ownership_get(&self, project_id: &str) -> Result<ProjectOwnership> {
+        let g = self.gate(project_id)?;
+        let mut gg = g.lock().unwrap();
+        let rows = self.learning_now(project_id, &gg)?;
+        gg.index.refresh();
+        Ok(crate::learn::ownership(project_id, &rows, &gg.index))
+    }
+
+    /// File-level code map from the call graph, with your ownership score per file.
+    pub fn module_graph(&self, project_id: &str, folder: Option<&str>) -> Result<ModuleGraph> {
+        let g = self.gate(project_id)?;
+        let mut gg = g.lock().unwrap();
+        let rows = self.learning_now(project_id, &gg)?;
+        gg.index.refresh();
+        let own = crate::learn::ownership(project_id, &rows, &gg.index);
+        Ok(crate::learn::module_graph(&gg.index, &own, folder))
+    }
+
+    /// Learning rows that include every decision the gate holds. Plan snapshots are
+    /// saved from a spawned task after each event, so the store can lag a decision
+    /// by a moment: overlay the gate's live plans (read with the gate locked) on it.
+    fn learning_now(&self, project_id: &str, gate: &Gate) -> Result<crate::store::LearningRows> {
+        let mut rows = self.0.store.learning(project_id)?;
+        for plan_id in gate.plan_ids() {
+            let Some((plan, props)) = gate.snapshot(&plan_id) else {
+                continue;
+            };
+            match rows.plans.iter_mut().find(|(p, _)| p.id == plan_id) {
+                Some(row) => row.0 = plan,
+                None => rows.plans.push((plan, now_ms())),
+            }
+            rows.proposals.retain(|p| p.step.plan_id != plan_id);
+            rows.proposals.extend(props);
+        }
+        Ok(rows)
+    }
+
     /// Output panel history, oldest first; all projects when none is named.
     pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
         self.0
@@ -579,6 +854,41 @@ impl Engine {
         }
     }
 
+    /// Stops the sidecars and language servers when the process is told to quit by a
+    /// signal (SIGTERM, SIGINT, SIGHUP; Ctrl+C on Windows), then exits. A window close
+    /// goes through `shutdown` on the app's exit event; this covers `kill`, a logout
+    /// and a terminal closing under `tauri dev`. Call once, inside the runtime.
+    pub fn stop_on_signals(&self) {
+        let e = self.clone();
+        tokio::spawn(async move {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
+                let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
+                    signal(SignalKind::terminate()),
+                    signal(SignalKind::interrupt()),
+                    signal(SignalKind::hangup()),
+                ) else {
+                    return;
+                };
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = int.recv() => {}
+                    _ = hup.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                if tokio::signal::ctrl_c().await.is_err() {
+                    return;
+                }
+            }
+            tracing::info!("signal received: stopping OpenCode and language servers");
+            e.shutdown().await;
+            std::process::exit(0);
+        });
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
         self.0.events.subscribe()
     }
@@ -596,7 +906,7 @@ impl Engine {
         let store = &self.0.store;
         let (thread, plan) = {
             let mut p = self.0.persist.lock().unwrap();
-            match ev {
+            let (thread, plan) = match ev {
                 ServerEvent::AgentDelta {
                     thread_id,
                     message_id,
@@ -619,11 +929,15 @@ impl Engine {
                 | ServerEvent::LogAdded { .. }
                 | ServerEvent::WalkthroughUpdated { .. }
                 | ServerEvent::LspDiagnostics { .. }
+                | ServerEvent::ThreadDeleted { .. }
                 | ServerEvent::CommandOutput { .. } => return,
                 ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run } => {
                     (Some(run.thread_id.clone()), None)
                 }
                 ServerEvent::ThreadUpdated { thread } => {
+                    if p.deleted.contains(&thread.id) {
+                        return;
+                    }
                     p.thread_project
                         .insert(thread.id.clone(), thread.project_id.clone());
                     if let Err(e) = store.upsert_thread(thread, at) {
@@ -676,7 +990,11 @@ impl Engine {
                     let plan = step.and_then(|s| p.step_plan.get(&s).cloned());
                     (thread, plan)
                 }
+            };
+            if thread.as_ref().is_some_and(|t| p.deleted.contains(t)) {
+                return;
             }
+            (thread, plan)
         };
         if let Err(e) = store.add_event(thread.as_deref(), at, ev) {
             tracing::warn!("saving event: {e}");
@@ -897,6 +1215,8 @@ impl Engine {
         let pid = project_id_for(&root);
         if let Some(p) = self.0.st.lock().unwrap().projects.get(&pid) {
             let settings = p.gate.lock().unwrap().settings.clone();
+            // Opening it again moves it to the top of the recent list (and back onto it).
+            self.0.store.upsert_project(&p.project, now_ms())?;
             return Ok(ProjectOpened {
                 project: p.project.clone(),
                 settings,
@@ -1455,6 +1775,7 @@ impl Engine {
         thread_id: &str,
         text: &str,
         mode: ThreadMode,
+        context: Option<EditorContext>,
         files: &[String],
     ) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
@@ -1566,6 +1887,10 @@ impl Engine {
                 }
             }
         };
+        let context_note = match &context {
+            Some(c) => self.context_note(&pid, c).await,
+            None => String::new(),
+        };
         let plan_now = if fresh {
             self.gate(&pid)?.lock().unwrap().latest_plan(thread_id)
         } else {
@@ -1589,6 +1914,7 @@ impl Engine {
             if mode == ThreadMode::Coach {
                 prompt.push_str("[veeria] The person is in coach mode: they will write the code themselves from your proposal's hints.\n\n");
             }
+            prompt.push_str(&context_note);
             prompt.push_str(text);
             prompt.push_str(&attached.inline);
             t.last_prompt = Some(prompt.clone());
@@ -1619,6 +1945,94 @@ impl Engine {
             .await?;
         self.spawn_watchdog(thread_id);
         Ok(())
+    }
+
+    /// The "[veeria editor context]" block put before a message (VEE-051): the focused
+    /// file, the selection, the file's current problems and the other open tabs.
+    /// Problems come from the UI when it sends them, else from the language server's
+    /// latest answer for that file (a server is never started just for this).
+    async fn context_note(&self, project_id: &str, c: &EditorContext) -> String {
+        const MAX_SELECTION: usize = 6000;
+        const MAX_PROBLEMS: usize = 20;
+        const MAX_TABS: usize = 10;
+        let Ok(g) = self.gate(project_id) else {
+            return String::new();
+        };
+        let root = g.lock().unwrap().root.clone();
+        let rel = c
+            .active_file
+            .as_deref()
+            .and_then(|f| crate::gate::rel_in(&root, f).ok());
+        let mut out = String::new();
+        if let Some(rel) = &rel {
+            out.push_str(&format!("The person is looking at `{rel}`"));
+            match &c.selection {
+                Some(sel) if !sel.text.trim().is_empty() => {
+                    out.push_str(&format!(
+                        ", with lines {}-{} selected",
+                        sel.start.line, sel.end.line
+                    ));
+                    let mut text: String = sel.text.chars().take(MAX_SELECTION).collect();
+                    if text.len() < sel.text.len() {
+                        text.push_str("\n... (cut)");
+                    }
+                    out.push_str(&format!(":\n```\n{text}\n```\n"));
+                }
+                Some(sel) => out.push_str(&format!(", cursor on line {}.\n", sel.start.line)),
+                None => out.push_str(".\n"),
+            }
+            let problems = match &c.problems {
+                Some(p) => Some(p.clone()),
+                None => {
+                    let lang = crate::lsp::LspLang::of(rel);
+                    let client = match lang {
+                        Some(l) => self
+                            .0
+                            .lsp
+                            .lock()
+                            .await
+                            .get(&(project_id.to_string(), l))
+                            .cloned(),
+                        None => None,
+                    };
+                    client.and_then(|cl| cl.cached_diagnostics(rel))
+                }
+            };
+            let mut problems: Vec<LspDiagnostic> = problems
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| d.severity != Severity::Info)
+                .collect();
+            problems.sort_by_key(|d| (d.severity != Severity::Error, d.start.line));
+            if !problems.is_empty() {
+                out.push_str(&format!("Problems in `{rel}` right now:\n"));
+                for d in problems.iter().take(MAX_PROBLEMS) {
+                    let sev = if d.severity == Severity::Error {
+                        "error"
+                    } else {
+                        "warning"
+                    };
+                    out.push_str(&format!("- line {}: {sev}: {}\n", d.start.line, d.message));
+                }
+                if problems.len() > MAX_PROBLEMS {
+                    out.push_str(&format!("- ({} more)\n", problems.len() - MAX_PROBLEMS));
+                }
+            }
+        }
+        let tabs: Vec<String> = c
+            .open_files
+            .iter()
+            .filter_map(|f| crate::gate::rel_in(&root, f).ok())
+            .filter(|f| Some(f) != rel.as_ref())
+            .take(MAX_TABS)
+            .collect();
+        if !tabs.is_empty() {
+            out.push_str(&format!("Other open files: {}.\n", tabs.join(", ")));
+        }
+        if out.is_empty() {
+            return out;
+        }
+        format!("[veeria editor context]\n{out}[end of editor context]\n\n")
     }
 
     /// Free models sometimes stall without an error. If a working thread sees no
@@ -2027,6 +2441,56 @@ impl Engine {
     }
 
     /// Shared tail of applying a step (agent-written or coach-written).
+    /// VEE-045: asks the file's language server (ty, TypeScript 7) which errors the
+    /// step added. Skipped, never failed, when there is no server or it is slow.
+    async fn types_check(
+        &self,
+        project_id: &str,
+        step_id: &str,
+        file: &str,
+        before: Option<&str>,
+        after: &str,
+    ) -> Option<CheckResult> {
+        let lang = crate::lsp::LspLang::of(file)?;
+        let root = self.gate(project_id).ok()?.lock().unwrap().root.clone();
+        let running = self
+            .0
+            .lsp
+            .lock()
+            .await
+            .contains_key(&(project_id.to_string(), lang));
+        if !running && crate::lsp::find_server(lang, &root).is_none() {
+            return None;
+        }
+        let client = self.lsp_client(project_id, lang).await.ok()?;
+        let run = client.diagnose_change(file, before, after);
+        match tokio::time::timeout(TYPES_CHECK_TIMEOUT, run).await {
+            Ok(Ok((base, now))) => Some(checks::types(step_id, file, &client.server, &base, &now)),
+            Ok(Err(e)) => {
+                self.log(
+                    Some(project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!("type check skipped for {file}: {e:#}"),
+                );
+                None
+            }
+            Err(_) => {
+                self.log(
+                    Some(project_id),
+                    LogSource::Engine,
+                    LogLevel::Warn,
+                    format!(
+                        "type check skipped for {file}: no answer from {} within {} s",
+                        client.server,
+                        TYPES_CHECK_TIMEOUT.as_secs()
+                    ),
+                );
+                None
+            }
+        }
+    }
+
     async fn after_write(
         &self,
         _pid: &str,
@@ -2049,17 +2513,29 @@ impl Engine {
             after: text.into(),
         });
         let mut results = vec![];
-        let syntax_ok = match checks::syntax(step_id, &step.file, text) {
-            Some(r) => {
-                let ok = r.passed;
-                results.push(r);
-                ok
-            }
-            None => true,
-        };
-        // Undefined names (e.g. a rejected constant another change still uses).
+        let syntax = checks::syntax(step_id, &step.file, text);
+        let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
+        results.extend(syntax);
         if syntax_ok {
-            if let Some(r) = checks::names(step_id, &root, &step.file, text).await {
+            let before_text = match g.lock().unwrap().proposal(step_id) {
+                Ok(p) => Some(p.before.clone()),
+                Err(_) => None,
+            };
+            let before_text = match (before_text, before.as_deref()) {
+                (Some(t), _) => Some(t),
+                (None, Some(r)) => checks::file_at(&root, r, &step.file).await,
+                (None, None) => None,
+            };
+            // The language server's type check covers undefined names too. Without a
+            // server, fall back to the plain undefined-names check (VEE-031).
+            let types = self
+                .types_check(_pid, step_id, &step.file, before_text.as_deref(), text)
+                .await;
+            let r = match types {
+                Some(r) => Some(r),
+                None => checks::names(step_id, &root, &step.file, text).await,
+            };
+            if let Some(r) = r {
                 results.push(r);
             }
         }
@@ -2341,8 +2817,13 @@ impl Engine {
                 ));
             }
         }
+        let about = if set.walkthrough_id.is_some() {
+            "code they just walked through"
+        } else {
+            "a code change they just reviewed"
+        };
         let prompt = format!(
-            "Grade a developer's answers to comprehension questions about a code change they just reviewed. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
+            "Grade a developer's answers to comprehension questions about {about}. Be fair: the idea matters, not the wording. For each, say if it is correct and give one or two sentences of feedback that teach the missing part.\n\n{}\nReply with JSON only: [{{\"id\": \"...\", \"correct\": true|false, \"feedback\": \"...\"}}]",
             lines.join("\n")
         );
         let graded: Vec<AnswerFeedback> = match self
@@ -2770,6 +3251,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Copies files or folders from outside (or inside) the project into `dir` (relative to
+    /// the project, "" for its root). A name that is taken gets " 2", " 3"... like Finder;
+    /// nothing is replaced. Returns the created paths, relative to the project.
+    pub fn fs_import(&self, paths: &[String], dir: &str) -> Result<Vec<String>> {
+        let dir = dir.trim_matches('/');
+        let full_dir = self.project_path(if dir.is_empty() { "." } else { dir })?;
+        import_paths(&full_dir, dir, paths, |rel| {
+            let (g, dst, rel) = self.gated_path(rel, "import into")?;
+            Ok((dst, rel, move || g.lock().unwrap().index.refresh()))
+        })
+    }
+
     /// Text search across the project, honouring .gitignore. At most SEARCH_CAP hits.
     pub fn search_text(
         &self,
@@ -2815,6 +3308,129 @@ impl Engine {
                 opened_at: p.opened_at,
             })
             .collect())
+    }
+
+    /// Leave a project out of `projects_recent` until it's opened again (VEE-052).
+    /// Nothing on disk or in its history is removed.
+    pub fn projects_forget(&self, project_id: &str) -> Result<()> {
+        if !self.0.store.hide_project(project_id)? {
+            bail!("unknown project {project_id}");
+        }
+        Ok(())
+    }
+
+    /// Give a thread a new title (VEE-052).
+    pub fn thread_rename(&self, thread_id: &str, title: &str) -> Result<Thread> {
+        const MAX_TITLE: usize = 120;
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            bail!("a chat needs a title");
+        }
+        let title: String = title.chars().take(MAX_TITLE).collect();
+        let at = now_ms();
+        if !self.0.store.rename_thread(thread_id, &title, at)? {
+            bail!("unknown thread {thread_id}");
+        }
+        let live = {
+            let mut st = self.0.st.lock().unwrap();
+            st.threads.get_mut(thread_id).map(|t| {
+                t.thread.title = title.clone();
+                t.thread.clone()
+            })
+        };
+        let thread = match live {
+            Some(t) => t,
+            None => {
+                let mut t = self
+                    .0
+                    .store
+                    .thread(thread_id)?
+                    .ok_or_else(|| anyhow!("unknown thread {thread_id}"))?
+                    .thread;
+                if t.status == ThreadStatus::Working {
+                    t.status = ThreadStatus::Idle;
+                }
+                t
+            }
+        };
+        self.emit(ServerEvent::ThreadUpdated {
+            thread: thread.clone(),
+        });
+        Ok(thread)
+    }
+
+    /// Delete a thread and its chat (VEE-052). A working thread is cancelled first,
+    /// and its unfinished plans are abandoned. Refused while one of its steps is
+    /// under review, because its hunks are half decided. Plans, proposals, quiz
+    /// results and checkpoints stay: they record who wrote and reviewed the code.
+    pub async fn thread_delete(&self, thread_id: &str) -> Result<()> {
+        let pid = self.thread_project(thread_id)?;
+        let plans = match self.gate(&pid) {
+            Ok(g) => g.lock().unwrap().thread_plans(thread_id),
+            Err(_) => vec![],
+        };
+        let open_review = plans.iter().any(|p| {
+            p.status != PlanStatus::Abandoned
+                && p.steps
+                    .iter()
+                    .any(|s| matches!(s.status, StepStatus::Proposed | StepStatus::Reviewing))
+        });
+        if open_review {
+            bail!("this chat has a change under review: finish or skip that step before deleting the chat");
+        }
+        let status = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .threads
+            .get(thread_id)
+            .map(|t| t.thread.status);
+        if matches!(
+            status,
+            Some(ThreadStatus::Working | ThreadStatus::AwaitingYou)
+        ) {
+            if let Err(e) = self.cancel(thread_id).await {
+                tracing::warn!("cancelling {thread_id} before deleting it: {e}");
+            }
+        }
+        if let Ok(g) = self.gate(&pid) {
+            for p in &plans {
+                if matches!(
+                    p.status,
+                    PlanStatus::Draft | PlanStatus::Approved | PlanStatus::InProgress
+                ) {
+                    let _ = g.lock().unwrap().abandon_plan(&p.id);
+                    self.save_plan(thread_id, &p.id);
+                }
+            }
+        }
+        self.0
+            .persist
+            .lock()
+            .unwrap()
+            .deleted
+            .insert(thread_id.to_string());
+        self.stop_thread_commands(thread_id);
+        {
+            let mut st = self.0.st.lock().unwrap();
+            st.threads.remove(thread_id);
+            st.last_activity.remove(thread_id);
+        }
+        if !self.0.store.delete_thread(thread_id)? {
+            bail!("unknown thread {thread_id}");
+        }
+        self.0
+            .persist
+            .lock()
+            .unwrap()
+            .thread_project
+            .remove(thread_id);
+        self.emit(ServerEvent::ThreadDeleted {
+            thread_id: thread_id.to_string(),
+            project_id: pid,
+        });
+        Ok(())
     }
 
     /// A project's threads, most recently active first.
@@ -3495,6 +4111,30 @@ impl Engine {
         }
     }
 
+    /// Saves a question set and shows it (without `expected`). Returns what the UI got.
+    fn post_questions(&self, project_id: &str, set: QuestionSet) -> QuestionSet {
+        let _ = self
+            .0
+            .store
+            .save_question_set(project_id, &set, &HashMap::new(), false);
+        self.0.st.lock().unwrap().qsets.insert(
+            set.id.clone(),
+            QSet {
+                set: set.clone(),
+                project_id: project_id.into(),
+                attempts: HashMap::new(),
+                cleared: false,
+            },
+        );
+        // The UI never sees `expected` before answering.
+        let mut shown = set;
+        for q in shown.questions.iter_mut() {
+            q.expected = None;
+        }
+        self.emit(ServerEvent::QuestionsAsked { set: shown.clone() });
+        shown
+    }
+
     fn tool_questions(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -3528,6 +4168,7 @@ impl Engine {
             id: new_id("qs"),
             thread_id: thread_id.into(),
             plan_id,
+            walkthrough_id: None,
             required,
             questions: a
                 .questions
@@ -3547,25 +4188,7 @@ impl Engine {
                 .collect(),
         };
         let n = set.questions.len();
-        let _ = self
-            .0
-            .store
-            .save_question_set(&pid, &set, &HashMap::new(), false);
-        self.0.st.lock().unwrap().qsets.insert(
-            set.id.clone(),
-            QSet {
-                set: set.clone(),
-                project_id: pid,
-                attempts: HashMap::new(),
-                cleared: false,
-            },
-        );
-        // The UI never sees `expected` before answering.
-        let mut shown = set.clone();
-        for q in shown.questions.iter_mut() {
-            q.expected = None;
-        }
-        self.emit(ServerEvent::QuestionsAsked { set: shown });
+        self.post_questions(&pid, set);
         Ok(Some(format!(
             "Posted {n} question(s) to the person{}. Do not answer them yourself. Now write the short wrap-up.",
             if required { " (answers are required before the next task)" } else { " (optional)" }
@@ -4049,6 +4672,63 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
     }
 }
 
+/// The copying behind [`Engine::fs_import`]. `full_dir` is the checked target folder and
+/// `dir` its project-relative path; `dest` vets each new relative path and returns where to
+/// write it, its final relative path and what to run after the copy.
+fn import_paths<F: FnOnce()>(
+    full_dir: &Path,
+    dir: &str,
+    paths: &[String],
+    mut dest: impl FnMut(&str) -> Result<(PathBuf, String, F)>,
+) -> Result<Vec<String>> {
+    if !full_dir.is_dir() {
+        bail!("{dir} is not a folder");
+    }
+    let mut out = vec![];
+    for src in paths {
+        let src = std::fs::canonicalize(src).with_context(|| format!("{src} does not exist"))?;
+        let name = src
+            .file_name()
+            .ok_or_else(|| anyhow!("cannot import {}", src.display()))?
+            .to_string_lossy()
+            .to_string();
+        if name == ".git" {
+            bail!("veeria does not import .git folders");
+        }
+        if full_dir.starts_with(&src) {
+            bail!("cannot copy {name} into itself");
+        }
+        let rel = free_name(full_dir, &name, |n| {
+            if dir.is_empty() {
+                n.to_string()
+            } else {
+                format!("{dir}/{n}")
+            }
+        });
+        let (dst, rel, after) = dest(&rel)?;
+        copy_recursive(&src, &dst)?;
+        after();
+        out.push(rel);
+    }
+    Ok(out)
+}
+
+/// `name`, or "stem 2.ext", "stem 3.ext"... whichever is free in `dir`; mapped through `rel`.
+fn free_name(dir: &Path, name: &str, rel: impl Fn(&str) -> String) -> String {
+    if !dir.join(name).exists() {
+        return rel(name);
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (2..)
+        .map(|n| format!("{stem} {n}{ext}"))
+        .find(|n| !dir.join(n).exists())
+        .map(|n| rel(&n))
+        .unwrap()
+}
+
 fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(src)?;
     if meta.is_dir() {
@@ -4145,6 +4825,60 @@ pub fn extract_json(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_copies_from_outside_without_replacing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        std::fs::write(root.join("img/logo.png"), "old").unwrap();
+        let outside = root.parent().unwrap().join("Downloads");
+        std::fs::create_dir_all(outside.join("icons")).unwrap();
+        std::fs::write(outside.join("logo.png"), "new").unwrap();
+        std::fs::write(outside.join("icons/a.svg"), "<svg/>").unwrap();
+        let s = |p: &Path| p.to_string_lossy().to_string();
+        let to = |rel: &str| Ok((root.join(rel), rel.to_string(), || {}));
+        let made = import_paths(
+            &root.join("img"),
+            "img",
+            &[s(&outside.join("logo.png")), s(&outside.join("icons"))],
+            to,
+        )
+        .unwrap();
+        assert_eq!(made, vec!["img/logo 2.png", "img/icons"]);
+        assert_eq!(
+            std::fs::read_to_string(root.join("img/logo.png")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("img/logo 2.png")).unwrap(),
+            "new"
+        );
+        assert!(root.join("img/icons/a.svg").is_file());
+        let made = import_paths(&root, "", &[s(&outside.join("logo.png"))], to).unwrap();
+        assert_eq!(made, vec!["logo.png"]);
+        assert!(
+            import_paths(&root.join("img"), "img", &[s(&root.join("img"))], to).is_err(),
+            "a folder into itself"
+        );
+        assert!(import_paths(&root.join("nope"), "nope", &[s(&outside)], to).is_err());
+    }
+
+    #[test]
+    fn import_names_skip_taken_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let rel = |n: &str| format!("img/{n}");
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo.png");
+        std::fs::write(d.join("logo.png"), "").unwrap();
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo 2.png");
+        std::fs::write(d.join("logo 2.png"), "").unwrap();
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo 3.png");
+        std::fs::create_dir(d.join("assets")).unwrap();
+        assert_eq!(free_name(d, "assets", rel), "img/assets 2");
+        std::fs::write(d.join(".env"), "").unwrap();
+        assert_eq!(free_name(d, ".env", rel), "img/.env 2");
+    }
 
     #[tokio::test]
     async fn settings_layers_file_over_db_over_app() {
@@ -4262,6 +4996,279 @@ mod tests {
         e.models_remove_key("openrouter").await.unwrap();
         assert!(e.models_keys().is_empty());
         assert!(e.load_keys().is_empty());
+    }
+
+    /// lsp_sync routes JS/TS files to TypeScript 7's server and Python to ty, with
+    /// diagnostics arriving as `lsp.diagnostics` either way (skips missing servers).
+    #[tokio::test]
+    async fn chats_can_be_renamed_and_deleted() {
+        use crate::gate::{PlanArgs, PlanStepArgs, ProposeArgs};
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.py"), "def a():\n    return 1\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let a = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let b = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        e.0.store
+            .add_message("m1", &a.id, "user", "hi", None, now_ms())
+            .unwrap();
+        let mut rx = e.subscribe();
+
+        let t = e.thread_rename(&a.id, "  Fix   the\ncart  ").unwrap();
+        assert_eq!(t.title, "Fix the cart");
+        assert!(
+            matches!(rx.try_recv(), Ok(ServerEvent::ThreadUpdated { thread }) if thread.title == "Fix the cart")
+        );
+        assert!(e.thread_rename(&a.id, "   ").is_err());
+        assert!(e.thread_rename("thr_nope", "x").is_err());
+        let list = e.threads_list(&pid).unwrap();
+        assert!(list.iter().any(|t| t.thread.title == "Fix the cart"));
+
+        // A step under review blocks the delete.
+        let plan_args = |file: &str| PlanArgs {
+            goal: "g".into(),
+            entry_symbol: "a".into(),
+            steps: vec![PlanStepArgs {
+                file: file.into(),
+                intent: "change a".into(),
+                ..Default::default()
+            }],
+        };
+        let g = e.gate(&pid).unwrap();
+        let pb = {
+            let mut g = g.lock().unwrap();
+            let (pa, _) = g
+                .create_plan(&a.id, ThreadMode::Review, plan_args("a.py"))
+                .unwrap();
+            let pa = g.approve_plan(&pa.id).unwrap();
+            g.propose(ProposeArgs {
+                step_id: pa.steps[0].id.clone(),
+                file: "a.py".into(),
+                content: Some("def a():\n    return 2\n".into()),
+                ..Default::default()
+            })
+            .unwrap();
+            let (pb, _) = g
+                .create_plan(&b.id, ThreadMode::Review, plan_args("a.py"))
+                .unwrap();
+            g.approve_plan(&pb.id).unwrap()
+        };
+        let err = e.thread_delete(&a.id).await.unwrap_err().to_string();
+        assert!(err.contains("under review"), "{err}");
+        assert!(e.0.store.thread(&a.id).unwrap().is_some());
+
+        // B has an approved plan and no open review: it goes, and the plan is abandoned.
+        while rx.try_recv().is_ok() {}
+        e.thread_delete(&b.id).await.unwrap();
+        assert!(e.0.store.thread(&b.id).unwrap().is_none());
+        assert!(!e
+            .threads_list(&pid)
+            .unwrap()
+            .iter()
+            .any(|t| t.thread.id == b.id));
+        assert_eq!(
+            g.lock().unwrap().plan(&pb.id).unwrap().status,
+            PlanStatus::Abandoned
+        );
+        let mut saw_deleted = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let ServerEvent::ThreadDeleted {
+                thread_id,
+                project_id,
+            } = ev
+            {
+                assert_eq!(
+                    (thread_id.as_str(), project_id.as_str()),
+                    (b.id.as_str(), pid.as_str())
+                );
+                saw_deleted = true;
+            }
+        }
+        assert!(saw_deleted);
+        // A late event for the deleted thread is not saved, and doesn't bring it back.
+        e.emit(ServerEvent::AgentError {
+            thread_id: b.id.clone(),
+            message: "late".into(),
+        });
+        assert!(e.0.store.events(&b.id).unwrap().is_empty());
+        assert!(e.0.store.thread(&b.id).unwrap().is_none());
+        assert!(e.thread_delete(&b.id).await.is_err());
+        assert!(e.thread_load(&a.id).is_ok());
+
+        // Forgetting a project hides it from the recent list until it's opened again.
+        assert_eq!(e.projects_recent().unwrap().len(), 1);
+        e.projects_forget(&pid).unwrap();
+        assert!(e.projects_recent().unwrap().is_empty());
+        assert!(e.projects_forget("proj_nope").is_err());
+        e.open_project(root.to_str().unwrap()).await.unwrap();
+        assert_eq!(e.projects_recent().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn context_note_describes_selection_problems_and_tabs() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(
+            root.join("app/cart.py"),
+            "def total(xs):\n    return sum(xs)\n",
+        )
+        .unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        let root_c = std::fs::canonicalize(&root).unwrap();
+        let abs = |f: &str| root_c.join(f).to_string_lossy().to_string();
+        let pos = |line| TextPos { line, col: 1 };
+        let diag = |line, severity, message: &str| LspDiagnostic {
+            start: pos(line),
+            end: pos(line),
+            severity,
+            message: message.into(),
+            code: None,
+            source: None,
+        };
+        let c = EditorContext {
+            active_file: Some(abs("app/cart.py")),
+            selection: Some(EditorSelection {
+                start: pos(1),
+                end: pos(2),
+                text: "def total(xs):\n    return sum(xs)".into(),
+            }),
+            open_files: vec![
+                abs("app/cart.py"),
+                "README.md".into(),
+                "/elsewhere/secret.txt".into(),
+            ],
+            problems: Some(vec![
+                diag(2, Severity::Warning, "unused name"),
+                diag(9, Severity::Info, "just a hint"),
+                diag(5, Severity::Error, "undefined name `tax`"),
+            ]),
+        };
+        let note = e.context_note(&pid, &c).await;
+        assert!(note.starts_with("[veeria editor context]\n"), "{note}");
+        assert!(note.ends_with("[end of editor context]\n\n"), "{note}");
+        assert!(note.contains("looking at `app/cart.py`, with lines 1-2 selected"));
+        assert!(note.contains("```\ndef total(xs):\n    return sum(xs)\n```"));
+        // Errors first, info dropped.
+        let err = note.find("line 5: error: undefined name `tax`").unwrap();
+        let warn = note.find("line 2: warning: unused name").unwrap();
+        assert!(err < warn);
+        assert!(!note.contains("just a hint"));
+        // The active file isn't repeated, and files outside the project are left out.
+        assert!(note.contains("Other open files: README.md.\n"));
+        assert!(!note.contains("secret"));
+
+        // A cursor without a selection, and no server running: no problems line.
+        let c = EditorContext {
+            active_file: Some("app/cart.py".into()),
+            selection: Some(EditorSelection {
+                start: pos(2),
+                end: pos(2),
+                text: String::new(),
+            }),
+            open_files: vec![],
+            problems: None,
+        };
+        let note = e.context_note(&pid, &c).await;
+        assert!(
+            note.contains("`app/cart.py`, cursor on line 2.\n"),
+            "{note}"
+        );
+        assert!(!note.contains("Problems"));
+
+        // Nothing usable means no block at all.
+        let c = EditorContext {
+            active_file: Some("/elsewhere/x.py".into()),
+            selection: None,
+            open_files: vec![],
+            problems: None,
+        };
+        assert_eq!(e.context_note(&pid, &c).await, "");
+        assert_eq!(e.context_note("nope", &c).await, "");
+    }
+
+    #[tokio::test]
+    async fn lsp_calls_route_by_language() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true}}"#,
+        )
+        .unwrap();
+        let ts = "const n: number = \"x\";\nexport { n };\n";
+        std::fs::write(root.join("main.ts"), ts).unwrap();
+        let py = "x: int = \"oops\"\n";
+        std::fs::write(root.join("main.py"), py).unwrap();
+        std::fs::write(root.join("README.md"), "# hi\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        assert!(e.lsp_sync(&pid, "README.md", "# hi\n").await.is_err());
+        let mut rx = e.subscribe();
+        let root_c = std::fs::canonicalize(&root).unwrap();
+        let mut want = vec![];
+        if crate::lsp::find_typescript_server(&root_c).is_some() {
+            e.lsp_sync(&pid, "main.ts", ts).await.unwrap();
+            want.push("main.ts");
+        }
+        if crate::lsp::find_python_server().is_some() {
+            e.lsp_sync(&pid, "main.py", py).await.unwrap();
+            want.push("main.py");
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut seen: Vec<String> = vec![];
+        while !want.iter().all(|w| seen.iter().any(|s| s == w))
+            && std::time::Instant::now() < deadline
+        {
+            if let Ok(Ok(ServerEvent::LspDiagnostics {
+                path, diagnostics, ..
+            })) = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await
+            {
+                if diagnostics
+                    .iter()
+                    .any(|d| d.start.line == 1 && d.severity == Severity::Error)
+                {
+                    seen.push(path);
+                }
+            }
+        }
+        for w in &want {
+            assert!(
+                seen.iter().any(|s| s == w),
+                "no error for {w}; saw {seen:?}"
+            );
+        }
+        assert_eq!(
+            e.0.lsp.lock().await.len(),
+            want.len(),
+            "one server per language"
+        );
     }
 
     #[test]

@@ -15,7 +15,8 @@ import { wireMenu } from './commands/menu';
 import { wireLangs } from './editor/langs';
 import { wirePython } from './editor/python';
 import { wireOnboardingDefaults } from './onboarding/sample';
-import { wireOwnership } from './learn/ownership';
+import { wireDemoOwnership } from './demo/ownership';
+import { wireLearn } from './learn/data';
 import { wireSettings } from './state/settingsSync';
 import { loadRecentLog } from './core/bridge';
 
@@ -28,7 +29,8 @@ wireMenu();
 wireLangs();
 wirePython();
 wireOnboardingDefaults();
-wireOwnership();
+wireDemoOwnership();
+wireLearn();
 void wireSettings();
 void loadRecentLog();
 
