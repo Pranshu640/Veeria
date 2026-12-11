@@ -28,10 +28,18 @@ useStore.subscribe((s, prev) => {
   }
 });
 
+function isUnderIgnored(path: string, ignored: Set<string>) {
+  for (let i = path.indexOf('/'); i > 0; i = path.indexOf('/', i + 1)) if (ignored.has(path.slice(0, i))) return true;
+  return false;
+}
+
 export function CommandPalette() {
   const open = useStore((s) => s.paletteOpen);
   const initial = useStore((s) => s.palettePrefix);
-  const files = useStore((s) => s.tree);
+  const tree = useStore((s) => s.tree);
+  const ignored = useStore((s) => s.ignored);
+  // Like most editors, quick open leaves out what .gitignore excludes (build output, deps).
+  const files = useMemo(() => (ignored.size ? tree.filter((f) => !ignored.has(f) && !isUnderIgnored(f, ignored)) : tree), [tree, ignored]);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);

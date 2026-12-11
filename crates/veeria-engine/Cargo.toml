@@ -34,6 +34,11 @@ trash = "5"
 # Manager, Secret Service on Linux (pure Rust, no libdbus).
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 
+
+[target.'cfg(unix)'.dependencies]
+# Signals to a command's process group without spawning `kill` (VEE-057).
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
