@@ -1,6 +1,7 @@
 //! veeria desktop shell. The window renders the web UI in apps/desktop/src; all project state,
 //! the agent and file writes live in the veeria core, reached through the veeria Tauri plugin.
 
+mod crash;
 mod files;
 mod git;
 mod preview;
@@ -15,6 +16,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_veeria::init())
         .manage(pty::Ptys::default())
+        .setup(|app| {
+            use tauri::Manager;
+            // Crash reports (VEE-067) go under the app's log folder.
+            if let Ok(dir) = app.path().app_log_dir() {
+                crash::install(dir.join("crashes"));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             pty::pty_open,
             pty::pty_write,
@@ -33,7 +42,11 @@ pub fn run() {
             files::files_index,
             preview::file_bytes,
             preview::file_probe,
-            sample::sample_create
+            sample::sample_create,
+            crash::crash_record,
+            crash::crash_unseen,
+            crash::crash_mark_seen,
+            crash::diagnostics
         ])
         .run(tauri::generate_context!())
         .expect("error while running veeria");

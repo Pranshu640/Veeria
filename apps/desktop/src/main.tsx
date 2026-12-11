@@ -20,11 +20,14 @@ import { wireDemoOwnership } from './demo/ownership';
 import { wireLearn } from './learn/data';
 import { wireSettings } from './state/settingsSync';
 import { loadRecentLog } from './core/bridge';
+import { wireCrashReporting } from './feedback/report';
+import { ErrorBoundary } from './feedback/FeedbackDialog';
 
 document.documentElement.dataset.theme = useStore.getState().theme;
 // macOS draws the window buttons over our title bar (titleBarStyle Overlay); leave room for them.
 if ('__TAURI_INTERNALS__' in window && navigator.userAgent.includes('Mac')) document.documentElement.classList.add('mac-overlay');
 
+wireCrashReporting();
 wireWorkspace();
 wireMenu();
 wireLangs();
@@ -42,5 +45,5 @@ if (import.meta.env.DEV && import.meta.env.VITE_VEERIA_OPEN && useStore.getState
 }
 
 createRoot(document.getElementById('root')!).render(
-  <App />,
+  <ErrorBoundary><App /></ErrorBoundary>,
 );
