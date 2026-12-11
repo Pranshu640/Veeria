@@ -239,15 +239,26 @@ pub async fn git_checkout(cwd: String, name: String, create: bool) -> Result<(),
 }
 
 /// Throws away unstaged changes: tracked files go back to their staged (or committed) text,
-/// untracked files are deleted. Staged changes are kept.
+/// untracked files are deleted. Staged changes are kept. Paths are literal (a file named `*.txt`
+/// is only that file), and a submodule is refused rather than silently left as it was.
 #[tauri::command]
 pub async fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    discard(&cwd, &paths)
+}
+
+fn discard(cwd: &str, paths: &[String]) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
+    // Every command below takes the paths as file names, never as pathspec patterns.
+    let lit = |args: &[&str]| {
+        let mut all = vec!["--literal-pathspecs"];
+        all.extend_from_slice(args);
+        git(cwd, &all)
+    };
     let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
     ls.extend(paths.iter().map(String::as_str));
-    let untracked: Vec<String> = git(&cwd, &ls)?
+    let untracked: Vec<String> = lit(&ls)?
         .split('\0')
         .filter(|s| !s.is_empty())
         .map(String::from)
@@ -262,14 +273,30 @@ pub async fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> 
         })
         .collect();
     if !tracked.is_empty() {
+        // A submodule's own changes live in its repository; checkout would report success
+        // and change nothing.
+        let mut stage = vec!["ls-files", "-s", "-z", "--"];
+        stage.extend(tracked.iter().copied());
+        let subs: Vec<String> = lit(&stage)?
+            .split('\0')
+            .filter(|l| l.starts_with("160000 "))
+            .filter_map(|l| l.split_once('\t').map(|(_, p)| p.to_string()))
+            .collect();
+        if !subs.is_empty() {
+            return Err(format!(
+                "{} {} a submodule. Discard its changes inside the submodule instead.",
+                subs.join(", "),
+                if subs.len() == 1 { "is" } else { "are" }
+            ));
+        }
         let mut args = vec!["checkout", "--"];
         args.extend(tracked);
-        git(&cwd, &args)?;
+        lit(&args)?;
     }
     if !untracked.is_empty() {
         let mut args = vec!["clean", "-f", "-q", "--"];
         args.extend(untracked.iter().map(String::as_str));
-        git(&cwd, &args)?;
+        lit(&args)?;
     }
     Ok(())
 }
@@ -320,4 +347,84 @@ pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
             e
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn repo(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("veeria-git-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let s = d.to_str().unwrap();
+        for a in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            git(s, a).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn discard_takes_paths_literally() {
+        let d = repo("literal");
+        let s = d.to_str().unwrap();
+        for f in ["a.txt", "b.txt", "*.txt"] {
+            fs::write(d.join(f), "base").unwrap();
+        }
+        git(s, &["add", "-A"]).unwrap();
+        git(s, &["commit", "-q", "-m", "base"]).unwrap();
+        for f in ["a.txt", "b.txt", "*.txt"] {
+            fs::write(d.join(f), "edited").unwrap();
+        }
+        fs::write(d.join("keep.txt"), "new").unwrap();
+        fs::write(d.join("*.log"), "new").unwrap();
+
+        discard(s, &["*.txt".into(), "*.log".into()]).unwrap();
+
+        assert_eq!(fs::read_to_string(d.join("*.txt")).unwrap(), "base");
+        assert!(!d.join("*.log").exists());
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "edited");
+        assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "edited");
+        assert!(d.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn discard_refuses_a_submodule() {
+        let d = repo("sub");
+        let s = d.to_str().unwrap();
+        let inner = repo("sub-inner");
+        let i = inner.to_str().unwrap();
+        fs::write(inner.join("f.txt"), "base").unwrap();
+        git(i, &["add", "-A"]).unwrap();
+        git(i, &["commit", "-q", "-m", "base"]).unwrap();
+        git(
+            s,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                i,
+                "sub",
+            ],
+        )
+        .unwrap();
+        git(s, &["commit", "-q", "-m", "sub"]).unwrap();
+        fs::write(d.join("sub/f.txt"), "edited").unwrap();
+
+        let err = discard(s, &["sub".into()]).unwrap_err();
+        assert!(err.contains("submodule"), "{err}");
+        assert_eq!(fs::read_to_string(d.join("sub/f.txt")).unwrap(), "edited");
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&inner);
+    }
 }
