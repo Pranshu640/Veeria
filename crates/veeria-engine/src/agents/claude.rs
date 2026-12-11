@@ -48,7 +48,12 @@ pub async fn probe(bin: &Path) -> Result<Found> {
             String::from_utf8_lossy(&out.stderr).trim()
         )
     })?;
-    if !v["loggedIn"].as_bool().unwrap_or(false) {
+    // An API key or a cloud provider set up in the environment also works.
+    let env_auth = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+        || v["apiProvider"].as_str().is_some_and(|p| p != "firstParty");
+    if !v["loggedIn"].as_bool().unwrap_or(false) && !env_auth {
         return Ok((AgentCliState::SignedOut, None, vec![]));
     }
     let detail = match v["authMethod"].as_str().unwrap_or("") {
@@ -56,6 +61,7 @@ pub async fn probe(bin: &Path) -> Result<Found> {
             .as_str()
             .map(|e| format!("{e}, Claude plan"))
             .or(Some("Claude plan".into())),
+        "" | "none" if env_auth => Some("key from the environment".into()),
         "" | "none" => None,
         m => Some(m.replace(['_', '-'], " ")),
     };

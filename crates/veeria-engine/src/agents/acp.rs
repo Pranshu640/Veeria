@@ -99,7 +99,7 @@ pub async fn probe(kind: Kind, bin: &Path) -> Result<Found> {
             }
             Ok((AgentCliState::Ready, None, models))
         }
-        Err(e) if is_auth_error(&e.to_string()) => Ok((AgentCliState::SignedOut, Some(e.to_string()), vec![])),
+        Err(e) if is_auth_error(&e.to_string()) => Ok((AgentCliState::SignedOut, None, vec![])),
         Err(e) => Err(e),
     }
 }
@@ -379,6 +379,53 @@ mod tests {
         assert_eq!(ask("veeria_propose (veeria MCP Server)", "other")["outcome"]["optionId"], "a");
         let none = permission(&json!({"toolCall": {"title": "x", "kind": "edit"}, "options": [{"optionId": "a", "kind": "allow_once"}]}));
         assert_eq!(none["outcome"]["outcome"], "cancelled");
+    }
+
+    /// A whole turn against a fake ACP agent (tests/fixtures/fake_acp.py).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_turn_runs_against_an_acp_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-agy");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        std::fs::write(&bin, format!("#!/bin/sh\nexec python3 {script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (state, _, models) = probe(Kind::Antigravity, &bin).await.unwrap();
+        assert_eq!(state, AgentCliState::Ready);
+        assert_eq!(models, vec![("fake-pro".to_string(), "Fake Pro".to_string())]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let start = Start {
+            session: "cli_1".into(),
+            cwd: dir.path().into(),
+            model: "fake-pro".into(),
+            instructions: "be careful".into(),
+            mcp_url: "http://127.0.0.1:1/mcp/t/cli_1".into(),
+            events: tx,
+        };
+        let s = Arc::new(super::super::Session::Acp(Acp::start(Kind::Antigravity, &bin, start).await.unwrap()));
+        s.prompt("fake-pro", "add a test").await.unwrap();
+        let mut evs = vec![];
+        loop {
+            let (sid, ev) = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+            assert_eq!(sid, "cli_1");
+            let idle = ev == AgentEvent::Idle;
+            evs.push(ev);
+            if idle {
+                break;
+            }
+        }
+        let text: String = evs
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Delta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "instructions:True edit:no");
+        assert!(evs.contains(&AgentEvent::Tool { id: "t1".into(), label: "proposed a plan".into(), state: ToolState::Done }));
+        assert!(evs.iter().any(|e| matches!(e, AgentEvent::MessageDone { model, .. } if model == "fake-pro")));
+        assert_eq!(evs.first(), Some(&AgentEvent::Busy));
     }
 
     #[test]
