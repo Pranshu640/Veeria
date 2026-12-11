@@ -18,6 +18,7 @@ pub mod claude;
 pub mod codex;
 pub mod rpc;
 
+use crate::attach::FilePart;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -192,19 +193,36 @@ impl Session {
         }
     }
 
+    /// Whether this CLI can take an attached image or PDF (VEE-068): Codex
+    /// takes images, Claude Code images and PDFs, an ACP agent what its
+    /// prompt capabilities say.
+    pub fn accepts(&self, f: &FilePart) -> bool {
+        match self {
+            Session::Codex(_) => f.is_image(),
+            Session::Claude(_) => f.is_image() || f.is_pdf(),
+            Session::Acp(a) => a.accepts(f),
+        }
+    }
+
     /// Starts a turn; events follow on the channel. Returns once the CLI took it.
-    pub async fn prompt(self: &Arc<Self>, model: &str, text: &str) -> Result<()> {
+    /// `files` must be ones [`Self::accepts`] takes.
+    pub async fn prompt(
+        self: &Arc<Self>,
+        model: &str,
+        text: &str,
+        files: &[FilePart],
+    ) -> Result<()> {
         match &**self {
-            Session::Codex(c) => c.prompt(model, text).await,
-            Session::Claude(c) => c.prompt(model, text).await,
+            Session::Codex(c) => c.prompt(model, text, files).await,
+            Session::Claude(c) => c.prompt(model, text, files).await,
             Session::Acp(a) => {
                 a.begin();
                 // An ACP prompt answers only when the turn ends: run it in the background.
                 let me = self.clone();
-                let (model, text) = (model.to_string(), text.to_string());
+                let (model, text, files) = (model.to_string(), text.to_string(), files.to_vec());
                 tokio::spawn(async move {
                     if let Session::Acp(a) = &*me {
-                        a.prompt(&model, &text).await;
+                        a.prompt(&model, &text, &files).await;
                     }
                 });
                 Ok(())
@@ -270,7 +288,7 @@ pub async fn ask_once(
         },
     )
     .await?;
-    s.prompt(model, prompt).await?;
+    s.prompt(model, prompt, &[]).await?;
     let collect = async {
         // Text per message; the last message with text is the answer.
         let mut order: Vec<String> = vec![];
@@ -561,6 +579,40 @@ mod tests {
         );
         assert!(s.contains("veeria_propose"));
         assert!(s.contains("MCP server named veeria"));
+    }
+
+    #[test]
+    fn attachments_are_encoded_for_each_cli() {
+        let png = FilePart {
+            mime: "image/png".into(),
+            filename: "shot.png".into(),
+            url: "data:image/png;base64,iVBO".into(),
+        };
+        let pdf = FilePart {
+            mime: "application/pdf".into(),
+            filename: "spec.pdf".into(),
+            url: "data:application/pdf;base64,JVBE".into(),
+        };
+        let both = [png.clone(), pdf.clone()];
+        // Codex: images only, as data URLs.
+        let v = codex::input("hi", &both);
+        assert_eq!(v[0]["text"], "hi");
+        assert_eq!(v[1], serde_json::json!({"type": "image", "url": png.url}));
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        // Claude Code: base64 image and document blocks in one user message.
+        let v = claude::user_message("hi", &both);
+        let c = &v["message"]["content"];
+        assert_eq!(v["type"], "user");
+        assert_eq!(c[1]["type"], "image");
+        assert_eq!(c[1]["source"]["data"], "iVBO");
+        assert_eq!(c[2]["type"], "document");
+        assert_eq!(c[2]["source"]["media_type"], "application/pdf");
+        // ACP: an image block and an embedded resource.
+        let v = acp::prompt_blocks("hi", &both);
+        assert_eq!(v[1]["type"], "image");
+        assert_eq!(v[1]["data"], "iVBO");
+        assert_eq!(v[2]["resource"]["blob"], "JVBE");
+        assert_eq!(v[2]["resource"]["uri"], "file:///spec.pdf");
     }
 
     #[test]

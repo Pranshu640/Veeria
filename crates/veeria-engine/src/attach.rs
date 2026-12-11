@@ -25,6 +25,22 @@ impl FilePart {
     pub fn to_json(&self) -> Value {
         json!({ "type": "file", "mime": self.mime, "filename": self.filename, "url": self.url })
     }
+
+    pub fn is_image(&self) -> bool {
+        self.mime.starts_with("image/")
+    }
+
+    pub fn is_pdf(&self) -> bool {
+        self.mime == "application/pdf"
+    }
+
+    /// The base64 payload of the data URL.
+    pub fn base64(&self) -> &str {
+        self.url
+            .split_once(";base64,")
+            .map(|(_, b)| b)
+            .unwrap_or("")
+    }
 }
 
 /// What a set of attachments adds to a message.
