@@ -627,3 +627,16 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-cmd-out { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; background: var(--chrome); color: var(--text-2); border: 1px solid var(--line); border-radius: var(--r-2); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
 .vx-tablist { display: contents; }
 .vx-palette-row.on kbd { color: var(--text-2); }
+
+/* Monaco's context menu lives in a shadow root attached outside the editor, where the theme's
+   --vscode-* colours don't reach, so it rendered with no background. Give it the same tones. */
+.shadow-root-host {
+  --vscode-menu-background: var(--card);
+  --vscode-menu-foreground: var(--text);
+  --vscode-menu-border: var(--line-strong);
+  --vscode-menu-selectionBackground: var(--line);
+  --vscode-menu-selectionForeground: var(--text);
+  --vscode-menu-selectionBorder: transparent;
+  --vscode-menu-separatorBackground: var(--line);
+  --vscode-widget-shadow: rgb(0 0 0 / 0.16);
+}
