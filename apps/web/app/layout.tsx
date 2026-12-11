@@ -5,6 +5,7 @@ import "@/styles/base.css";
 import "@/styles/panorama.css";
 import "@/styles/editor.css";
 import "@/styles/experience.css";
+import "@/styles/lumi.css";
 import "@/styles/responsive.css";
 const host =
   process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
     template: "%s · Veeria",
   },
   description:
-    "A macOS IDE for understanding AI edits. Try a review, trace a function in Flow, then write the fix in Coach.",
+    "A macOS IDE for understanding AI edits. Follow a sign-in across five files, see what needs your attention and try the editor in your browser.",
   icons: { icon: "/lumi.svg" },
 };
 const initTheme =

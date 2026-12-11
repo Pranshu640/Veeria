@@ -1,4 +1,6 @@
-import Link from "next/link";
+import { Lumi } from "@/components/lumi";
+import { Desktop } from "@/components/desktop";
+
 import { commands, repo } from "@/lib/repo";
 import { CopyBlock, Providers } from "@/components/setup";
 import "./setup.css";
@@ -10,6 +12,10 @@ export const metadata = {
 export default function Setup() {
   return (
     <main className="guide wrap" id="main">
+      <Lumi
+        pose="play"
+        tip="I like a clean workspace. Start with the sample project."
+      />
       <div className="eyebrow">macOS · Early development</div>
       <h1>
         Build <em>Veeria.</em>
@@ -53,7 +59,7 @@ export default function Setup() {
           add a small feature, inspect the plan, and review the resulting diff.
           Model requests can include code and project context.
         </p>
-        <Link href="/#review">Practice with the sample first →</Link>
+        <Desktop>Practice with the sample first →</Desktop>
       </section>
     </main>
   );

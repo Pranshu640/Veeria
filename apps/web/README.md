@@ -1,53 +1,43 @@
 # Veeria web
 
-A Next.js App Router site for Veeria. The home page includes an interactive review of a three-file edit, a session simulator, a Coach exercise and a tour of the desktop app. The setup page covers the macOS source build and provider sign-in.
+The Next.js site pairs guided close-ups of the desktop app with a working browser build of Veeria. The landing page and setup guide are prerendered. No model tokens, backend, or desktop signing credentials are needed.
 
-## Run from the Veeria workspace
+## Run locally
 
-Use Node 22.13 or later and pnpm 10. From the repository root, run the following commands.
+Use Node 22.13 or later and pnpm 10. From the repository root run
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm --filter @veeria/web dev
 ```
 
-Open http://localhost:3000. The desktop scripts retain their existing behavior. To run the production server, build the application before starting it.
+Visit http://localhost:3000. The development command first builds the Taskly demo. Restart it after editing the desktop code. For a production check use
 
 ```sh
 pnpm --filter @veeria/web check
+pnpm --filter @veeria/web exec playwright install chromium
+pnpm --filter @veeria/web test:e2e
 pnpm --filter @veeria/web start
 ```
 
-The standalone archive includes its own lockfile. When using that archive, run the same commands inside the extracted project without the filter. If moving the application into the monorepo, apply the workspace patch instead of copying the standalone lockfile.
+The check command runs ESLint, strict TypeScript, Node tests, the browser build of the desktop app, and Next.js compilation. Playwright starts its own production server on port 3274. Leave that port free during tests. The default root launch scripts still target the desktop app.
 
-## Deployment
+## Try the page
 
-- On Vercel, import the Veeria repo, select `apps/web` as the project root and use the Next.js preset. Use the repository lockfile. For a standalone deployment, select the directory containing this README.
-- On a Node host, run the install and build steps above, then use the start command. Set the host's `PORT` as needed.
-- Set `SITE_URL` to the complete public origin, including the scheme, before building for a custom domain. The site can use Vercel's deployment hostname when available. The local metadata fallback is http://localhost:3000.
-- The site requires no model tokens or database. Do not add desktop signing credentials to this app.
+- Drag the sun to the opposite horizon. The navigation toggle shares the same preference. Reduced motion removes the travel animation.
+- The hero uses real captures in `public/tour`. Selecting a scene moves the camera to the important detail. Click the image to toggle the close-up or use the expand button to inspect the entire capture.
+- Select **Try the IDE** to open the actual Veeria browser UI on the Taskly login project. Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
+- Try a different risk level, follow the sign-in map, compare Coach with agent-written changes, then open **Walk through Taskly**. The walkthrough follows a separate sample request that loads a task list.
+- Tap Lumi throughout the page. Try the yarn in Coach or wake the sleeping cat after the walkthrough.
 
-## Verification
+## How the demo ships
 
-`check` runs ESLint, strict TypeScript, Node tests and a production build. After building, run the browser suite as follows.
+`tooling/desktop-demo.mjs` builds the sibling desktop Vite project into ignored `public/taskly` using a dedicated asset base and demo mode. Only the output receives `tooling/launch.js`. It starts one of two fixed scenarios using the browser demo store and refuses native and non-demo projects. No desktop source is modified. The larger editor assets and Monaco workers load only when visitors open the sample. Closing the dialog unloads it. Demo preferences and walkthrough history can persist in browser storage.
 
-```sh
-pnpm --filter @veeria/web exec playwright install chromium
-pnpm --filter @veeria/web test:e2e
-```
+The sign-in map and Coach detail views crop the real screenshots. When updating the captures, review the crop geometry and hotspots in `styles/experience.css` and `components/flow.tsx` against the new frames. Regenerate the landscape and social image with `node tooling/print.mjs` from this directory using librsvg and cwebp. The local fonts include their licenses.
 
-Playwright starts a local production server on port 3274 and exercises desktop, tablet and phone layouts. The workspace patch includes a dedicated GitHub Actions workflow. Check the final visual composition, keyboard focus, light and dark themes and reduced motion on actual devices before public release.
+## Hosting
 
-## Product behavior
+Deploy from the monorepo with Next.js, the web root set to `apps/web`, the full workspace install, and access to sibling directories during the build. Use `pnpm build` in the web root. A separately packaged build requires the generated `public/taskly` tree before the app is extracted from its workspace. Set `SITE_URL` to the public origin before building. Otherwise metadata uses the Vercel deployment host when available, then localhost.
 
-- Review the three files in any order. Pending edits are previewed as proposed. Undo restores earlier decisions.
-- Reject the preselected checkbox in Login.tsx and accept the updated test. In Coach, enter `remember ? 30 : 1`. Move the slider before and after expiry, then change the checkbox.
-- The demo checks a restricted ternary grammar without running arbitrary input. It simulates the sample tests. It does not connect to a live agent, read repositories or modify files.
-- The theme is stored in local storage. Demo decisions and entered code live only in React state for the current page.
-
-## Maintain the app
-
-- `app/` contains the routes, metadata, social card, and layout. `components/` holds the interactive controls. The state transitions and exercise parser live in `lib/review.ts`.
-- `styles/` separates the design tokens, landscape, editor, feature sections and breakpoints. Framer Motion handles the layered panorama and interface transitions. The site respects reduced motion.
-- Veeria's desktop captures and small Lumi icon live in `public/` alongside the local fonts and their licenses. Regenerate the procedural landscape and social card with `node tooling/print.mjs` from this directory using librsvg and cwebp. The rendered assets are included.
-- Review the source build commands in `lib/repo.ts` and the release link before a launch. Replace the source build CTA only once a public desktop download is available.
+Do not deploy desktop credentials, real repositories or model keys. Verify the public release links before replacing the source setup instructions.

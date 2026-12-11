@@ -3,6 +3,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useState } from "react";
 import { Icon } from "./icons";
+import { switchSky } from "@/lib/theme";
 import { repo } from "@/lib/repo";
 function Brand() {
   return (
@@ -11,12 +12,6 @@ function Brand() {
       veeria
     </Link>
   );
-}
-function theme() {
-  const night = document.documentElement.toggleAttribute("data-night");
-  try {
-    localStorage.setItem("veeria-theme", night ? "night" : "day");
-  } catch {}
 }
 export function Header() {
   const [open, set] = useState(false);
@@ -29,14 +24,18 @@ export function Header() {
     >
       <Brand />
       <nav id="navigation" aria-label="Main" onClick={() => set(false)}>
-        <Link href="/#review">Playground</Link>
+        <Link href="/#review">Tour</Link>
         <Link href="/#flow">Flow</Link>
         <Link href="/#coach">Coach</Link>
-        <Link href="/#tour">Tour</Link>
+        <Link href="/#explore">Explore</Link>
         <Link href="/#faq">FAQ</Link>
       </nav>
       <div className="row">
-        <button id="theme" onClick={theme} aria-label="Toggle day or night">
+        <button
+          id="theme"
+          onClick={() => switchSky()}
+          aria-label="Toggle day or night"
+        >
           <Icon name="moon" />
           <Icon name="sun" />
         </button>

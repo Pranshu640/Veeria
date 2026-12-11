@@ -1,4 +1,5 @@
 "use client";
+import { Sundial } from "./sundial";
 import { useEffect, useRef } from "react";
 import {
   motion,
@@ -32,9 +33,9 @@ export function Landscape() {
     return () => window.removeEventListener("pointermove", track);
   }, [pointer, reduced]);
   return (
-    <div ref={scene} className="scenery" aria-hidden="true">
-      <div className="orb" />
-      <svg className="birds" viewBox="0 0 120 65">
+    <div ref={scene} className="scenery">
+      <Sundial />
+      <svg aria-hidden="true" className="birds" viewBox="0 0 120 65">
         <path d="M6 22q12-4 19 5 1-8 14-11M67 15q7-1 12 5 3-7 11-7M50 48q6-3 10 1 1-6 10-7M99 33q5-1 7 2 2-4 7-4" />
       </svg>
       {["high", "middle", "low"].map((plate, i) => (

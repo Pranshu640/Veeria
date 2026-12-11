@@ -61,25 +61,6 @@ em svg {
   transition: filter 0.65s;
   will-change: transform;
 }
-.orb {
-  position: absolute;
-  width: min(8.4vw, 172px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #ff7134;
-  left: 80%;
-  top: 9%;
-  transition:
-    background 0.6s,
-    box-shadow 0.6s;
-  animation: rise 1s ease-out both;
-}
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(60px);
-  }
-}
 .birds {
   position: absolute;
   top: 4%;
@@ -98,10 +79,6 @@ em svg {
 [data-night] .scenery img {
   filter: hue-rotate(192deg) saturate(0.65) brightness(0.68);
 }
-[data-night] .orb {
-  background: #fff4cc;
-  box-shadow: 0 0 65px #ffeabb44;
-}
 [data-night] .birds {
   color: #b6d1e6;
 }
@@ -115,4 +92,127 @@ em svg {
     radial-gradient(circle at 22% 7%, #ffeac0 1px, transparent 1.6px),
     radial-gradient(circle at 76% 15%, #ffeac0 1.1px, transparent 1.7px),
     radial-gradient(circle at 95% 8%, #ffeac0 1px, transparent 1.8px);
+}
+/* The one continuous orbit is shared by pointer dragging and both theme switches. */
+@property --orbit {
+  syntax: "<number>";
+  initial-value: 1;
+  inherits: true;
+}
+.sun-track {
+  --orbit: 1;
+  --diameter: clamp(96px, 10.6vw, 218px);
+  pointer-events: auto;
+  position: absolute;
+  width: var(--diameter);
+  height: var(--diameter);
+  left: calc(16% + 68% * var(--orbit) - var(--diameter) / 2);
+  top: calc(16% - var(--diameter) / 2 + 22% * sin(var(--orbit) * 180deg));
+  cursor: grab;
+  touch-action: pan-y;
+  border-radius: 100%;
+  transition: --orbit 1.25s cubic-bezier(0.55, 0.08, 0.16, 1);
+}
+[data-night] .sun-track {
+  --orbit: 0;
+}
+.sun-track[data-dragging] {
+  transition: none;
+  cursor: grabbing;
+  z-index: 1;
+}
+.orb {
+  display: block;
+  transform: translate(var(--lean, 0px), var(--tilt, 0px));
+  transition: transform 280ms ease-out;
+}
+.sun-track .orb svg {
+  width: 100%;
+  height: auto;
+  stroke: none;
+  color: #ff7134;
+  transform: rotate(calc((var(--orbit) - 1) * 360deg));
+  transition:
+    color 0.66s,
+    filter 0.4s;
+}
+[data-night] .orb svg {
+  color: #fff0c7;
+  filter: drop-shadow(0 0 17px #ffeabb60);
+}
+.orb .glint {
+  opacity: var(--orbit);
+}
+.orb .craters {
+  opacity: calc(1 - var(--orbit));
+}
+.sun-track:is(:hover, :focus-visible) .orb {
+  scale: 1.06;
+}
+.sun-track:is(:hover, :focus-visible) svg {
+  filter: drop-shadow(0 0 13px #ffb9698a);
+}
+.intro {
+  pointer-events: none;
+}
+.intro :is(h1, p, a, button) {
+  pointer-events: auto;
+}
+[data-night] .birds {
+  left: 71%;
+}
+@media (max-width: 1080px) {
+  .intro p {
+    max-width: 58vw;
+  }
+  .scenery {
+    top: -139px;
+  }
+}
+@media (max-width: 870px) {
+  .intro {
+    padding-top: 44px;
+  }
+  .stage {
+    margin-top: 83px;
+  }
+  .birds {
+    top: 6%;
+    left: 10%;
+  }
+  .sun-track {
+    --diameter: 86px;
+  }
+}
+@media (max-width: 740px) {
+  .intro {
+    padding-top: 32px;
+  }
+  .intro p {
+    max-width: 460px;
+    font-size: 16px;
+    margin: 24px auto 20px;
+  }
+  .intro br {
+    display: none;
+  }
+  .stage {
+    margin-top: 106px;
+  }
+  .scenery {
+    top: -127px;
+    height: 370px;
+  }
+  .sun-track {
+    --diameter: 76px;
+  }
+  .birds {
+    top: 10%;
+    width: 13%;
+  }
+}
+@media (min-width: 1700px) {
+  .scenery {
+    height: calc(495px + min(330px, 15vw));
+  }
 }

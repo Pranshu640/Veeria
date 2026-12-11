@@ -97,7 +97,6 @@ button:disabled {
 }
 button svg,
 a svg,
-.status svg,
 .birds {
   width: 19px;
   height: 19px;
@@ -123,15 +122,13 @@ nav,
 .github,
 .primary,
 .secondary,
-footer,
-.below {
+footer {
   display: flex;
   align-items: center;
   gap: 16px;
 }
 header,
-footer,
-.below {
+footer {
   justify-content: space-between;
 }
 header {
@@ -148,8 +145,7 @@ header {
     sans-serif;
   letter-spacing: -1.7px;
 }
-.brand img,
-.agent img {
+.brand img {
   width: 31px;
   image-rendering: pixelated;
 }
@@ -167,8 +163,6 @@ nav {
 }
 #theme,
 #menu,
-#clear,
-.window button,
 .close {
   display: grid;
   place-items: center;
@@ -244,7 +238,6 @@ pre {
     400 0.92em/1.6 Mono,
     monospace;
 }
-#modes,
 #providers {
   justify-content: center;
   gap: 5px;
@@ -255,13 +248,11 @@ pre {
   margin: 30px auto 15px;
   font-size: 15px;
 }
-#modes button,
 #providers button {
   padding: 8px 19px;
   border-radius: 9px;
   font-weight: 500;
 }
-#modes [aria-pressed="true"],
 #providers [aria-pressed="true"] {
   background: var(--paper);
   box-shadow: 0 1px 5px #3921091f;

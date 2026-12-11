@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
-import { Playground } from "@/components/playground";
+import { Landscape } from "@/components/landscape";
+import { Desktop } from "@/components/desktop";
+import { Lumi } from "@/components/lumi";
+import { Flow } from "@/components/flow";
+import { Risk, Explore } from "@/components/story";
+import { Coach } from "@/components/coach";
 import { Tour } from "@/components/tour";
 import { repo } from "@/lib/repo";
 
@@ -22,24 +27,31 @@ export default function Home() {
           </em>
         </h1>
         <p>
-          Veeria is a desktop IDE for reviewing AI edits. <br />
-          See what changed, follow the calls, and write the tricky bits
-          yourself.
+          Veeria is a desktop IDE that walks you through AI edits. <br />
+          See what changed, why it matters, and where to take over.
         </p>
         <div className="row actions">
           <Link className="primary" href="/get-started">
             <Icon name="terminal" />
             Build for macOS
           </Link>
-          <a className="secondary" href="#review">
+          <Desktop className="secondary">
             <Icon name="play" />
-            Try the demo
-          </a>
+            Try the IDE
+          </Desktop>
         </div>
       </div>
-      <Playground />
-      <Tour />
-      <section id="faq" className="wrap feature">
+      <section className="hero" aria-label="Veeria desktop tour">
+        <div className="stage">
+          <Landscape />
+          <Tour />
+        </div>
+      </section>
+      <Risk />
+      <Flow />
+      <Coach />
+      <Explore />
+      <section id="faq" className="wrap split">
         <div className="copy">
           <div className="eyebrow">Before you build</div>
           <h2>
@@ -50,6 +62,10 @@ export default function Home() {
           </Link>
         </div>
         <div className="questions">
+          <Lumi
+            pose="peek"
+            tip="Try the sample before opening your own project. I’ve already set it up for you."
+          />
           <details open>
             <summary>Can I keep using my coding agent?</summary>
             <p>
@@ -85,10 +101,10 @@ export default function Home() {
           <details>
             <summary>Does this demo use an AI model?</summary>
             <p>
-              No. This page uses a scripted diff, a session simulator and a
-              small expression checker. Everything you type in Coach stays in
-              this tab. The desktop app works on your own project with your
-              configured providers.
+              No. The tour uses captures from Veeria. Try the IDE opens the same
+              editor interface with the built-in Taskly sample and scripted
+              replies. Desktop-only tools, model connections and access to your
+              local project require the installed app.
             </p>
           </details>
           <details>

@@ -1,44 +1,75 @@
 import { test, expect } from "@playwright/test";
-test("review, coach and timeline stay in sync", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+test("real captures, close-ups and the desktop gallery", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("h1")).toContainText("Ship code you");
-  await page.getByRole("link", { name: "Try the demo" }).click();
-  await page.getByRole("button", { name: "Ask why" }).click();
-  await expect(page.locator("#explanation")).toContainText("ignores");
-  const tabs = page.locator("#tabs");
-  await tabs.getByRole("button", { name: /Login.tsx/ }).click();
-  await page.locator("#reject").click();
-  await tabs.getByRole("button", { name: /session.test.ts/ }).click();
-  await page.locator("#accept").click();
-  await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await page.getByLabel("Session days expression").fill("remember ? 30 : 1");
-  await page.getByRole("button", { name: "Check & apply" }).click();
-  await page.getByRole("link", { name: /Trace the fix/ }).click();
-  await expect(page.locator("#result")).toContainText("Sample tests pass");
-  await expect(page.locator("#sessionState")).toHaveText("Sign-in required");
-  await page.getByRole("checkbox").check();
-  await expect(page.locator("#sessionState")).toHaveText("Still signed in");
-  await page.getByRole("button", { name: /Jump to expiry/ }).click();
-  await expect(page.locator("#sessionState")).toHaveText("Sign-in required");
-  await page.getByRole("button", { name: "Restart demo" }).click();
-  await expect(page.locator("#answer")).toHaveValue("");
-  expect(errors).toEqual([]);
-});
-test("focus, tour, theme and setup", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Expand review" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Enlarge screenshot" }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.locator(".camera img")).toHaveAttribute(
+    "src",
+    "/tour/review.png",
+  );
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await expect(page.locator(".camera img")).toHaveAttribute(
+    "src",
+    "/tour/plan.png",
+  );
+  await page.getByRole("button", { name: "Show full app" }).click();
+  await page.getByRole("button", { name: "Enlarge desktop capture" }).click();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("dialog")).toContainText("Review");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Toggle day/ }).click();
-  await page.getByRole("link", { name: "Build for macOS" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+test("the desktop sample launches on demand and offers the real plan", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try the IDE" }).click();
+  const app = page.frameLocator("iframe");
+  await expect(app.locator(".vx-app")).toBeVisible({ timeout: 15000 });
+  await expect(app.getByText("Answer and plan")).toBeVisible({
+    timeout: 15000,
+  });
+  await app.getByText("Answer and plan").click();
+  await expect(app.getByText("Approve plan")).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Close sample" }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
+});
+test("visual story and walkthrough", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mechanical", exact: true }).click();
+  await expect(page.locator(".tier-copy")).toContainText("automatically");
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(
+    page.locator(".path-item p:visible, .mobile-path:visible"),
+  ).toContainText("server");
+  await page
+    .getByRole("button", { name: "Highlight A session starts" })
+    .click();
+  await expect(
+    page.locator(".path-item p:visible, .mobile-path:visible"),
+  ).toContainText("both");
+  await page.getByRole("button", { name: "Lumi writes it" }).click();
+  await expect(page.locator(".lesson img")).toHaveAttribute(
+    "src",
+    "/tour/review.png",
+  );
+  await page.getByRole("button", { name: "Walk through Taskly" }).click();
+  await expect(
+    page.frameLocator("iframe").locator(".vx-tour-note").first(),
+  ).toBeVisible({ timeout: 15000 });
+});
+test("sun and navbar share the theme, Lumi reacts, and setup is reachable", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Switch between sunrise and moonlight" })
+    .click();
   await expect(page.locator("html")).toHaveAttribute("data-night", "");
+  await page.getByRole("button", { name: "Toggle day or night" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-night");
+  await page.getByRole("button", { name: "Roll Lumi’s yarn" }).click();
+  await expect(page.locator(".play .speech")).toContainText("keyboard");
+  await page.getByRole("link", { name: "Build for macOS" }).click();
   await page.getByRole("button", { name: "Claude Code" }).click();
   await expect(page.locator("#providers + .commands")).toContainText(
     "claude auth login",

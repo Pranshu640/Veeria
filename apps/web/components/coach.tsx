@@ -1,117 +1,71 @@
-import { useState, type Dispatch } from "react";
-import { check, type Action } from "@/lib/review";
-import { Icon } from "./icons";
-const hints = [
-  "Use a JavaScript ternary expression.",
-  "Start with the boolean parameter remember.",
-  "Use condition ? valueIfTrue : valueIfFalse.",
-  "Try remember ? 30 : 1.",
+"use client";
+import { useState } from "react";
+import Image from "next/image";
+import { Lumi } from "./lumi";
+import { Desktop } from "./desktop";
+
+const paths = [
+  {
+    label: "I’ll write it",
+    image: "coach",
+    title: "Get a hint while you work.",
+    text: "Take the login route yourself. When the request uses the wrong method, Lumi shows you what to check right beside the line you wrote.",
+    alt: "Coach flags the incorrect request method and hints at the right one",
+  },
+  {
+    label: "Lumi writes it",
+    image: "review",
+    title: "Read the reason before you decide.",
+    text: "Let the agent draft a change. Veeria explains what the session cookie does and lets you ask a question, edit the proposal, accept it or reject it.",
+    alt: "A real inline review showing the reason for the new session cookie settings",
+  },
 ];
-export function Coach({
-  expression,
-  dispatch,
-}: {
-  expression: string;
-  dispatch: Dispatch<Action>;
-}) {
-  const [answer, setAnswer] = useState(expression);
-  const [hint, setHint] = useState(0);
-  const [error, setError] = useState("");
-  const applied = expression !== "" && answer === expression;
+export function Coach() {
+  const [index, set] = useState(0);
+  const item = paths[index];
   return (
-    <section className="feature wrap" id="coach">
+    <section className="wrap split coach" id="coach">
       <div className="copy">
-        <div className="eyebrow">02 / Coach</div>
+        <div className="eyebrow">Coach mode</div>
         <h2>
-          Take the <em>keys.</em>
+          Keep the part <em>you want to learn.</em>
         </h2>
         <p>
-          Write the fix yourself. Return 30 days if <code>remember</code> is
-          true and 1 day otherwise. Ask for a hint if you get stuck.
+          Hand off the familiar work. Pick one step to write yourself and get
+          feedback in the editor.
         </p>
-        <a className="inline" href="#review">
-          Revisit the proposal ↑
-        </a>
+        <div className="choice">
+          {paths.map(({ label }, i) => (
+            <button
+              key={label}
+              aria-pressed={index === i}
+              onClick={() => set(i)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Desktop>Try the login project ↗</Desktop>
       </div>
-      <form
-        className="practice"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const result = check(answer);
-          if (result.expression === undefined) {
-            setError(result.error);
-            return;
-          }
-          setAnswer(result.expression);
-          setError("");
-          dispatch({ type: "edit", value: answer });
-        }}
-      >
-        <div className="file">
-          <b>TS</b>session.ts <span>Practice</span>
+      <div className="coach-example">
+        <Lumi
+          pose="play"
+          tip="I left a hint on line seven. And some fur on the keyboard."
+        />
+        <div className={"lesson " + item.image}>
+          <Image
+            key={item.image}
+            src={"/tour/" + item.image + ".png"}
+            width={1440}
+            height={900}
+            unoptimized
+            alt={item.alt}
+          />
         </div>
-        <div className="exerciseBody">
-          <code>
-            <span>function</span> sessionDays(remember) {"{"}
-            <br /> &nbsp;<span>return</span>{" "}
-            <input
-              id="answer"
-              aria-label="Session days expression"
-              aria-describedby="feedback"
-              value={answer}
-              onChange={(e) => {
-                setAnswer(e.target.value);
-                setError("");
-              }}
-              maxLength={64}
-              autoCapitalize="off"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="your expression"
-            />
-            ;<br />
-            {"}"}
-          </code>
-          <div className="row">
-            <button className="primary" id="check">
-              Check &amp; apply
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setError("");
-                setHint((h) => Math.min(h + 1, 3));
-              }}
-              disabled={applied || hint === 3}
-            >
-              Get a hint
-            </button>
-            <button
-              type="button"
-              id="clear"
-              aria-label="Reset exercise"
-              onClick={() => {
-                setAnswer("");
-                setError("");
-                setHint(0);
-                dispatch({ type: "resetCoach" });
-              }}
-            >
-              <Icon name="reset" />
-            </button>
-          </div>
-          <div id="feedback" aria-live="polite">
-            {applied
-              ? "Applied to session.ts. Both checkbox states pass."
-              : error || hints[hint]}
-          </div>
-          {applied && (
-            <a id="again" href="#flow">
-              Trace the fix ↑
-            </a>
-          )}
+        <div className="lesson-note" aria-live="polite">
+          <strong>{item.title}</strong> {item.text}
         </div>
-      </form>
+      </div>
     </section>
   );
 }

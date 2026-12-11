@@ -1,10 +1,10 @@
 name: Web
 on:
   pull_request:
-    paths: ['apps/web/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'apps/desktop/**', 'packages/contracts/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
   push:
     branches: [main]
-    paths: ['apps/web/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'apps/desktop/**', 'packages/contracts/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --filter @veeria/web --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @veeria/web check
       - run: pnpm --filter @veeria/web exec playwright install --with-deps chromium
       - run: pnpm --filter @veeria/web test:e2e

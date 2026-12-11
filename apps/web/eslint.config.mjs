@@ -6,6 +6,7 @@ export default defineConfig([
   ...ts,
   globalIgnores([
     ".next/**",
+    "public/taskly/**",
     "next-env.d.ts",
     "playwright-report/**",
     "test-results/**",
