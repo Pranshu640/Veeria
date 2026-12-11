@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: veeria commands and events, folder picker, window dragging.",
+  "description": "Main window: veeria commands and events, folder picker, window dragging, opening web links in the browser.",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:allow-open", "veeria:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:allow-open", "opener:allow-open-url", "opener:allow-default-urls", "veeria:default"]
 }

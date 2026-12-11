@@ -3,6 +3,7 @@
 
 mod files;
 mod git;
+mod preview;
 mod pty;
 mod sample;
 
@@ -11,6 +12,7 @@ pub fn run() {
     pty::adopt_login_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_veeria::init())
         .manage(pty::Ptys::default())
         .invoke_handler(tauri::generate_handler![
@@ -29,6 +31,8 @@ pub fn run() {
             git::git_discard,
             git::git_sync,
             files::files_index,
+            preview::file_bytes,
+            preview::file_probe,
             sample::sample_create
         ])
         .run(tauri::generate_context!())
