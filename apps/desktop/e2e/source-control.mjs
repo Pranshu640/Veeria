@@ -26,6 +26,17 @@ await page.locator('.vx-scm-confirm button', { hasText: 'Discard' }).click();
 await page.waitForTimeout(800);
 check('discard restores the text', await ev((p) => window.__store.getState().files[p] === window.__store.getState().saved[p], a));
 check('one change left', (await rows.count()) === 1);
+// A saved edit is still a change, and discarding it goes back to the committed text, not the saved one.
+const committedA = await ev((p) => window.__store.getState().saved[p], a);
+await ev((p) => { const s = window.__store.getState(); s.setDisk(p, s.saved[p] + '\n// saved edit'); window.__git?.getState().refresh(); }, a);
+await ev(() => window.__store.getState().setPanel('files'));
+await ev(() => window.__store.getState().setPanel('changes'));
+await page.waitForTimeout(800);
+check('a saved edit is listed', (await rows.count()) === 2);
+await page.locator(`button[aria-label="Discard changes to ${nameA}"]`).click({ force: true });
+await page.locator('.vx-scm-confirm button', { hasText: 'Discard' }).click();
+await page.waitForTimeout(800);
+check('discard goes back to the committed text', (await ev((p) => window.__store.getState().saved[p], a)) === committedA && (await rows.count()) === 1);
 // Commit, then push.
 const sync = page.locator('.vx-scm-sync');
 check('sync shows up to date', (await sync.innerText()).includes('Up to date'));
@@ -34,8 +45,11 @@ await page.locator('.vx-scm-commit button.primary').click();
 await page.waitForTimeout(800);
 check('one to push after commit', (await sync.innerText()).includes('1 to push'));
 await sync.locator('button', { hasText: 'Push' }).click();
-await page.waitForTimeout(1200);
-check('pushed', !(await sync.innerText()).includes('to push'));
+// Judge the settled branch state, not the passing "Pushed" note.
+const pushBtn = sync.locator('button', { hasText: /^Push/ });
+await page.waitForFunction(() => !document.querySelector('.vx-scm-sync')?.textContent?.includes('Pushing'), null, { timeout: 5000 });
+await page.waitForTimeout(300);
+check('pushed', (await pushBtn.isDisabled()) && (await pushBtn.innerText()).trim() === 'Push');
 // A new branch is not on the remote until published.
 await page.locator('.vx-scm-branch').click();
 await page.locator('.vx-branch-menu input').fill('try-it');

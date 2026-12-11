@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { isDemo } from '../core/bridge';
 import { useStore } from '../state/store';
+import { TASKLY_FILES } from '../demo/taskly';
 
 export type GitFile = { path: string; index: string; worktree: string; from?: string };
 export type GitStatus = { branch: string; upstream: string | null; ahead: number; behind: number; remotes: string[]; files: GitFile[] };
@@ -19,14 +20,20 @@ const demoCommits: GitCommit[] = [
   { hash: '77f3b1d', subject: 'Sessions in Postgres', author: 'you', at: Date.now() / 1000 - 86400 * 2 },
 ];
 let demoStaged = new Set<string>();
-const demoDiscarded = new Set<string>();
 const demoBranches = ['main', 'login-page'];
 let demoBranch = 'main';
 const demoPublished = new Set(['main']);
 const demoAhead: Record<string, number> = {};
+/** The committed text of each file, kept apart from `saved` (disk): the demo project as shipped,
+ *  moved on by each commit. Null: not in the last commit (a file a step created). */
+const demoHead: Record<string, string | null> = {};
+function demoBaseline() {
+  for (const p of Object.keys(useStore.getState().saved)) if (!(p in demoHead)) demoHead[p] = TASKLY_FILES[p] ?? null;
+}
 function demoStatus(): GitStatus {
+  demoBaseline();
   const s = useStore.getState();
-  const changed = Object.keys(s.files).filter((p) => s.saved[p] != null && (s.files[p] !== s.saved[p] || (!demoDiscarded.has(p) && s.plan?.steps.some((x) => x.file === p && x.status === 'applied'))));
+  const changed = Object.keys(s.files).filter((p) => s.saved[p] != null && s.files[p] !== demoHead[p]);
   const upstream = demoPublished.has(demoBranch) ? `origin/${demoBranch}` : null;
   return {
     branch: demoBranch, upstream, ahead: upstream ? demoAhead[demoBranch] ?? 0 : 0, behind: 0, remotes: ['origin'],
@@ -36,13 +43,14 @@ function demoStatus(): GitStatus {
 
 export const git = {
   status: () => (isDemo ? Promise.resolve(demoStatus()) : inv<GitStatus>('git_status', {})),
-  headText: (path: string) => (isDemo ? Promise.resolve(useStore.getState().saved[path] ?? '') : inv<string>('git_head_text', { path })),
+  headText: (path: string) => (isDemo ? (demoBaseline(), Promise.resolve(demoHead[path] ?? '')) : inv<string>('git_head_text', { path })),
   stage: (paths: string[]) => (isDemo ? (paths.forEach((p) => demoStaged.add(p)), Promise.resolve()) : inv<void>('git_stage', { paths })),
   unstage: (paths: string[]) => (isDemo ? (paths.forEach((p) => demoStaged.delete(p)), Promise.resolve()) : inv<void>('git_unstage', { paths })),
   commit: (message: string, all: boolean) => {
     if (!isDemo) return inv<string>('git_commit', { message, all });
     demoCommits.unshift({ hash: Math.random().toString(16).slice(2, 9), subject: message.split('\n')[0], author: 'you', at: Date.now() / 1000 });
-    for (const p of all ? demoStatus().files.map((f) => f.path) : demoStaged) demoDiscarded.add(p);
+    const s = useStore.getState();
+    for (const p of all ? demoStatus().files.map((f) => f.path) : demoStaged) demoHead[p] = s.files[p] ?? s.saved[p] ?? null;
     demoStaged = new Set();
     demoAhead[demoBranch] = (demoAhead[demoBranch] ?? 0) + 1;
     return Promise.resolve(demoCommits[0].hash);
@@ -57,8 +65,11 @@ export const git = {
   /** Throws away unstaged changes to these files (untracked files are deleted). */
   discard: (paths: string[]) => {
     if (!isDemo) return inv<void>('git_discard', { paths });
+    demoBaseline();
     const s = useStore.getState();
-    for (const p of paths) { demoDiscarded.add(p); if (s.saved[p] != null) s.setDisk(p, s.saved[p]); }
+    const made = paths.filter((p) => demoHead[p] == null);
+    for (const p of paths) { const head = demoHead[p]; if (head != null) s.setDisk(p, head); }
+    if (made.length) { s.forgetPaths(made); for (const p of made) delete demoHead[p]; }
     return Promise.resolve();
   },
   sync: (op: SyncOp) => {
