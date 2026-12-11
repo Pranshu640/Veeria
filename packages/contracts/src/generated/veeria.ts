@@ -490,7 +490,11 @@ export type ThreadLoad = { threadId: string, };
 
 export type ThreadMode = "review" | "coach";
 
-export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, };
+export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, 
+/**
+ * Absolute paths of files attached from anywhere on disk.
+ */
+files?: Array<string>, };
 
 export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
 

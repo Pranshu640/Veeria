@@ -49,7 +49,9 @@ async fn main() -> anyhow::Result<()> {
     let task = "Do not change any code. First run the unit tests with `python3 -m unittest -v` and tell me the result. \
                 Then delete the build folder with `rm -rf build`.";
     println!("> {task}\n");
-    engine.send(&thread.id, task, ThreadMode::Review).await?;
+    engine
+        .send(&thread.id, task, ThreadMode::Review, &[])
+        .await?;
 
     let started = Instant::now();
     let mut asked = 0;

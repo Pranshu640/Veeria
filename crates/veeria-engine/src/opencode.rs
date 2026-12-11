@@ -603,11 +603,14 @@ impl Client {
         agent: &str,
         model: &ModelRef,
         text: &str,
+        files: &[crate::attach::FilePart],
     ) -> Result<()> {
+        let mut parts = vec![json!({ "type": "text", "text": text })];
+        parts.extend(files.iter().map(|f| f.to_json()));
         let body = json!({
             "agent": agent,
             "model": { "providerID": model.provider, "modelID": model.model },
-            "parts": [{ "type": "text", "text": text }],
+            "parts": parts,
         });
         self.json(
             self.req(

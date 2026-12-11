@@ -2,6 +2,7 @@
 //! OpenCode sidecar per open project, answers veeria's tool calls, and pushes
 //! `ServerEvent`s to the UI.
 
+use crate::attach::FilePart;
 use crate::bridge::{Bridge, ToolCall};
 use crate::checks;
 use crate::commands;
@@ -82,6 +83,8 @@ struct ThreadRt {
     /// Index into the model chain (advances on rate limits).
     model_idx: usize,
     last_prompt: Option<String>,
+    /// Images and PDFs attached to the last prompt, resent on a model fallback.
+    last_files: Vec<FilePart>,
     /// Told to the agent with the next message (e.g. after a rewind).
     note: Option<String>,
 }
@@ -1334,6 +1337,7 @@ impl Engine {
                 session: None,
                 model_idx: 0,
                 last_prompt: None,
+                last_files: Vec::new(),
                 note: None,
             });
         Ok(pid)
@@ -1427,6 +1431,7 @@ impl Engine {
                 session: None,
                 model_idx: 0,
                 last_prompt: None,
+                last_files: Vec::new(),
                 note: None,
             },
         );
@@ -1445,8 +1450,15 @@ impl Engine {
             .map(|q| q.set.id.clone())
     }
 
-    pub async fn send(&self, thread_id: &str, text: &str, mode: ThreadMode) -> Result<()> {
+    pub async fn send(
+        &self,
+        thread_id: &str,
+        text: &str,
+        mode: ThreadMode,
+        files: &[String],
+    ) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
+        let attached = crate::attach::read(files)?;
         let history = self.0.store.messages(thread_id).unwrap_or_default();
         if history.is_empty() {
             let titled = {
@@ -1482,6 +1494,9 @@ impl Engine {
             let cw = st.waits.get(&Wait::Clarify(thread_id.into())).cloned();
             (pw, cw)
         };
+        if !files.is_empty() && (plan_wait.is_some() || clarify_wait.is_some()) {
+            bail!("Answer the open card first, then attach files to your next message");
+        }
         if let Some((plan_id, call)) = plan_wait {
             self.resolve_wait(&Wait::Plan(plan_id.clone()), &call, format!(
                 "The person has not approved the plan. Their comment: \"{text}\". Revise the plan and call veeria_plan again."
@@ -1575,7 +1590,9 @@ impl Engine {
                 prompt.push_str("[veeria] The person is in coach mode: they will write the code themselves from your proposal's hints.\n\n");
             }
             prompt.push_str(text);
+            prompt.push_str(&attached.inline);
             t.last_prompt = Some(prompt.clone());
+            t.last_files = attached.parts.clone();
             let idx = t.model_idx.min(chain.len() - 1);
             (prompt, idx)
         };
@@ -1598,7 +1615,7 @@ impl Engine {
             .last_activity
             .insert(thread_id.into(), now_ms());
         client
-            .prompt_async(&session, "veeria", &model, &prompt)
+            .prompt_async(&session, "veeria", &model, &prompt, &attached.parts)
             .await?;
         self.spawn_watchdog(thread_id);
         Ok(())
@@ -3899,20 +3916,28 @@ impl Engine {
                     .unwrap()
                     .threads
                     .get(thread_id)
-                    .and_then(|t| t.last_prompt.clone());
+                    .map(|t| (t.last_prompt.clone(), t.last_files.clone()))
+                    .unwrap_or_default();
+                let (last, mut last_files) = last;
                 let mut text = rehydrate(&history, plan.as_ref());
                 text.push_str(&format!(
                     "[veeria] The previous model ({failed}) stopped responding or hit its limit, so you are taking over. "
                 ));
                 match (&plan, last) {
-                    (Some(p), _) if p.status != PlanStatus::Done => text.push_str(
-                        "Continue the task from where it left off: check the plan state above and carry on with the next step.",
-                    ),
+                    (Some(p), _) if p.status != PlanStatus::Done => {
+                        last_files.clear();
+                        text.push_str(
+                            "Continue the task from where it left off: check the plan state above and carry on with the next step.",
+                        )
+                    }
                     (_, Some(prompt)) => {
                         text.push_str("Handle the person's latest request:\n\n");
                         text.push_str(&prompt);
                     }
-                    _ => text.push_str("Continue the task from where it left off."),
+                    _ => {
+                        last_files.clear();
+                        text.push_str("Continue the task from where it left off.")
+                    }
                 }
                 self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
                 self.0
@@ -3922,7 +3947,13 @@ impl Engine {
                     .last_activity
                     .insert(thread_id.into(), now_ms());
                 let _ = client
-                    .prompt_async(&session, "veeria", &ModelRef::parse(&model), &text)
+                    .prompt_async(
+                        &session,
+                        "veeria",
+                        &ModelRef::parse(&model),
+                        &text,
+                        &last_files,
+                    )
                     .await;
                 let _ = client.delete_session(&old_session).await;
                 self.spawn_watchdog(thread_id);

@@ -751,7 +751,15 @@ pub mod calls {
         pub struct ProjectOpen { pub root_path: String }
         pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
-        pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode }
+        pub struct ThreadSend {
+            pub thread_id: Id,
+            pub text: String,
+            pub mode: ThreadMode,
+            /// Absolute paths of files attached from anywhere on disk.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub files: Option<Vec<String>>,
+        }
         pub struct ThreadCancel { pub thread_id: Id }
         pub struct ClarifyAnswer { pub thread_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct PlanUpdate { pub plan_id: Id, pub steps: Vec<Step>, pub comment: Option<String> }
