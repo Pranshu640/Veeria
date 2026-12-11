@@ -45,7 +45,7 @@ struct Inner {
     /// waits on the state or gate locks.
     persist: Mutex<Persist>,
     /// Python language servers, one per project, started on first use.
-    lsp: tokio::sync::Mutex<HashMap<Id, Arc<crate::lsp::LspClient>>>,
+    lsp: tokio::sync::Mutex<HashMap<(Id, crate::lsp::LspLang), Arc<crate::lsp::LspClient>>>,
     /// Recent Output panel lines (not stored in veeria.db).
     logs: Mutex<std::collections::VecDeque<LogLine>>,
     /// Provider keys (VEE-034): the OS keychain, or keys.json without one.
@@ -255,22 +255,34 @@ impl Engine {
 
     // ---------------------------------------------------------------- language server
 
-    /// The project's Python language server, started on first use.
-    async fn python_lsp(&self, project_id: &str) -> Result<Arc<crate::lsp::LspClient>> {
+    /// The project's language server for `lang`, started on first use.
+    async fn lsp_client(
+        &self,
+        project_id: &str,
+        lang: crate::lsp::LspLang,
+    ) -> Result<Arc<crate::lsp::LspClient>> {
+        use crate::lsp::LspLang;
         let mut map = self.0.lsp.lock().await;
-        if let Some(c) = map.get(project_id) {
+        let key = (project_id.to_string(), lang);
+        if let Some(c) = map.get(&key) {
             return Ok(c.clone());
         }
         let root = self.gate(project_id)?.lock().unwrap().root.clone();
-        let cmd = crate::lsp::find_python_server().ok_or_else(|| {
-            anyhow!("no Python language server found (install ty, or set VEERIA_PY_LSP)")
+        let cmd = crate::lsp::find_server(lang, &root).ok_or_else(|| match lang {
+            LspLang::Python => {
+                anyhow!("no Python language server found (install ty, or set VEERIA_PY_LSP)")
+            }
+            LspLang::TypeScript => anyhow!(
+                "no TypeScript 7 language server found (add typescript@7 to the project, or set VEERIA_TS_LSP)"
+            ),
         })?;
         self.log(
             Some(project_id),
             LogSource::Engine,
             LogLevel::Info,
             format!(
-                "starting the Python language server ({})",
+                "starting the {} language server ({})",
+                lang.label(),
                 cmd.program.display()
             ),
         );
@@ -289,35 +301,43 @@ impl Engine {
                 Some(project_id),
                 LogSource::Engine,
                 LogLevel::Error,
-                format!("Python language server: {err:#}"),
+                format!("{} language server: {err:#}", lang.label()),
             );
             err
         })?;
-        map.insert(project_id.into(), client.clone());
+        map.insert(key, client.clone());
         Ok(client)
     }
 
-    fn lsp_rel(&self, project_id: &str, path: &str) -> Result<String> {
+    fn lsp_rel(&self, project_id: &str, path: &str) -> Result<(String, crate::lsp::LspLang)> {
         let root = self.gate(project_id)?.lock().unwrap().root.clone();
         let rel = crate::gate::rel_in(&root, path).map_err(gate_err)?;
-        if !rel.ends_with(".py") && !rel.ends_with(".pyi") {
-            bail!("language server support is for Python files; {rel} is handled in the editor");
+        match crate::lsp::LspLang::of(&rel) {
+            Some(lang) => Ok((rel, lang)),
+            None => bail!(
+                "language server support is for Python, TypeScript and JavaScript files; {rel} is handled in the editor"
+            ),
         }
-        Ok(rel)
     }
 
-    /// Sends a Python file's current text (on open and on every change).
+    /// Sends a file's current text (on open and on every change).
     pub async fn lsp_sync(&self, project_id: &str, path: &str, text: &str) -> Result<()> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .set_text(&rel, text)
             .await
     }
 
     pub async fn lsp_close(&self, project_id: &str, path: &str) -> Result<()> {
-        let rel = self.lsp_rel(project_id, path)?;
-        let c = self.0.lsp.lock().await.get(project_id).cloned();
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        let c = self
+            .0
+            .lsp
+            .lock()
+            .await
+            .get(&(project_id.to_string(), lang))
+            .cloned();
         match c {
             Some(c) => c.close(&rel).await,
             None => Ok(()),
@@ -331,8 +351,8 @@ impl Engine {
         line: u32,
         col: u32,
     ) -> Result<Option<String>> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .hover(&rel, line, col)
             .await
@@ -345,8 +365,8 @@ impl Engine {
         line: u32,
         col: u32,
     ) -> Result<Vec<LspLocation>> {
-        let rel = self.lsp_rel(project_id, path)?;
-        self.python_lsp(project_id)
+        let (rel, lang) = self.lsp_rel(project_id, path)?;
+        self.lsp_client(project_id, lang)
             .await?
             .definition(&rel, line, col)
             .await
@@ -4347,6 +4367,73 @@ mod tests {
         e.models_remove_key("openrouter").await.unwrap();
         assert!(e.models_keys().is_empty());
         assert!(e.load_keys().is_empty());
+    }
+
+    /// lsp_sync routes JS/TS files to TypeScript 7's server and Python to ty, with
+    /// diagnostics arriving as `lsp.diagnostics` either way (skips missing servers).
+    #[tokio::test]
+    async fn lsp_calls_route_by_language() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true}}"#,
+        )
+        .unwrap();
+        let ts = "const n: number = \"x\";\nexport { n };\n";
+        std::fs::write(root.join("main.ts"), ts).unwrap();
+        let py = "x: int = \"oops\"\n";
+        std::fs::write(root.join("main.py"), py).unwrap();
+        std::fs::write(root.join("README.md"), "# hi\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        assert!(e.lsp_sync(&pid, "README.md", "# hi\n").await.is_err());
+        let mut rx = e.subscribe();
+        let root_c = std::fs::canonicalize(&root).unwrap();
+        let mut want = vec![];
+        if crate::lsp::find_typescript_server(&root_c).is_some() {
+            e.lsp_sync(&pid, "main.ts", ts).await.unwrap();
+            want.push("main.ts");
+        }
+        if crate::lsp::find_python_server().is_some() {
+            e.lsp_sync(&pid, "main.py", py).await.unwrap();
+            want.push("main.py");
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut seen: Vec<String> = vec![];
+        while !want.iter().all(|w| seen.iter().any(|s| s == w))
+            && std::time::Instant::now() < deadline
+        {
+            if let Ok(Ok(ServerEvent::LspDiagnostics {
+                path, diagnostics, ..
+            })) = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await
+            {
+                if diagnostics
+                    .iter()
+                    .any(|d| d.start.line == 1 && d.severity == Severity::Error)
+                {
+                    seen.push(path);
+                }
+            }
+        }
+        for w in &want {
+            assert!(
+                seen.iter().any(|s| s == w),
+                "no error for {w}; saw {seen:?}"
+            );
+        }
+        assert_eq!(
+            e.0.lsp.lock().await.len(),
+            want.len(),
+            "one server per language"
+        );
     }
 
     #[test]
