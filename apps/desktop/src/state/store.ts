@@ -8,6 +8,7 @@ import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
+import { isImage, absPath } from '../preview/kinds';
 
 export type FeedItem =
   | { kind: 'user'; id: string; text: string; context?: string[] }
@@ -60,9 +61,15 @@ export interface State {
   attachments: { id: string; label: string; text: string }[];
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
+  /** Files that are not text: path -> size in bytes. They open as a short description. */
+  binary: Record<string, number>;
   tree: string[];
   /** Every folder, so empty ones show in the explorer. */
   dirs: string[];
+  /** Files and folders .gitignore excludes: greyed in the explorer, left out of quick open. */
+  ignored: Set<string>;
+  /** The project has more files than the index lists. */
+  treeTruncated: boolean;
   tabs: string[];
   active: string | null;
   /** The tab a single click in the explorer opened; the next single click replaces it. */
@@ -108,6 +115,8 @@ export interface State {
 
   openProject(rootPath: string): Promise<void>;
   loadTree(): Promise<void>;
+  /** Lists an ignored folder that the index left closed, when the person opens it. */
+  loadDir(path: string): Promise<void>;
   setTheme(t: 'light' | 'dark'): void;
   setPanel(p: Panel): void;
   open(path: string, line?: number, preview?: boolean): void;
@@ -131,6 +140,8 @@ export interface State {
   /** Duplicates a file on disk (fs_copy) and opens the copy. */
   copyPath(from: string, to: string): Promise<void>;
   deletePath(path: string): Promise<void>;
+  /** Drops paths (and anything under them) that are gone from disk: buffers, tabs and the tree. */
+  forgetPaths(paths: string[]): void;
   /** Re-read open files from disk: reload clean ones, flag edited ones. */
   checkDisk(paths?: string[]): Promise<void>;
   resolveConflict(path: string, keep: 'disk' | 'mine'): void;
@@ -255,6 +266,28 @@ function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameter
   });
 }
 
+/** Reads a file into the editor. A file that is not text is noted as binary instead of
+ *  showing a read error in the chat. */
+async function readText(path: string) {
+  try {
+    const text = await call('fs_read', { path });
+    if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
+  } catch (err) {
+    const root = useStore.getState().project?.rootPath;
+    const probe = root
+      ? await import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke<{ size: number; binary: boolean }>('file_probe', { path: absPath(root, path) }))
+          .catch(() => null)
+      : null;
+    if (probe?.binary) {
+      useStore.setState((s) => ({ binary: { ...s.binary, [path]: probe.size } }));
+      return;
+    }
+    const s = useStore.getState();
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (fs_read): ${String(err)}`, done: true }] });
+  }
+}
+
 export const useStore = create<State>((set, get) => ({
   core: !isDemo,
   project: isDemo ? DEMO_PROJECT : null,
@@ -266,9 +299,12 @@ export const useStore = create<State>((set, get) => ({
   files: isDemo ? { ...TASKLY_FILES } : {},
   saved: isDemo ? { ...TASKLY_FILES } : {},
   conflicts: {},
+  binary: {},
   attachments: [],
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
+  ignored: new Set<string>(),
+  treeTruncated: false,
   tabs: isDemo ? ['src/routes/tasks.ts'] : [],
   active: isDemo ? 'src/routes/tasks.ts' : null,
   preview: null,
@@ -340,6 +376,22 @@ export const useStore = create<State>((set, get) => ({
     const project = get().project;
     if (!project || !get().core) return;
     const root = project.rootPath.replace(/\/+$/, '');
+    // One gitignore-aware walk in the desktop shell (VEE-043).
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const ix = await invoke<{ files: string[]; dirs: string[]; ignored: string[]; truncated: boolean }>('files_index', { root });
+      if (get().project?.id !== project.id) return;
+      // Ignored folders opened earlier keep their listing.
+      const under = (p: string) => ix.ignored.some((i) => p.startsWith(i + '/'));
+      const prev = get();
+      const keepFiles = prev.tree.filter((f) => prev.ignored.has(f) && under(f));
+      const open = prev.dirs.filter((d) => prev.ignored.has(d) && under(d));
+      const ignored = new Set([...ix.ignored, ...open, ...keepFiles]);
+      set({ tree: [...ix.files, ...keepFiles], dirs: [...ix.dirs, ...open], ignored, treeTruncated: ix.truncated });
+      return;
+    } catch {
+      // Older shell or the plain browser: walk with fs_list below.
+    }
     const out: string[] = [];
     const dirs: string[] = [];
     const walk = async (dir: string, depth: number) => {
@@ -353,6 +405,22 @@ export const useStore = create<State>((set, get) => ({
     };
     await walk(root, 0);
     set({ tree: out, dirs });
+  },
+  async loadDir(path) {
+    const project = get().project;
+    if (!project || !get().core) return;
+    const root = project.rootPath.replace(/\/+$/, '');
+    const entries = ((await call('fs_list', { path: `${root}/${path}` })) as { name: string; path: string; dir: boolean }[]) ?? [];
+    const kids = entries.map((e) => ({ rel: `${path}/${e.name}`, dir: e.dir }));
+    set((s) => {
+      const ignored = new Set(s.ignored);
+      kids.forEach((k) => ignored.add(k.rel));
+      return {
+        tree: [...new Set([...s.tree, ...kids.filter((k) => !k.dir).map((k) => k.rel)])],
+        dirs: [...new Set([...s.dirs, ...kids.filter((k) => k.dir).map((k) => k.rel)])],
+        ignored,
+      };
+    });
   },
   async createPath(path, dir) {
     const { core } = get();
@@ -412,7 +480,10 @@ export const useStore = create<State>((set, get) => ({
   },
   async deletePath(path) {
     await call('fs_delete', { path });
-    const gone = (p: string) => p === path || p.startsWith(path + '/');
+    get().forgetPaths([path]);
+  },
+  forgetPaths(paths) {
+    const gone = (p: string) => paths.some((path) => p === path || p.startsWith(path + '/'));
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
@@ -438,11 +509,7 @@ export const useStore = create<State>((set, get) => ({
       // The new preview takes the old one's place.
       tabs = tabs.map((t) => (t === old ? path : t));
     }
-    if (core && !isViewTab(path) && files[path] == null) {
-      void safeCall('fs_read', { path }).then((text) => {
-        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
-      });
-    }
+    if (core && !isViewTab(path) && !isImage(path) && files[path] == null && get().binary[path] == null) void readText(path);
     set((s) => ({
       tabs: tabs.includes(path) ? tabs : [...tabs, path],
       active: path,
@@ -454,10 +521,8 @@ export const useStore = create<State>((set, get) => ({
     const { core, files } = get();
     if (!core) return;
     for (const path of new Set(paths)) {
-      if (isViewTab(path) || files[path] != null) continue;
-      void safeCall('fs_read', { path }).then((text) => {
-        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
-      });
+      if (isViewTab(path) || isImage(path) || files[path] != null || get().binary[path] != null) continue;
+      void readText(path);
     }
   },
   closeTab(path) {

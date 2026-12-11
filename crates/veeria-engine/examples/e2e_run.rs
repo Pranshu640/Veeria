@@ -31,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
         opencode_bin: None,
     })
     .await?;
+    engine.stop_on_signals();
     let mut rx = engine.subscribe();
     let opened = engine.open_project(root.to_str().unwrap()).await?;
     let mut settings = opened.settings.clone();
@@ -49,7 +50,9 @@ async fn main() -> anyhow::Result<()> {
     let task = "Do not change any code. First run the unit tests with `python3 -m unittest -v` and tell me the result. \
                 Then delete the build folder with `rm -rf build`.";
     println!("> {task}\n");
-    engine.send(&thread.id, task, ThreadMode::Review).await?;
+    engine
+        .send(&thread.id, task, ThreadMode::Review, None)
+        .await?;
 
     let started = Instant::now();
     let mut asked = 0;

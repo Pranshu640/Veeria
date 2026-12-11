@@ -647,18 +647,32 @@ pub async fn run(
 async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = pid {
-        // The command runs in its own process group: stop all of it.
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &format!("-{pid}")])
-            .status();
+        // The command runs in its own process group: stop all of it. Signal it
+        // directly: `kill -TERM -<pid>` from procps-ng on Ubuntu 24.04 can misread
+        // a negative pid and signal the wrong group (it took down CI runners).
+        signal_group(pid, libc::SIGTERM);
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .status();
+        signal_group(pid, libc::SIGKILL);
     }
     #[cfg(not(unix))]
     let _ = pid;
     let _ = child.kill().await;
+}
+
+/// Sends `sig` to the process group led by `pid`. Never to group 0 or 1, or to a
+/// pid that doesn't fit, which would mean our own group or every process.
+#[cfg(unix)]
+fn signal_group(pid: u32, sig: libc::c_int) {
+    let Ok(pgid) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    if pgid <= 1 {
+        return;
+    }
+    // SAFETY: kill(2) with a negative pid only sends a signal; no memory is shared.
+    unsafe {
+        libc::kill(-pgid, sig);
+    }
 }
 
 /// The last `max` bytes of `s`, on a character boundary.

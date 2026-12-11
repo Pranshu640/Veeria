@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
-use veeria_protocol::CheckResult;
+use veeria_protocol::{CheckResult, LspDiagnostic, Severity};
 
 /// Syntax check with tree-sitter (first-class languages only).
 pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
@@ -29,6 +29,47 @@ pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
             format!("{file}: syntax error near line {}", lines.join(", "))
         }),
     })
+}
+
+/// The language-server type check: errors in `now` that `base` did not already have,
+/// matched by code and message so moved lines don't count as new. Errors that were
+/// there before the step are the person's, not the step's, and never fail it.
+pub fn types(
+    step_id: &str,
+    file: &str,
+    server: &str,
+    base: &[LspDiagnostic],
+    now: &[LspDiagnostic],
+) -> CheckResult {
+    let key = |d: &LspDiagnostic| (d.code.clone(), d.message.clone());
+    let mut old: std::collections::HashMap<(Option<String>, String), usize> = Default::default();
+    for d in base.iter().filter(|d| d.severity == Severity::Error) {
+        *old.entry(key(d)).or_default() += 1;
+    }
+    let mut new: Vec<&LspDiagnostic> = vec![];
+    for d in now.iter().filter(|d| d.severity == Severity::Error) {
+        match old.get_mut(&key(d)) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => new.push(d),
+        }
+    }
+    const SHOWN: usize = 5;
+    CheckResult {
+        step_id: step_id.into(),
+        name: "types".into(),
+        passed: new.is_empty(),
+        detail: (!new.is_empty()).then(|| {
+            let mut lines: Vec<String> = new
+                .iter()
+                .take(SHOWN)
+                .map(|d| format!("{file}:{}: {}", d.start.line, d.message))
+                .collect();
+            if new.len() > SHOWN {
+                lines.push(format!("({} more)", new.len() - SHOWN));
+            }
+            format!("{} (from {server})", lines.join("\n"))
+        }),
+    }
 }
 
 const PY_NAMES: &str = include_str!("../assets/checks/py_names.py");
@@ -346,5 +387,37 @@ mod tests {
         .await;
         assert!(!bad.passed);
         assert!(bad.detail.unwrap().contains("broken"));
+    }
+
+    fn diag(line: u32, msg: &str, code: &str, sev: Severity) -> LspDiagnostic {
+        serde_json::from_value(serde_json::json!({
+            "start": {"line": line, "col": 1}, "end": {"line": line, "col": 2},
+            "severity": sev, "message": msg, "code": code
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn types_counts_only_errors_the_step_added() {
+        let base = vec![
+            diag(3, "old problem", "E1", Severity::Error),
+            diag(9, "a warning", "W1", Severity::Warning),
+        ];
+        // The old error moved to line 5; one new error; a new warning doesn't count.
+        let now = vec![
+            diag(5, "old problem", "E1", Severity::Error),
+            diag(7, "`x` is not a number", "E2", Severity::Error),
+            diag(8, "unused", "W2", Severity::Warning),
+        ];
+        let r = types("s", "a.ts", "tsc", &base, &now);
+        assert!(!r.passed);
+        assert_eq!(r.detail.unwrap(), "a.ts:7: `x` is not a number (from tsc)");
+        assert!(types("s", "a.ts", "tsc", &base, &base[..1]).passed);
+        // The same error twice where there was one before: one is new.
+        let twice = vec![
+            base[0].clone(),
+            diag(6, "old problem", "E1", Severity::Error),
+        ];
+        assert!(!types("s", "a.ts", "tsc", &base, &twice).passed);
     }
 }

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-lsp-signature-help"
+description = "Enables the lsp_signature_help command without any pre-configured scope."
+commands.allow = ["lsp_signature_help"]
+
+[[permission]]
+identifier = "deny-lsp-signature-help"
+description = "Denies the lsp_signature_help command without any pre-configured scope."
+commands.deny = ["lsp_signature_help"]

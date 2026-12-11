@@ -24,6 +24,7 @@ git clone https://github.com/Pranshu640/Veeria.git veeria
 cd veeria
 pnpm install
 node scripts/fetch-opencode.mjs --skip-deps   # pinned OpenCode for this Mac, sha512-checked
+node scripts/fetch-typescript.mjs             # pinned TypeScript 7 for JS/TS hover, go to definition and diagnostics
 pnpm --filter @veeria/desktop tauri dev       # opens the app
 ```
 

@@ -4,6 +4,7 @@
     "externalBin": ["binaries/opencode"],
     "resources": {
       "resources/opencode-deps/": "opencode-deps/",
+      "resources/typescript/": "typescript/",
       "resources/licenses/": "licenses/"
     }
   }

@@ -9,6 +9,9 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-thread-create`
 - `allow-thread-send`
 - `allow-thread-cancel`
+- `allow-thread-rename`
+- `allow-thread-delete`
+- `allow-projects-forget`
 - `allow-clarify-answer`
 - `allow-plan-update`
 - `allow-plan-approve`
@@ -53,6 +56,15 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-lsp-close`
 - `allow-lsp-hover`
 - `allow-lsp-definition`
+- `allow-lsp-completion`
+- `allow-lsp-completion-resolve`
+- `allow-lsp-signature-help`
+- `allow-lsp-references`
+- `allow-lsp-rename`
+- `allow-lsp-document-symbols`
+- `allow-lsp-format`
+- `allow-lsp-code-actions`
+- `allow-lsp-code-action-resolve`
 - `allow-command-answer`
 - `allow-command-cancel`
 - `allow-commands-list`
@@ -749,6 +761,110 @@ Denies the lsp_close command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-lsp-code-action-resolve`
+
+</td>
+<td>
+
+Enables the lsp_code_action_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-code-action-resolve`
+
+</td>
+<td>
+
+Denies the lsp_code_action_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-code-actions`
+
+</td>
+<td>
+
+Enables the lsp_code_actions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-code-actions`
+
+</td>
+<td>
+
+Denies the lsp_code_actions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-completion`
+
+</td>
+<td>
+
+Enables the lsp_completion command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-completion`
+
+</td>
+<td>
+
+Denies the lsp_completion command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-completion-resolve`
+
+</td>
+<td>
+
+Enables the lsp_completion_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-completion-resolve`
+
+</td>
+<td>
+
+Denies the lsp_completion_resolve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-lsp-definition`
 
 </td>
@@ -775,6 +891,58 @@ Denies the lsp_definition command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-lsp-document-symbols`
+
+</td>
+<td>
+
+Enables the lsp_document_symbols command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-document-symbols`
+
+</td>
+<td>
+
+Denies the lsp_document_symbols command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-format`
+
+</td>
+<td>
+
+Enables the lsp_format command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-format`
+
+</td>
+<td>
+
+Denies the lsp_format command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-lsp-hover`
 
 </td>
@@ -794,6 +962,84 @@ Enables the lsp_hover command without any pre-configured scope.
 <td>
 
 Denies the lsp_hover command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-references`
+
+</td>
+<td>
+
+Enables the lsp_references command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-references`
+
+</td>
+<td>
+
+Denies the lsp_references command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-rename`
+
+</td>
+<td>
+
+Enables the lsp_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-rename`
+
+</td>
+<td>
+
+Denies the lsp_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-lsp-signature-help`
+
+</td>
+<td>
+
+Enables the lsp_signature_help command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-lsp-signature-help`
+
+</td>
+<td>
+
+Denies the lsp_signature_help command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1087,6 +1333,32 @@ Denies the project_settings_update command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-projects-forget`
+
+</td>
+<td>
+
+Enables the projects_forget command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-projects-forget`
+
+</td>
+<td>
+
+Denies the projects_forget command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-projects-recent`
 
 </td>
@@ -1321,6 +1593,32 @@ Denies the thread_create command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-thread-delete`
+
+</td>
+<td>
+
+Enables the thread_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-delete`
+
+</td>
+<td>
+
+Denies the thread_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-thread-load`
 
 </td>
@@ -1340,6 +1638,32 @@ Enables the thread_load command without any pre-configured scope.
 <td>
 
 Denies the thread_load command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-thread-rename`
+
+</td>
+<td>
+
+Enables the thread_rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-thread-rename`
+
+</td>
+<td>
+
+Denies the thread_rename command without any pre-configured scope.
 
 </td>
 </tr>
