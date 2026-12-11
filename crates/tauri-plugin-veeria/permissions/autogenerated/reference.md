@@ -35,6 +35,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-fs-rename`
 - `allow-fs-delete`
 - `allow-fs-copy`
+- `allow-fs-import`
 - `allow-search-text`
 - `allow-threads-list`
 - `allow-thread-load`
@@ -416,6 +417,32 @@ Enables the fs_delete command without any pre-configured scope.
 <td>
 
 Denies the fs_delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-fs-import`
+
+</td>
+<td>
+
+Enables the fs_import command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-fs-import`
+
+</td>
+<td>
+
+Denies the fs_import command without any pre-configured scope.
 
 </td>
 </tr>

@@ -3239,6 +3239,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Copies files or folders from outside (or inside) the project into `dir` (relative to
+    /// the project, "" for its root). A name that is taken gets " 2", " 3"... like Finder;
+    /// nothing is replaced. Returns the created paths, relative to the project.
+    pub fn fs_import(&self, paths: &[String], dir: &str) -> Result<Vec<String>> {
+        let dir = dir.trim_matches('/');
+        let full_dir = self.project_path(if dir.is_empty() { "." } else { dir })?;
+        import_paths(&full_dir, dir, paths, |rel| {
+            let (g, dst, rel) = self.gated_path(rel, "import into")?;
+            Ok((dst, rel, move || g.lock().unwrap().index.refresh()))
+        })
+    }
+
     /// Text search across the project, honouring .gitignore. At most SEARCH_CAP hits.
     pub fn search_text(
         &self,
@@ -4634,6 +4646,63 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
     }
 }
 
+/// The copying behind [`Engine::fs_import`]. `full_dir` is the checked target folder and
+/// `dir` its project-relative path; `dest` vets each new relative path and returns where to
+/// write it, its final relative path and what to run after the copy.
+fn import_paths<F: FnOnce()>(
+    full_dir: &Path,
+    dir: &str,
+    paths: &[String],
+    mut dest: impl FnMut(&str) -> Result<(PathBuf, String, F)>,
+) -> Result<Vec<String>> {
+    if !full_dir.is_dir() {
+        bail!("{dir} is not a folder");
+    }
+    let mut out = vec![];
+    for src in paths {
+        let src = std::fs::canonicalize(src).with_context(|| format!("{src} does not exist"))?;
+        let name = src
+            .file_name()
+            .ok_or_else(|| anyhow!("cannot import {}", src.display()))?
+            .to_string_lossy()
+            .to_string();
+        if name == ".git" {
+            bail!("veeria does not import .git folders");
+        }
+        if full_dir.starts_with(&src) {
+            bail!("cannot copy {name} into itself");
+        }
+        let rel = free_name(full_dir, &name, |n| {
+            if dir.is_empty() {
+                n.to_string()
+            } else {
+                format!("{dir}/{n}")
+            }
+        });
+        let (dst, rel, after) = dest(&rel)?;
+        copy_recursive(&src, &dst)?;
+        after();
+        out.push(rel);
+    }
+    Ok(out)
+}
+
+/// `name`, or "stem 2.ext", "stem 3.ext"... whichever is free in `dir`; mapped through `rel`.
+fn free_name(dir: &Path, name: &str, rel: impl Fn(&str) -> String) -> String {
+    if !dir.join(name).exists() {
+        return rel(name);
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (2..)
+        .map(|n| format!("{stem} {n}{ext}"))
+        .find(|n| !dir.join(n).exists())
+        .map(|n| rel(&n))
+        .unwrap()
+}
+
 fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(src)?;
     if meta.is_dir() {
@@ -4730,6 +4799,60 @@ pub fn extract_json(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_copies_from_outside_without_replacing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        std::fs::write(root.join("img/logo.png"), "old").unwrap();
+        let outside = root.parent().unwrap().join("Downloads");
+        std::fs::create_dir_all(outside.join("icons")).unwrap();
+        std::fs::write(outside.join("logo.png"), "new").unwrap();
+        std::fs::write(outside.join("icons/a.svg"), "<svg/>").unwrap();
+        let s = |p: &Path| p.to_string_lossy().to_string();
+        let to = |rel: &str| Ok((root.join(rel), rel.to_string(), || {}));
+        let made = import_paths(
+            &root.join("img"),
+            "img",
+            &[s(&outside.join("logo.png")), s(&outside.join("icons"))],
+            to,
+        )
+        .unwrap();
+        assert_eq!(made, vec!["img/logo 2.png", "img/icons"]);
+        assert_eq!(
+            std::fs::read_to_string(root.join("img/logo.png")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("img/logo 2.png")).unwrap(),
+            "new"
+        );
+        assert!(root.join("img/icons/a.svg").is_file());
+        let made = import_paths(&root, "", &[s(&outside.join("logo.png"))], to).unwrap();
+        assert_eq!(made, vec!["logo.png"]);
+        assert!(
+            import_paths(&root.join("img"), "img", &[s(&root.join("img"))], to).is_err(),
+            "a folder into itself"
+        );
+        assert!(import_paths(&root.join("nope"), "nope", &[s(&outside)], to).is_err());
+    }
+
+    #[test]
+    fn import_names_skip_taken_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let rel = |n: &str| format!("img/{n}");
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo.png");
+        std::fs::write(d.join("logo.png"), "").unwrap();
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo 2.png");
+        std::fs::write(d.join("logo 2.png"), "").unwrap();
+        assert_eq!(free_name(d, "logo.png", rel), "img/logo 3.png");
+        std::fs::create_dir(d.join("assets")).unwrap();
+        assert_eq!(free_name(d, "assets", rel), "img/assets 2");
+        std::fs::write(d.join(".env"), "").unwrap();
+        assert_eq!(free_name(d, ".env", rel), "img/.env 2");
+    }
 
     #[tokio::test]
     async fn settings_layers_file_over_db_over_app() {

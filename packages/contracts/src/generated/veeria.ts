@@ -204,6 +204,13 @@ export type FsDeleteArgs = { path: string, permanent: boolean | null, };
 
 export type FsEntry = { name: string, path: string, dir: boolean, };
 
+/**
+ * Copies files or folders from anywhere on disk (absolute `paths`) into a project folder
+ * (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
+ * Returns the created paths, relative to the project.
+ */
+export type FsImport = { paths: Array<string>, dir: string, };
+
 export type FsList = { path: string, };
 
 export type FsRead = { path: string, };

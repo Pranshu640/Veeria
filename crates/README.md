@@ -101,6 +101,7 @@ Invoke as `plugin:veeria|<name>` with camelCase keys; types are in the generated
 | fs_rename | from, to | – (refused while a step touching either path is in review) |
 | fs_delete | path, permanent? | – (to the OS Trash unless permanent; same gate; never falls back to a permanent delete) |
 | fs_copy | from, to | – (Duplicate; refuses to replace anything) |
+| fs_import | paths (absolute, from anywhere), dir (project-relative, "" = root) | string[] (created paths; a taken name gets " 2", " 3"…; never replaces; .git refused) |
 | search_text | projectId, query, regex?, caseSensitive?, glob? | SearchResult (≤2000 hits, honours .gitignore; glob like `*.ts, src/**`) |
 | projects_recent | – | ProjectSummary[] (newest first; `exists` false when the folder is gone) |
 | projects_forget | projectId | – (hides it from projects_recent until it's opened again; nothing is deleted) |

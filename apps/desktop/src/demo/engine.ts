@@ -11,6 +11,12 @@ import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let msgSeq = 0;
 
+/**
+ * Files dropped on the browser demo, by the stand-in path fs_import receives (the demo has no
+ * disk). Filled by shell/importFiles.ts.
+ */
+export const demoUploads = new Map<string, string>();
+
 export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   const files: Record<string, string> = { ...TASKLY_FILES };
   const plan = structuredClone(PLAN);
@@ -267,6 +273,23 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!(from in files)) throw new Error(`${from} does not exist`);
         files[to] = files[from];
         return;
+      }
+      case 'fs_import': {
+        const { paths, dir } = args as ClientCalls['fs_import'];
+        const out: string[] = [];
+        for (const src of paths) {
+          const name = src.split('/').pop() ?? 'file';
+          const taken = (n: string) => Object.keys(files).some((k) => k === (dir ? `${dir}/${n}` : n) || k.startsWith((dir ? `${dir}/${n}` : n) + '/'));
+          const dot = name.lastIndexOf('.');
+          const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+          let n = name;
+          for (let i = 2; taken(n); i++) n = `${stem} ${i}${ext}`;
+          const rel = dir ? `${dir}/${n}` : n;
+          lockCheck(rel);
+          files[rel] = demoUploads.get(src) ?? '';
+          out.push(rel);
+        }
+        return out;
       }
       case 'fs_delete': {
         const { path } = args as ClientCalls['fs_delete'];

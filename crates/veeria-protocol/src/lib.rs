@@ -1038,6 +1038,10 @@ pub mod calls {
         /// Moves to the OS Trash unless `permanent` is true.
         pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
         pub struct FsCopy { pub from: String, pub to: String }
+        /// Copies files or folders from anywhere on disk (absolute `paths`) into a project folder
+        /// (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
+        /// Returns the created paths, relative to the project.
+        pub struct FsImport { pub paths: Vec<String>, pub dir: String }
         /// The last lines kept in memory (up to 1000), oldest first.
         pub struct LogRecent { pub project_id: Option<Id> }
         /// Builds a tour from a function/route name, a node id or a file path.
