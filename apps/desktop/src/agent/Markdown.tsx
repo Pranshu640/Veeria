@@ -1,16 +1,17 @@
 import { Fragment, type ReactNode } from 'react';
+import { isWebLink, openExternal } from '../core/external';
 
 /**
  * Renders the agent's replies as Markdown (VEE-060): paragraphs, headings, lists (nested by
  * indent), fenced code, quotes, rules, and inline code, bold, italic, strikethrough and links.
  * Built as React elements, never as HTML, so nothing the model writes can inject markup.
  * Tolerates half-streamed text: an open code fence runs to the end, an unclosed ** stays literal.
- * Links show their text with the address on hover; they don't navigate the app's window.
+ * Web links open in the browser; other link targets show as text with the address on hover.
  */
 export function Markdown({ text, tail }: { text: string; tail?: ReactNode }) {
   const blocks = parseBlocks(text.replace(/\r\n?/g, '\n'));
   if (!blocks.length) return <>{tail}</>;
-  return <div className="vx-md">{blocks.map((b, i) => renderBlock(b, i, i === blocks.length - 1 ? tail : undefined))}</div>;
+  return <div className="vx-chat-md">{blocks.map((b, i) => renderBlock(b, i, i === blocks.length - 1 ? tail : undefined))}</div>;
 }
 
 type ListItem = { text: string; children: Block[] };
@@ -118,9 +119,9 @@ function renderBlock(b: Block, key: number, tail?: ReactNode): ReactNode {
     case 'p': return <p key={key}>{inline(b.text)}{tail}</p>;
     case 'h': {
       const H = (`h${Math.min(b.level + 2, 6)}`) as 'h3';
-      return <H key={key} className="vx-md-h">{inline(b.text)}{tail}</H>;
+      return <H key={key} className="vx-chat-md-h">{inline(b.text)}{tail}</H>;
     }
-    case 'code': return <Fragment key={key}><pre className="vx-md-pre"><code>{b.text}</code></pre>{tail}</Fragment>;
+    case 'code': return <Fragment key={key}><pre className="vx-chat-md-pre"><code>{b.text}</code></pre>{tail}</Fragment>;
     case 'quote': return <blockquote key={key}>{b.blocks.map((x, i) => renderBlock(x, i, i === b.blocks.length - 1 ? tail : undefined))}</blockquote>;
     case 'hr': return <Fragment key={key}><hr />{tail}</Fragment>;
     case 'list': {
@@ -153,7 +154,12 @@ export function inline(src: string): ReactNode[] {
 }
 
 const RULES: { re: RegExp; wrap: (inner: ReactNode[], key: string, m: RegExpExecArray) => ReactNode }[] = [
-  { re: /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/, wrap: (inner, key, m) => <span key={key} className="vx-md-link" title={m[2]}>{inner}</span> },
+  {
+    re: /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/,
+    wrap: (inner, key, m) => isWebLink(m[2])
+      ? <a key={key} className="vx-chat-md-link" href={m[2]} title={m[2]} onClick={(e) => { e.preventDefault(); void openExternal(m[2]); }}>{inner}</a>
+      : <span key={key} className="vx-chat-md-link" title={m[2]}>{inner}</span>,
+  },
   { re: /\*\*(?=\S)([\s\S]*?\S)\*\*/, wrap: (inner, key) => <strong key={key}>{inner}</strong> },
   { re: /(?<![\w])__(?=\S)([\s\S]*?\S)__(?![\w])/, wrap: (inner, key) => <strong key={key}>{inner}</strong> },
   { re: /~~(?=\S)([\s\S]*?\S)~~/, wrap: (inner, key) => <s key={key}>{inner}</s> },
@@ -183,7 +189,7 @@ function breaks(src: string, nextKey: () => number, codes: string[]): ReactNode[
   src.split('\n').forEach((line, i) => {
     if (i) out.push(<br key={`b${nextKey()}`} />);
     line.split(/\uE000(\d+)\uE001/).forEach((part, j) => {
-      if (j % 2) out.push(<code key={`c${nextKey()}`} className="vx-md-code">{codes[Number(part)]}</code>);
+      if (j % 2) out.push(<code key={`c${nextKey()}`} className="vx-chat-md-code">{codes[Number(part)]}</code>);
       else if (part) out.push(part);
     });
   });
