@@ -65,6 +65,7 @@ When you want to write a piece yourself, switch to Coach. The agent plans and hi
 
 **Free models, your keys, your data**
 - Runs on OpenCode's free models out of the box, no account needed. Add an OpenRouter key or your own provider keys whenever you like, and pick the provider and model from the composer.
+- Already pay for ChatGPT, Claude or Google AI? Use that plan. veeria drives your own installed Codex, Claude Code, Gemini CLI or Antigravity CLI with its own login, and their models show up in the model picker. Reviews work the same way. See [docs/agent-clis.md](docs/agent-clis.md).
 - Keys live in your system keychain, never in a file in your project.
 - Everything veeria knows (threads, plans, reviews, checkpoints, settings) is stored in a local database on your machine. The model provider is only used for inference and keeps nothing.
 
@@ -102,6 +103,7 @@ To try the interface without the Rust side, run `pnpm dev` and open the printed 
 - **Core**: a Rust engine that owns the plan, the review gate, checkpoints, the local SQLite store and the code graph (tree-sitter).
 - **Interface**: React and Monaco.
 - **Inference**: [OpenCode](https://github.com/anomalyco/opencode), run as a sandboxed sidecar. veeria drives it and stores nothing in it.
+- **Your own plans**: Codex (`codex app-server`), Claude Code (`claude -p`, stream JSON) and Gemini CLI or Antigravity (Agent Client Protocol) run as providers next to OpenCode. They get veeria's tools over a local MCP server.
 
 ```
 apps/desktop          the desktop app (interface in src/, Tauri shell in src-tauri/)
