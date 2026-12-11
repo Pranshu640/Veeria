@@ -1,0 +1,191 @@
+import { Fragment, type ReactNode } from 'react';
+
+/**
+ * Renders the agent's replies as Markdown (VEE-060): paragraphs, headings, lists (nested by
+ * indent), fenced code, quotes, rules, and inline code, bold, italic, strikethrough and links.
+ * Built as React elements, never as HTML, so nothing the model writes can inject markup.
+ * Tolerates half-streamed text: an open code fence runs to the end, an unclosed ** stays literal.
+ * Links show their text with the address on hover; they don't navigate the app's window.
+ */
+export function Markdown({ text, tail }: { text: string; tail?: ReactNode }) {
+  const blocks = parseBlocks(text.replace(/\r\n?/g, '\n'));
+  if (!blocks.length) return <>{tail}</>;
+  return <div className="vx-md">{blocks.map((b, i) => renderBlock(b, i, i === blocks.length - 1 ? tail : undefined))}</div>;
+}
+
+type ListItem = { text: string; children: Block[] };
+type Block =
+  | { t: 'p'; text: string }
+  | { t: 'h'; level: number; text: string }
+  | { t: 'code'; lang: string; text: string }
+  | { t: 'quote'; blocks: Block[] }
+  | { t: 'hr' }
+  | { t: 'list'; ordered: boolean; start: number; items: ListItem[] };
+
+const FENCE = /^\s*(```|~~~)\s*([\w+-]*)\s*$/;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const QUOTE = /^\s{0,3}>\s?(.*)$/;
+
+const indentOf = (s: string) => s.replace(/\t/g, '    ').length;
+
+function parseBlocks(src: string): Block[] {
+  const lines = src.split('\n');
+  const out: Block[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !new RegExp(`^\\s*${fence[1]}\\s*$`).test(lines[i])) body.push(lines[i++]);
+      i++; // the closing fence, if it has arrived
+      out.push({ t: 'code', lang: fence[2], text: body.join('\n') });
+      continue;
+    }
+    const h = HEADING.exec(line);
+    if (h) { out.push({ t: 'h', level: h[1].length, text: h[2] }); i++; continue; }
+    if (HR.test(line) && !ITEM.exec(line)?.[3]) { out.push({ t: 'hr' }); i++; continue; }
+    if (QUOTE.test(line)) {
+      const body: string[] = [];
+      while (i < lines.length && lines[i].trim() && QUOTE.test(lines[i])) body.push(QUOTE.exec(lines[i++])![1]);
+      out.push({ t: 'quote', blocks: parseBlocks(body.join('\n')) });
+      continue;
+    }
+    if (ITEM.test(line)) { i = parseList(lines, i, out); continue; }
+    const para: string[] = [];
+    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !QUOTE.test(lines[i]) && !HR.test(lines[i])) para.push(lines[i++].trim());
+    out.push({ t: 'p', text: para.join('\n') });
+  }
+  return out;
+}
+
+/** Parses a list starting at lines[i]; returns the index after it. */
+function parseList(lines: string[], i: number, out: Block[]): number {
+  const first = ITEM.exec(lines[i])!;
+  const base = indentOf(first[1]);
+  const ordered = /\d/.test(first[2]);
+  const list: Block & { t: 'list' } = { t: 'list', ordered, start: ordered ? parseInt(first[2], 10) : 1, items: [] };
+  while (i < lines.length) {
+    const line = lines[i];
+    const m = ITEM.exec(line);
+    if (m && indentOf(m[1]) === base && /\d/.test(m[2]) === ordered) {
+      list.items.push({ text: m[3], children: [] });
+      i++;
+      continue;
+    }
+    if (!list.items.length) break;
+    const item = list.items[list.items.length - 1];
+    if (!line.trim()) {
+      // A blank line ends the list unless the next line is indented under it or is another item.
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      const nm = next !== undefined ? ITEM.exec(next) : null;
+      if (next === undefined || (indentOf(next.match(/^\s*/)![0]) <= base && !(nm && indentOf(nm[1]) === base))) break;
+      i++;
+      continue;
+    }
+    const ind = indentOf(line.match(/^\s*/)![0]);
+    if (ind > base) {
+      // Nested content: collect the more-indented lines and parse them as blocks.
+      const body: string[] = [];
+      while (i < lines.length && (!lines[i].trim() || indentOf(lines[i].match(/^\s*/)![0]) > base)) {
+        const next = lines.slice(i).find((l) => l.trim());
+        if (!lines[i].trim() && (next === undefined || indentOf(next.match(/^\s*/)![0]) <= base)) break;
+        body.push(lines[i].slice(Math.min(base + 2, indentOf(lines[i].match(/^\s*/)![0]))));
+        i++;
+      }
+      const nested = parseBlocks(body.join('\n'));
+      // A plain continuation line joins the item's text instead of becoming a paragraph.
+      if (nested[0]?.t === 'p' && !item.children.length) item.text += '\n' + (nested.shift() as { text: string }).text;
+      item.children.push(...nested);
+      continue;
+    }
+    if (m) break; // a different list type at this level
+    // A lazy continuation line (not indented) of the last item.
+    if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line)) break;
+    item.text += '\n' + line.trim();
+    i++;
+  }
+  out.push(list);
+  return i;
+}
+
+function renderBlock(b: Block, key: number, tail?: ReactNode): ReactNode {
+  switch (b.t) {
+    case 'p': return <p key={key}>{inline(b.text)}{tail}</p>;
+    case 'h': {
+      const H = (`h${Math.min(b.level + 2, 6)}`) as 'h3';
+      return <H key={key} className="vx-md-h">{inline(b.text)}{tail}</H>;
+    }
+    case 'code': return <Fragment key={key}><pre className="vx-md-pre"><code>{b.text}</code></pre>{tail}</Fragment>;
+    case 'quote': return <blockquote key={key}>{b.blocks.map((x, i) => renderBlock(x, i, i === b.blocks.length - 1 ? tail : undefined))}</blockquote>;
+    case 'hr': return <Fragment key={key}><hr />{tail}</Fragment>;
+    case 'list': {
+      const items = b.items.map((it, i) => {
+        const last = i === b.items.length - 1;
+        return (
+          <li key={i}>
+            {inline(it.text)}
+            {it.children.map((c, j) => renderBlock(c, j, last && j === it.children.length - 1 ? tail : undefined))}
+            {last && !it.children.length ? tail : null}
+          </li>
+        );
+      });
+      return b.ordered ? <ol key={key} start={b.start}>{items}</ol> : <ul key={key}>{items}</ul>;
+    }
+  }
+}
+
+/**
+ * Inline Markdown to React nodes. Code spans are swapped for placeholders first, so nothing
+ * inside them is formatted while bold or links can still wrap them (**no `node_modules`**).
+ */
+export function inline(src: string): ReactNode[] {
+  const codes: string[] = [];
+  const text = src
+    .replace(/[\uE000\uE001]/g, '')
+    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, __, code: string) => `\uE000${codes.push(code.replace(/^ (.*) $/s, '$1')) - 1}\uE001`);
+  let k = 0;
+  return emphasis(text, () => k++, codes);
+}
+
+const RULES: { re: RegExp; wrap: (inner: ReactNode[], key: string, m: RegExpExecArray) => ReactNode }[] = [
+  { re: /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/, wrap: (inner, key, m) => <span key={key} className="vx-md-link" title={m[2]}>{inner}</span> },
+  { re: /\*\*(?=\S)([\s\S]*?\S)\*\*/, wrap: (inner, key) => <strong key={key}>{inner}</strong> },
+  { re: /(?<![\w])__(?=\S)([\s\S]*?\S)__(?![\w])/, wrap: (inner, key) => <strong key={key}>{inner}</strong> },
+  { re: /~~(?=\S)([\s\S]*?\S)~~/, wrap: (inner, key) => <s key={key}>{inner}</s> },
+  { re: /(?<![*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![*\w])/, wrap: (inner, key) => <em key={key}>{inner}</em> },
+  { re: /(?<![\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\w])/, wrap: (inner, key) => <em key={key}>{inner}</em> },
+];
+
+function emphasis(src: string, nextKey: () => number, codes: string[]): ReactNode[] {
+  // Find the earliest match among the rules; format it, recurse on what's inside and after.
+  let best: { idx: number; m: RegExpExecArray; rule: (typeof RULES)[number] } | null = null;
+  for (const rule of RULES) {
+    const m = rule.re.exec(src);
+    if (m && (!best || m.index < best.idx)) best = { idx: m.index, m, rule };
+  }
+  if (!best) return src ? breaks(src, nextKey, codes) : [];
+  const { m, rule } = best;
+  return [
+    ...breaks(src.slice(0, m.index), nextKey, codes),
+    rule.wrap(emphasis(m[1], nextKey, codes), `e${nextKey()}`, m),
+    ...emphasis(src.slice(m.index + m[0].length), nextKey, codes),
+  ];
+}
+
+/** Plain text: keeps the model's single line breaks and puts code spans back. */
+function breaks(src: string, nextKey: () => number, codes: string[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  src.split('\n').forEach((line, i) => {
+    if (i) out.push(<br key={`b${nextKey()}`} />);
+    line.split(/\uE000(\d+)\uE001/).forEach((part, j) => {
+      if (j % 2) out.push(<code key={`c${nextKey()}`} className="vx-md-code">{codes[Number(part)]}</code>);
+      else if (part) out.push(part);
+    });
+  });
+  return out;
+}

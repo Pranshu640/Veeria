@@ -109,6 +109,20 @@
 .vx-msg-agent { display: flex; gap: 12px; }
 .vx-avatar { width: 28px; height: 28px; flex: none; border-radius: var(--r-3); background: var(--chrome); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
 .vx-msg-body { flex: 1; padding-top: 4px; }
+.vx-msg-body { min-width: 0; }
+/* veeria's replies as Markdown (VEE-060). */
+.vx-md { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.vx-md p, .vx-md ul, .vx-md ol, .vx-md pre, .vx-md blockquote, .vx-md hr, .vx-md-h { margin: 0; }
+.vx-md ul, .vx-md ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.vx-md li > ul, .vx-md li > ol, .vx-md li > p, .vx-md li > pre { margin-top: 4px; }
+.vx-md li::marker { color: var(--text-3); }
+.vx-md strong { font-weight: 500; color: var(--text); }
+.vx-md-h { font-size: 13px; font-weight: 500; }
+.vx-md-code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; border-radius: var(--r-1, 3px); background: var(--chrome); border: 1px solid var(--line); }
+.vx-md-pre { font-family: var(--font-mono); font-size: 12px; line-height: 18px; padding: 8px 10px; border-radius: var(--r-2); background: var(--chrome); border: 1px solid var(--line); overflow-x: auto; white-space: pre; }
+.vx-md blockquote { padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); display: flex; flex-direction: column; gap: 6px; }
+.vx-md hr { border: 0; border-top: 1px solid var(--line); }
+.vx-md-link { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
 .vx-caret { display: inline-block; width: 7px; height: 14px; margin-left: 2px; vertical-align: -2px; background: var(--text-3); animation: cx-blink 1s step-end infinite; }
 
 .vx-tools { display: flex; flex-direction: column; gap: 2px; padding-left: 40px; font-size: 12px; }
