@@ -619,6 +619,44 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-tl-err { color: var(--removed); font-size: 11.5px; }
 .vx-tl-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 
+/* File previews: images, binary files, Markdown (VEE-048) */
+.vx-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.vx-preview-bar { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.vx-preview-stage { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background-color: var(--bg);
+  background-image: linear-gradient(45deg, var(--panel) 25%, transparent 25%), linear-gradient(-45deg, var(--panel) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--panel) 75%), linear-gradient(-45deg, transparent 75%, var(--panel) 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.vx-preview-stage img { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; border: 1px solid var(--line); }
+.vx-preview-stage.plain { background-image: none; }
+.vx-preview-stage.actual { align-items: flex-start; justify-content: flex-start; }
+.vx-preview-stage.actual img { max-width: none; max-height: none; }
+.vx-preview-note { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; max-width: 360px; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-3); color: var(--text-2); }
+.vx-preview-note p { margin: 0; }
+.vx-preview-note b { color: var(--text); font-weight: 500; }
+.vx-preview-scroll { flex: 1; min-height: 0; overflow: auto; }
+
+.vx-md { max-width: 760px; margin: 0 auto; padding: 24px 32px 64px; font-size: 14px; line-height: 1.65; color: var(--text); }
+.vx-md h1, .vx-md h2, .vx-md h3, .vx-md h4 { font-family: var(--font-display); font-weight: 500; line-height: 1.25; margin: 28px 0 12px; }
+.vx-md h1 { font-size: 28px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.vx-md h2 { font-size: 21px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.vx-md h3 { font-size: 17px; }
+.vx-md h4 { font-size: 15px; }
+.vx-md > :first-child { margin-top: 0; }
+.vx-md p, .vx-md ul, .vx-md ol, .vx-md blockquote, .vx-md table, .vx-md pre { margin: 0 0 12px; }
+.vx-md ul, .vx-md ol { padding-left: 24px; }
+.vx-md li + li { margin-top: 4px; }
+.vx-md a { color: var(--text); text-decoration: underline; text-decoration-color: var(--lamp-edge); text-underline-offset: 2px; cursor: pointer; }
+.vx-md code { font-family: var(--font-mono); font-size: 0.88em; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-1); padding: 0 4px; }
+.vx-md pre { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2); padding: 12px 16px; overflow-x: auto; }
+.vx-md pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.55; }
+.vx-md blockquote { border-left: 2px solid var(--line-strong); padding: 0 0 0 16px; color: var(--text-2); }
+.vx-md hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+.vx-md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.vx-md th, .vx-md td { border: 1px solid var(--line); padding: 4px 12px; text-align: left; }
+.vx-md th { font-weight: 500; background: var(--panel); }
+.vx-md img { max-width: 100%; }
+.vx-md input[type='checkbox'] { margin-right: 8px; }
+.vx-md-img-out { display: inline-block; font-size: 12px; color: var(--text-3); border: 1px dashed var(--line-strong); border-radius: var(--r-1); padding: 0 8px; }
 /* Commands the agent asks to run (VEE-032) */
 .vx-cmd.lamp { border-color: var(--lamp-edge); box-shadow: inset 3px 0 0 var(--lamp); }
 .vx-cmd.bad { box-shadow: inset 3px 0 0 var(--removed); }

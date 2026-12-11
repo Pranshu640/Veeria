@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor';
+import { isWebLink, openExternal } from '../core/external';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
@@ -10,6 +11,15 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
     return new EditorWorker();
   },
 };
+
+// Web links in code open in the person's browser, never inside the app window.
+monaco.editor.registerLinkOpener({
+  open(uri) {
+    if (!isWebLink(uri.toString(true))) return false;
+    void openExternal(uri.toString(true));
+    return true;
+  },
+});
 
 // Diagnostics and project loading for TS/JS live in ./langs.ts.
 

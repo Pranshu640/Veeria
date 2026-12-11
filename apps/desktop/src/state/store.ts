@@ -8,6 +8,7 @@ import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
+import { isImage, absPath } from '../preview/kinds';
 
 export type FeedItem =
   | { kind: 'user'; id: string; text: string; context?: string[] }
@@ -60,6 +61,8 @@ export interface State {
   attachments: { id: string; label: string; text: string }[];
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
+  /** Files that are not text: path -> size in bytes. They open as a short description. */
+  binary: Record<string, number>;
   tree: string[];
   /** Every folder, so empty ones show in the explorer. */
   dirs: string[];
@@ -263,6 +266,28 @@ function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameter
   });
 }
 
+/** Reads a file into the editor. A file that is not text is noted as binary instead of
+ *  showing a read error in the chat. */
+async function readText(path: string) {
+  try {
+    const text = await call('fs_read', { path });
+    if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
+  } catch (err) {
+    const root = useStore.getState().project?.rootPath;
+    const probe = root
+      ? await import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke<{ size: number; binary: boolean }>('file_probe', { path: absPath(root, path) }))
+          .catch(() => null)
+      : null;
+    if (probe?.binary) {
+      useStore.setState((s) => ({ binary: { ...s.binary, [path]: probe.size } }));
+      return;
+    }
+    const s = useStore.getState();
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (fs_read): ${String(err)}`, done: true }] });
+  }
+}
+
 export const useStore = create<State>((set, get) => ({
   core: !isDemo,
   project: isDemo ? DEMO_PROJECT : null,
@@ -274,6 +299,7 @@ export const useStore = create<State>((set, get) => ({
   files: isDemo ? { ...TASKLY_FILES } : {},
   saved: isDemo ? { ...TASKLY_FILES } : {},
   conflicts: {},
+  binary: {},
   attachments: [],
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
@@ -483,11 +509,7 @@ export const useStore = create<State>((set, get) => ({
       // The new preview takes the old one's place.
       tabs = tabs.map((t) => (t === old ? path : t));
     }
-    if (core && !isViewTab(path) && files[path] == null) {
-      void safeCall('fs_read', { path }).then((text) => {
-        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
-      });
-    }
+    if (core && !isViewTab(path) && !isImage(path) && files[path] == null && get().binary[path] == null) void readText(path);
     set((s) => ({
       tabs: tabs.includes(path) ? tabs : [...tabs, path],
       active: path,
@@ -499,10 +521,8 @@ export const useStore = create<State>((set, get) => ({
     const { core, files } = get();
     if (!core) return;
     for (const path of new Set(paths)) {
-      if (isViewTab(path) || files[path] != null) continue;
-      void safeCall('fs_read', { path }).then((text) => {
-        if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
-      });
+      if (isViewTab(path) || isImage(path) || files[path] != null || get().binary[path] != null) continue;
+      void readText(path);
     }
   },
   closeTab(path) {
