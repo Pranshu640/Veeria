@@ -21,7 +21,7 @@ function tipText(id: TipId): string {
     case 'risky': return 'Risky code (auth, data, payments, concurrency) is shown hunk by hunk. A accepts, R rejects, ? asks veeria why. Apply once every hunk is decided.';
     case 'coach': return 'Coach mode: you write this step. veeria gives hints one at a time and checks your code when you submit.';
     case 'check': return 'After each applied step veeria runs a check. A failing check stops the plan until you decide what to do.';
-    case 'questions': return 'A few questions to check what you just read stuck. Turn on Answers required in Settings to make them mandatory.';
+    case 'questions': return 'A few questions to check what you just read stuck. Questions about a change become mandatory when you turn on Answers required in Settings; walkthrough questions stay optional.';
     case 'done': return 'That is the whole loop. The Flow view shows every function the change touched, and the git panel can commit the steps.';
   }
 }
