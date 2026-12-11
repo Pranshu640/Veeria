@@ -171,8 +171,12 @@ async fn coach_submit(
     engine: State<'_, Engine>,
     step_id: String,
     text: String,
+    apply_ungraded: Option<bool>,
 ) -> Res<CoachFeedback> {
-    engine.coach_submit(&step_id, &text).await.map_err(e)
+    engine
+        .coach_submit(&step_id, &text, apply_ungraded.unwrap_or(false))
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
