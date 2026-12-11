@@ -761,16 +761,23 @@ export const useStore = create<State>((set, get) => ({
     const p = get().project;
     if (!p || get().quizzing) return;
     set({ tour: null, quizzing: walkId });
+    // The quiz lands in the thread it started in: if you open another thread or project
+    // while it is being written, it is dropped here (the core still saves it to its thread).
+    let threadId = get().threadId;
+    const still = () => get().project?.id === p.id && get().threadId === threadId;
     try {
-      let threadId = get().threadId;
       if (!threadId) {
-        threadId = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        const made = ((await call('thread_create', { projectId: p.id, title: null, mode: get().defaultMode })) as { id: string }).id;
+        if (!still()) return;
+        threadId = made;
         set({ threadId, threadOrigin: 'new' });
       }
-      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet & { walkthroughId?: string };
+      const qs = (await call('walkthrough_quiz', { walkthroughId: walkId, threadId })) as QuestionSet;
+      if (!still()) return;
       // questions.asked usually lands first; this covers a core that only returns the set.
       set((s) => (s.feed.some((f) => f.kind === 'questions' && f.set.id === qs.id) ? {} : { feed: [...s.feed, { kind: 'questions', id: nid('q'), set: { walkthroughId: walkId, ...qs } }] }));
     } catch (err) {
+      if (!still()) return;
       const old = /not found|unknown|command/i.test(String(err));
       set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('a'), text: old ? 'This version of veeria can\'t write questions about a walkthrough yet.' : `Couldn't write questions about that walkthrough. ${String(err).replace(/^Error: /, '')}`, done: true }] }));
     } finally {

@@ -11,6 +11,7 @@ import { useGit } from '../git/git';
 import { HistoryPanel } from '../history/HistoryPanel';
 import { LearnPanel } from '../learn/LearnPanel';
 import { useProblemCounts } from '../terminal/BottomViews';
+import { EditorStatusItems } from '../editor/status';
 import { runCommand, shortcutOf } from '../commands/registry';
 
 export function Wordmark() {
@@ -148,6 +149,7 @@ export function StatusBar() {
       {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
       {project && (privacy === 'private' ? <span><Icon name="lock" size={12} /> Private model</span> : <span style={{ color: 'var(--accent-text)' }}><Icon name="lock" size={12} /> {privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span>)}
       <span style={{ flex: 1 }} />
+      {project && <EditorStatusItems />}
       {project && <ProblemsButton />}
       {project && <button className="vx-status-btn" onClick={() => runCommand('view.terminal', 'menu')} title={`Toggle terminal (${shortcutOf('view.terminal') ?? ''})`}><Icon name="code" size={12} /> Terminal</button>}
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>veeria · {line}</span>

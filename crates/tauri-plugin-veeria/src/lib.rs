@@ -55,13 +55,32 @@ async fn thread_send(
     thread_id: String,
     text: String,
     mode: ThreadMode,
+    context: Option<EditorContext>,
 ) -> Res<()> {
-    engine.send(&thread_id, &text, mode).await.map_err(e)
+    engine
+        .send(&thread_id, &text, mode, context)
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
 async fn thread_cancel(engine: State<'_, Engine>, thread_id: String) -> Res<()> {
     engine.cancel(&thread_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn thread_rename(engine: State<'_, Engine>, thread_id: String, title: String) -> Res<Thread> {
+    engine.thread_rename(&thread_id, &title).map_err(e)
+}
+
+#[tauri::command]
+async fn thread_delete(engine: State<'_, Engine>, thread_id: String) -> Res<()> {
+    engine.thread_delete(&thread_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn projects_forget(engine: State<'_, Engine>, project_id: String) -> Res<()> {
+    engine.projects_forget(&project_id).map_err(e)
 }
 
 #[tauri::command]
@@ -299,6 +318,34 @@ async fn walkthrough_list(engine: State<'_, Engine>, project_id: String) -> Res<
 }
 
 #[tauri::command]
+async fn walkthrough_quiz(
+    engine: State<'_, Engine>,
+    walkthrough_id: String,
+    thread_id: String,
+) -> Res<QuestionSet> {
+    engine
+        .walkthrough_quiz(&walkthrough_id, &thread_id)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn ownership_get(engine: State<'_, Engine>, project_id: String) -> Res<ProjectOwnership> {
+    engine.ownership_get(&project_id).map_err(e)
+}
+
+#[tauri::command]
+async fn module_graph(
+    engine: State<'_, Engine>,
+    project_id: String,
+    folder: Option<String>,
+) -> Res<ModuleGraph> {
+    engine
+        .module_graph(&project_id, folder.as_deref())
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> Res<Walkthrough> {
     engine.walkthrough_get(&walkthrough_id).map_err(e)
 }
@@ -385,6 +432,131 @@ async fn lsp_definition(
 }
 
 #[tauri::command]
+async fn lsp_completion(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<LspCompletionList> {
+    engine
+        .lsp_completion(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_signature_help(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Option<LspSignatureHelp>> {
+    engine
+        .lsp_signature_help(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_references(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+) -> Res<Vec<LspLocation>> {
+    engine
+        .lsp_references(&project_id, &path, line, col)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_document_symbols(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+) -> Res<Vec<LspSymbol>> {
+    engine
+        .lsp_document_symbols(&project_id, &path)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_format(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    range: Option<LspRange>,
+    tab_size: Option<u32>,
+    insert_spaces: Option<bool>,
+) -> Res<Vec<LspTextEdit>> {
+    engine
+        .lsp_format(&project_id, &path, range, tab_size, insert_spaces)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_code_actions(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    start: TextPos,
+    end: TextPos,
+    diagnostics: Option<Vec<LspDiagnostic>>,
+) -> Res<Vec<LspCodeAction>> {
+    engine
+        .lsp_code_actions(&project_id, &path, start, end, diagnostics)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_code_action_resolve(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    resolve: String,
+) -> Res<LspCodeAction> {
+    engine
+        .lsp_code_action_resolve(&project_id, &path, &resolve)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_completion_resolve(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    resolve: String,
+) -> Res<LspCompletion> {
+    engine
+        .lsp_completion_resolve(&project_id, &path, &resolve)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn lsp_rename(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    line: u32,
+    col: u32,
+    new_name: String,
+) -> Res<LspRenameResult> {
+    engine
+        .lsp_rename(&project_id, &path, line, col, &new_name)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn projects_recent(engine: State<'_, Engine>) -> Res<Vec<ProjectSummary>> {
     engine.projects_recent().map_err(e)
 }
@@ -426,6 +598,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             thread_create,
             thread_send,
             thread_cancel,
+            thread_rename,
+            thread_delete,
+            projects_forget,
             clarify_answer,
             plan_update,
             plan_approve,
@@ -460,6 +635,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_create,
             walkthrough_list,
             walkthrough_get,
+            walkthrough_quiz,
+            ownership_get,
+            module_graph,
             checkpoints_list,
             command_answer,
             command_cancel,
@@ -470,6 +648,15 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             lsp_close,
             lsp_hover,
             lsp_definition,
+            lsp_completion,
+            lsp_completion_resolve,
+            lsp_signature_help,
+            lsp_references,
+            lsp_rename,
+            lsp_document_symbols,
+            lsp_format,
+            lsp_code_actions,
+            lsp_code_action_resolve,
             models_list,
             models_set_key,
             models_keys,
@@ -482,6 +669,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                 opencode_bin: None,
             }))
             .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+            // A `kill`, a logout or a closed terminal skips RunEvent::Exit: stop the
+            // sidecars on those signals too, so none are left running (VEE-050).
+            let e2 = engine.clone();
+            tauri::async_runtime::spawn(async move { e2.stop_on_signals() });
             let mut rx = engine.subscribe();
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {

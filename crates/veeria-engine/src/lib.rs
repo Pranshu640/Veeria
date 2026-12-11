@@ -8,6 +8,7 @@ pub mod gate;
 pub mod graph;
 pub mod hunks;
 pub mod keys;
+pub mod learn;
 pub mod lsp;
 pub mod opencode;
 pub mod risk;

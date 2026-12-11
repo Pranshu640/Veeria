@@ -27,14 +27,16 @@ check('tour card drops the offer', !(await page.locator('.vx-tour-card button', 
 await card.locator('textarea').first().fill('requireSession runs before it and returns 401 without a session');
 await card.locator('button', { hasText: 'In the SQL query' }).click();
 await card.locator('button.btn.primary').click();
-await page.waitForTimeout(1500);
+const quiz = () => page.evaluate(() => window.__store.getState().feed.find((f) => f.kind === 'questions'));
+// Grading lands a moment later: wait for it (bounded), then check.
+await page.waitForFunction(() => (window.__store.getState().feed.find((f) => f.kind === 'questions')?.feedback ?? []).length === 2, null, { timeout: 10000 }).catch(() => {});
 const fb = await page.evaluate(() => window.__store.getState().feed.find((f) => f.kind === 'questions')?.feedback ?? []);
 check('graded both', fb.length === 2);
 check('tq1 right, tq2 wrong', fb.find((f) => f.questionId === 'tq1')?.correct === true && fb.find((f) => f.questionId === 'tq2')?.correct === false);
 await card.locator('button', { hasText: 'In memory, after every row was loaded' }).click();
 await card.locator('button.btn.primary').click();
-await page.waitForTimeout(1500);
-check('cleared after fixing', await page.evaluate(() => window.__store.getState().feed.find((f) => f.kind === 'questions')?.cleared === true));
+await page.waitForFunction(() => window.__store.getState().feed.find((f) => f.kind === 'questions')?.cleared === true, null, { timeout: 10000 }).catch(() => {});
+check('cleared after fixing', (await quiz())?.cleared === true);
 check('no page errors', errs.length === 0);
 await page.locator('.vx-qs').screenshot({ path: process.env.SHOT ?? '/tmp/tour-questions.png' }).catch(() => {});
 await browser.close();

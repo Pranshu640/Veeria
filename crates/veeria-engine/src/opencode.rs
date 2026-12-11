@@ -272,20 +272,35 @@ impl Isolation {
         Ok(Isolation { runtime, cache })
     }
 
-    /// Removes runtime dirs of processes that are gone (call at engine start).
-    pub fn sweep(data_dir: &Path) {
+    /// Cleans up after veeria processes that are gone (call at engine start): stops
+    /// any OpenCode sidecar they left running (a crash, a force quit or a SIGKILL
+    /// skips the normal shutdown) and removes their runtime dirs. Returns how many
+    /// sidecars were stopped.
+    pub fn sweep(data_dir: &Path) -> usize {
         let base = data_dir.join("runtime");
         let Ok(rd) = std::fs::read_dir(&base) else {
-            return;
+            return 0;
         };
+        let mut stopped = 0;
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let pid: Option<u32> = name.split('-').next().and_then(|p| p.parse().ok());
             let alive = pid.is_some_and(|p| p == std::process::id() || process_alive(p));
-            if !alive {
-                let _ = std::fs::remove_dir_all(e.path());
+            if alive {
+                continue;
             }
+            if let Some(child) = std::fs::read_to_string(e.path().join(SIDECAR_PID_FILE))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+            {
+                if process_alive(child) && is_opencode_server(child) {
+                    stop_process(child);
+                    stopped += 1;
+                }
+            }
+            let _ = std::fs::remove_dir_all(e.path());
         }
+        stopped
     }
 
     fn apply(&self, cmd: &mut Command) {
@@ -416,6 +431,50 @@ fn process_alive(_pid: u32) -> bool {
     false
 }
 
+/// Written into a run's runtime dir so a later start can find a sidecar that outlived
+/// its veeria.
+pub const SIDECAR_PID_FILE: &str = "opencode.pid";
+
+/// True when `pid` is still an `opencode serve` (pids are reused, so never stop a
+/// process just because its number is on file).
+#[cfg(unix)]
+fn is_opencode_server(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "command="])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .is_some_and(|c| c.contains("opencode") && c.contains("serve"))
+}
+
+#[cfg(not(unix))]
+fn is_opencode_server(_pid: u32) -> bool {
+    false
+}
+
+/// SIGTERM, then SIGKILL if it is still there after two seconds.
+#[cfg(unix)]
+fn stop_process(pid: u32) {
+    let kill = |sig: &str| {
+        let _ = std::process::Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .stderr(Stdio::null())
+            .status();
+    };
+    kill("-TERM");
+    for _ in 0..20 {
+        if !process_alive(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    kill("-KILL");
+}
+
+#[cfg(not(unix))]
+fn stop_process(_pid: u32) {}
+
 pub async fn spawn(
     bin: &Path,
     project_root: &Path,
@@ -451,6 +510,9 @@ pub async fn spawn(
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("starting {}", bin.display()))?;
+    if let Some(id) = child.id() {
+        let _ = std::fs::write(iso.runtime.join(SIDECAR_PID_FILE), id.to_string());
+    }
     let client = Client::new(format!("http://127.0.0.1:{port}"), password);
     for _ in 0..150 {
         if let Ok(Some(status)) = child.try_wait() {
@@ -814,5 +876,58 @@ mod tests {
             std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(check_version(&bad).await.is_err());
         }
+    }
+
+    /// A sidecar whose veeria died (crash, SIGKILL) is stopped at the next start, and
+    /// a live process that only has a reused pid on file is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn sweep_stops_sidecars_left_by_a_dead_veeria() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // Stands in for `opencode serve`: same command line, sleeps.
+        let fake = bin.join("opencode");
+        std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut sidecar = std::process::Command::new(&fake)
+            .arg("serve")
+            .spawn()
+            .unwrap();
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        // A finished process: its pid stands for the dead veeria.
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+
+        let runtime = d.path().join("runtime");
+        let orphan = runtime.join(format!("{dead}-aaaaaaaa"));
+        let reused = runtime.join(format!("{dead}-bbbbbbbb"));
+        let mine = runtime.join(format!("{}-cccccccc", std::process::id()));
+        for (dir, pid) in [
+            (&orphan, sidecar.id()),
+            (&reused, other.id()),
+            (&mine, sidecar.id()),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(SIDECAR_PID_FILE), pid.to_string()).unwrap();
+        }
+        // ps must see the script's own command line before the check.
+        std::thread::sleep(Duration::from_millis(200));
+
+        assert_eq!(Isolation::sweep(d.path()), 1);
+        assert!(sidecar.wait().is_ok(), "the orphaned sidecar was stopped");
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "a reused pid is not ours to stop"
+        );
+        assert!(!orphan.exists() && !reused.exists());
+        assert!(mine.exists(), "the running veeria's own dir stays");
+        let _ = other.kill();
+        let _ = other.wait();
     }
 }

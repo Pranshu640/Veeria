@@ -84,7 +84,7 @@ async fn main() -> anyhow::Result<()> {
                 (codes: SAVE10 = 10% off, HALF = 50% off; unknown codes raise ValueError), and make cart_total in app/cart.py \
                 accept an optional code argument and apply it.";
     println!("\n> {task}\n");
-    engine.send(&thread.id, task, thread.mode).await?;
+    engine.send(&thread.id, task, thread.mode, None).await?;
 
     let started = Instant::now();
     let mut rejected = false;
@@ -367,6 +367,39 @@ async fn main() -> anyhow::Result<()> {
     println!(
         "saved walkthroughs: {}",
         engine2.walkthrough_list(&opened.project.id)?.len()
+    );
+    // End-of-tour questions and what Learn scores from this run.
+    match engine2.walkthrough_quiz(&wt.id, &thread.id).await {
+        Ok(set) => {
+            for q in &set.questions {
+                println!(
+                    "  quiz: {} ({:?} {:?})",
+                    q.question,
+                    q.file,
+                    q.range.as_ref().map(|r| (r.start, r.end))
+                );
+            }
+        }
+        Err(e) => println!("  quiz failed: {e:#}"),
+    }
+    let own = engine2.ownership_get(&opened.project.id)?;
+    println!(
+        "ownership: project {} over {} files; {:?}",
+        own.score,
+        own.code_files,
+        own.files
+            .iter()
+            .map(|f| (&f.file, f.score, f.level))
+            .collect::<Vec<_>>()
+    );
+    let map = engine2.module_graph(&opened.project.id, None)?;
+    println!(
+        "code map: {} files, edges {:?}",
+        map.modules.len(),
+        map.edges
+            .iter()
+            .map(|e| (&e.from, &e.to, e.calls))
+            .collect::<Vec<_>>()
     );
 
     // History: list checkpoints, preview a rewind to the first step, rewind, undo.
