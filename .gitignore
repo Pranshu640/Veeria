@@ -14,3 +14,9 @@ apps/desktop/src-tauri/resources/typescript/
 
 # Tickets are tracked locally, outside the repo
 docs/tickets/
+
+# Signed macOS releases (scripts/release-mac.sh). Never commit signing secrets.
+release/
+.env.signing
+*.p8
+*.p12

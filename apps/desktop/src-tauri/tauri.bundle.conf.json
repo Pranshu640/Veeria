@@ -1,11 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/opencode"],
+    "externalBin": [
+      "binaries/opencode"
+    ],
     "resources": {
       "resources/opencode-deps/": "opencode-deps/",
       "resources/typescript/": "typescript/",
       "resources/licenses/": "licenses/"
+    },
+    "macOS": {
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist",
+      "minimumSystemVersion": "11.0"
     }
   }
 }
