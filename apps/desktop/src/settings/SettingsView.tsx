@@ -159,9 +159,7 @@ export function SettingsView() {
                   <Row label="Project folder" keys="path location">
                     <span className="mono muted vx-set-path">{project.rootPath}</span>
                   </Row>
-                  <Row label="Project settings file" hint="Commit it to share review rules with your team." keys="settings.json">
-                    <button className="btn sm" onClick={() => useStore.getState().open('.veeria/settings.json')}>Open settings.json</button>
-                  </Row>
+                  <SettingsFileRow />
                 </>
               )}
               <Row label="Threads and history" hint="Saved in veeria's own database on this computer." keys="storage database chats sqlite">
@@ -317,5 +315,51 @@ function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; p
         <button className="btn sm" disabled={!draft.trim()} onClick={add}>Add</button>
       </div>
     </div>
+  );
+}
+
+const SETTINGS_FILE = '.veeria/settings.json';
+
+/** Opens .veeria/settings.json, or offers to create it from the review rules in use (VEE-081). */
+function SettingsFileRow() {
+  const settings = useStore((s) => s.settings);
+  const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const openFile = async () => {
+    setError(null);
+    if (!useStore.getState().core) return useStore.getState().open(SETTINGS_FILE);
+    try {
+      await call('fs_read', { path: SETTINGS_FILE });
+      setMissing(false);
+      useStore.getState().open(SETTINGS_FILE);
+    } catch (err) {
+      if (/no such file|not found|os error 2/i.test(String(err))) setMissing(true);
+      else setError(`Couldn't open it: ${String(err)}`);
+    }
+  };
+  const create = async () => {
+    setError(null);
+    // Only the review rules a team shares; models and the check command stay personal.
+    const shared = settings
+      ? { riskyPaths: settings.riskyPaths, reviewEverything: settings.reviewEverything, autoApplyMechanical: settings.autoApplyMechanical, answersRequired: settings.answersRequired }
+      : {};
+    try {
+      await call('fs_create', { path: '.veeria', dir: true }).catch(() => { /* already there */ });
+      await call('fs_write', { path: SETTINGS_FILE, text: `${JSON.stringify(shared, null, 2)}\n` });
+      setMissing(false);
+      useStore.getState().open(SETTINGS_FILE);
+    } catch (err) {
+      setError(`Couldn't create it: ${String(err)}`);
+    }
+  };
+  return (
+    <Row label="Project settings file" hint={missing ? 'This project has no .veeria/settings.json yet. Create one with your current review rules; values in it win over the settings here.' : 'Commit it to share review rules with your team.'} keys="settings.json">
+      <div className="vx-set-file">
+        {missing
+          ? <><button className="btn sm primary" onClick={() => void create()}>Create settings.json</button><button className="btn sm ghost" onClick={() => setMissing(false)}>Cancel</button></>
+          : <button className="btn sm" onClick={() => void openFile()}>Open settings.json</button>}
+        {error && <span className="vx-set-err" role="alert">{error}</span>}
+      </div>
+    </Row>
   );
 }
