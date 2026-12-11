@@ -605,6 +605,32 @@ wire! {
 
     pub struct LspRange { pub start: TextPos, pub end: TextPos }
 
+    /// What the person is looking at when they send a message, so "fix this" works.
+    pub struct EditorContext {
+        /// Project-relative or absolute path of the focused editor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub active_file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub selection: Option<EditorSelection>,
+        /// Other open tabs, most recent first.
+        #[serde(default)]
+        pub open_files: Vec<String>,
+        /// Problems the UI shows for the active file. When absent, the core uses the
+        /// language server's latest ones.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub problems: Option<Vec<LspDiagnostic>>,
+    }
+
+    pub struct EditorSelection {
+        pub start: TextPos,
+        pub end: TextPos,
+        /// The selected text as the editor has it (may be unsaved).
+        pub text: String,
+    }
+
     /// A rename's edits, not yet applied. `skipped` counts edits outside the project
     /// (stdlib, node_modules), which veeria never changes.
     pub struct LspRenameResult {
@@ -952,7 +978,7 @@ pub mod calls {
         pub struct ProjectOpen { pub root_path: String }
         pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
-        pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode }
+        pub struct ThreadSend { pub thread_id: Id, pub text: String, pub mode: ThreadMode, pub context: Option<EditorContext> }
         pub struct ThreadCancel { pub thread_id: Id }
         pub struct ClarifyAnswer { pub thread_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct PlanUpdate { pub plan_id: Id, pub steps: Vec<Step>, pub comment: Option<String> }

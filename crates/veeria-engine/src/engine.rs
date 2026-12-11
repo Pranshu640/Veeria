@@ -1734,7 +1734,13 @@ impl Engine {
             .map(|q| q.set.id.clone())
     }
 
-    pub async fn send(&self, thread_id: &str, text: &str, mode: ThreadMode) -> Result<()> {
+    pub async fn send(
+        &self,
+        thread_id: &str,
+        text: &str,
+        mode: ThreadMode,
+        context: Option<EditorContext>,
+    ) -> Result<()> {
         let pid = self.thread_project(thread_id)?;
         let history = self.0.store.messages(thread_id).unwrap_or_default();
         if history.is_empty() {
@@ -1840,6 +1846,10 @@ impl Engine {
                 }
             }
         };
+        let context_note = match &context {
+            Some(c) => self.context_note(&pid, c).await,
+            None => String::new(),
+        };
         let plan_now = if fresh {
             self.gate(&pid)?.lock().unwrap().latest_plan(thread_id)
         } else {
@@ -1863,6 +1873,7 @@ impl Engine {
             if mode == ThreadMode::Coach {
                 prompt.push_str("[veeria] The person is in coach mode: they will write the code themselves from your proposal's hints.\n\n");
             }
+            prompt.push_str(&context_note);
             prompt.push_str(text);
             t.last_prompt = Some(prompt.clone());
             let idx = t.model_idx.min(chain.len() - 1);
@@ -1891,6 +1902,94 @@ impl Engine {
             .await?;
         self.spawn_watchdog(thread_id);
         Ok(())
+    }
+
+    /// The "[veeria editor context]" block put before a message (VEE-051): the focused
+    /// file, the selection, the file's current problems and the other open tabs.
+    /// Problems come from the UI when it sends them, else from the language server's
+    /// latest answer for that file (a server is never started just for this).
+    async fn context_note(&self, project_id: &str, c: &EditorContext) -> String {
+        const MAX_SELECTION: usize = 6000;
+        const MAX_PROBLEMS: usize = 20;
+        const MAX_TABS: usize = 10;
+        let Ok(g) = self.gate(project_id) else {
+            return String::new();
+        };
+        let root = g.lock().unwrap().root.clone();
+        let rel = c
+            .active_file
+            .as_deref()
+            .and_then(|f| crate::gate::rel_in(&root, f).ok());
+        let mut out = String::new();
+        if let Some(rel) = &rel {
+            out.push_str(&format!("The person is looking at `{rel}`"));
+            match &c.selection {
+                Some(sel) if !sel.text.trim().is_empty() => {
+                    out.push_str(&format!(
+                        ", with lines {}-{} selected",
+                        sel.start.line, sel.end.line
+                    ));
+                    let mut text: String = sel.text.chars().take(MAX_SELECTION).collect();
+                    if text.len() < sel.text.len() {
+                        text.push_str("\n... (cut)");
+                    }
+                    out.push_str(&format!(":\n```\n{text}\n```\n"));
+                }
+                Some(sel) => out.push_str(&format!(", cursor on line {}.\n", sel.start.line)),
+                None => out.push_str(".\n"),
+            }
+            let problems = match &c.problems {
+                Some(p) => Some(p.clone()),
+                None => {
+                    let lang = crate::lsp::LspLang::of(rel);
+                    let client = match lang {
+                        Some(l) => self
+                            .0
+                            .lsp
+                            .lock()
+                            .await
+                            .get(&(project_id.to_string(), l))
+                            .cloned(),
+                        None => None,
+                    };
+                    client.and_then(|cl| cl.cached_diagnostics(rel))
+                }
+            };
+            let mut problems: Vec<LspDiagnostic> = problems
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| d.severity != Severity::Info)
+                .collect();
+            problems.sort_by_key(|d| (d.severity != Severity::Error, d.start.line));
+            if !problems.is_empty() {
+                out.push_str(&format!("Problems in `{rel}` right now:\n"));
+                for d in problems.iter().take(MAX_PROBLEMS) {
+                    let sev = if d.severity == Severity::Error {
+                        "error"
+                    } else {
+                        "warning"
+                    };
+                    out.push_str(&format!("- line {}: {sev}: {}\n", d.start.line, d.message));
+                }
+                if problems.len() > MAX_PROBLEMS {
+                    out.push_str(&format!("- ({} more)\n", problems.len() - MAX_PROBLEMS));
+                }
+            }
+        }
+        let tabs: Vec<String> = c
+            .open_files
+            .iter()
+            .filter_map(|f| crate::gate::rel_in(&root, f).ok())
+            .filter(|f| Some(f) != rel.as_ref())
+            .take(MAX_TABS)
+            .collect();
+        if !tabs.is_empty() {
+            out.push_str(&format!("Other open files: {}.\n", tabs.join(", ")));
+        }
+        if out.is_empty() {
+            return out;
+        }
+        format!("[veeria editor context]\n{out}[end of editor context]\n\n")
     }
 
     /// Free models sometimes stall without an error. If a working thread sees no
@@ -4598,6 +4697,96 @@ mod tests {
 
     /// lsp_sync routes JS/TS files to TypeScript 7's server and Python to ty, with
     /// diagnostics arriving as `lsp.diagnostics` either way (skips missing servers).
+    #[tokio::test]
+    async fn context_note_describes_selection_problems_and_tabs() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(
+            root.join("app/cart.py"),
+            "def total(xs):\n    return sum(xs)\n",
+        )
+        .unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        let root_c = std::fs::canonicalize(&root).unwrap();
+        let abs = |f: &str| root_c.join(f).to_string_lossy().to_string();
+        let pos = |line| TextPos { line, col: 1 };
+        let diag = |line, severity, message: &str| LspDiagnostic {
+            start: pos(line),
+            end: pos(line),
+            severity,
+            message: message.into(),
+            code: None,
+            source: None,
+        };
+        let c = EditorContext {
+            active_file: Some(abs("app/cart.py")),
+            selection: Some(EditorSelection {
+                start: pos(1),
+                end: pos(2),
+                text: "def total(xs):\n    return sum(xs)".into(),
+            }),
+            open_files: vec![
+                abs("app/cart.py"),
+                "README.md".into(),
+                "/elsewhere/secret.txt".into(),
+            ],
+            problems: Some(vec![
+                diag(2, Severity::Warning, "unused name"),
+                diag(9, Severity::Info, "just a hint"),
+                diag(5, Severity::Error, "undefined name `tax`"),
+            ]),
+        };
+        let note = e.context_note(&pid, &c).await;
+        assert!(note.starts_with("[veeria editor context]\n"), "{note}");
+        assert!(note.ends_with("[end of editor context]\n\n"), "{note}");
+        assert!(note.contains("looking at `app/cart.py`, with lines 1-2 selected"));
+        assert!(note.contains("```\ndef total(xs):\n    return sum(xs)\n```"));
+        // Errors first, info dropped.
+        let err = note.find("line 5: error: undefined name `tax`").unwrap();
+        let warn = note.find("line 2: warning: unused name").unwrap();
+        assert!(err < warn);
+        assert!(!note.contains("just a hint"));
+        // The active file isn't repeated, and files outside the project are left out.
+        assert!(note.contains("Other open files: README.md.\n"));
+        assert!(!note.contains("secret"));
+
+        // A cursor without a selection, and no server running: no problems line.
+        let c = EditorContext {
+            active_file: Some("app/cart.py".into()),
+            selection: Some(EditorSelection {
+                start: pos(2),
+                end: pos(2),
+                text: String::new(),
+            }),
+            open_files: vec![],
+            problems: None,
+        };
+        let note = e.context_note(&pid, &c).await;
+        assert!(
+            note.contains("`app/cart.py`, cursor on line 2.\n"),
+            "{note}"
+        );
+        assert!(!note.contains("Problems"));
+
+        // Nothing usable means no block at all.
+        let c = EditorContext {
+            active_file: Some("/elsewhere/x.py".into()),
+            selection: None,
+            open_files: vec![],
+            problems: None,
+        };
+        assert_eq!(e.context_note(&pid, &c).await, "");
+        assert_eq!(e.context_note("nope", &c).await, "");
+    }
+
     #[tokio::test]
     async fn lsp_calls_route_by_language() {
         let d = tempfile::tempdir().unwrap();

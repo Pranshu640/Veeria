@@ -142,6 +142,30 @@ file?: string, range?: LineRange, };
 
 export type EdgeStatus = "new" | "removed" | "existing" | "maybe";
 
+/**
+ * What the person is looking at when they send a message, so "fix this" works.
+ */
+export type EditorContext = { 
+/**
+ * Project-relative or absolute path of the focused editor.
+ */
+activeFile?: string, selection?: EditorSelection, 
+/**
+ * Other open tabs, most recent first.
+ */
+openFiles: Array<string>, 
+/**
+ * Problems the UI shows for the active file. When absent, the core uses the
+ * language server's latest ones.
+ */
+problems?: Array<LspDiagnostic>, };
+
+export type EditorSelection = { start: TextPos, end: TextPos, 
+/**
+ * The selected text as the editor has it (may be unsaved).
+ */
+text: string, };
+
 export type ExplanationDepth = "brief" | "detailed";
 
 /**
@@ -698,7 +722,7 @@ export type ThreadLoad = { threadId: string, };
 
 export type ThreadMode = "review" | "coach";
 
-export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, };
+export type ThreadSend = { threadId: string, text: string, mode: ThreadMode, context: EditorContext | null, };
 
 export type ThreadStatus = "idle" | "working" | "awaiting-you" | "done";
 

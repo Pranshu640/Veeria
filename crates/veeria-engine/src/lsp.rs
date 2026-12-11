@@ -561,6 +561,15 @@ impl LspClient {
         });
     }
 
+    /// The latest diagnostics the server gave for a file (pushed or pulled), if any.
+    pub fn cached_diagnostics(&self, rel: &str) -> Option<Vec<LspDiagnostic>> {
+        self.raw_diagnostics
+            .lock()
+            .unwrap()
+            .get(rel)
+            .map(|ds| ds.iter().map(to_diagnostic).collect())
+    }
+
     /// `textDocument/diagnostic` for one open file.
     pub async fn pull_diagnostics(&self, rel: &str) -> Result<Vec<LspDiagnostic>> {
         let r = self
