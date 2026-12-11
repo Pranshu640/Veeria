@@ -26,7 +26,7 @@ const steps = [
   { name: 'clippy desktop shell', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: tauri, slow: true },
   { name: 'test engine', cmd: 'VEERIA_KEYSTORE=memory cargo test --workspace', cwd: root, slow: true },
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
-  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs'], slow: true },
+  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs', 'e2e/feedback.mjs'], slow: true },
 ];
 
 function run(cmd, cwd, env = {}) {
