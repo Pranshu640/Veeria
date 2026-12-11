@@ -7,6 +7,7 @@ import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
 import { isSample } from '../onboarding/sample';
 import { Tip } from '../onboarding/Tips';
+import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 
 export function AgentPanel() {
@@ -145,7 +146,7 @@ function FeedRow({ item }: { item: FeedItem }) {
       return (
         <div className="vx-msg-agent">
           <div className="vx-avatar"><Lumi mood={item.done ? 'awake' : 'awake'} /></div>
-          <div className="vx-msg-body">{item.text}{!item.done && <span className="vx-caret" />}</div>
+          <div className="vx-msg-body"><Markdown text={item.text} tail={!item.done && <span className="vx-caret" />} /></div>
         </div>
       );
     case 'tools':
