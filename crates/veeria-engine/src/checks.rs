@@ -281,9 +281,36 @@ pub async fn snapshot(
         git(root, &["add", "-A", "."], &env).await?;
         let mut message = message.to_string();
         let mut trailers = vec![];
+        let prefix = git(root, &["rev-parse", "--show-prefix"], &[]).await?;
         for f in protect {
-            if root.join(f).exists() {
+            let p = root.join(f);
+            if p.exists() {
                 git(root, &["add", "-f", "--", f], &env).await?;
+            }
+            // Store the exact bytes: `git add` runs clean filters (line endings from
+            // .gitattributes), and restore writes blobs back verbatim.
+            if let Ok(m) = std::fs::symlink_metadata(&p) {
+                if m.is_file() {
+                    let sha =
+                        git(root, &["hash-object", "-w", "--no-filters", "--", f], &[]).await?;
+                    #[cfg(unix)]
+                    let exec =
+                        std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0;
+                    #[cfg(not(unix))]
+                    let exec = false;
+                    let mode = if exec { "100755" } else { "100644" };
+                    git(
+                        root,
+                        &[
+                            "update-index",
+                            "--add",
+                            "--cacheinfo",
+                            &format!("{mode},{sha},{prefix}{f}"),
+                        ],
+                        &env,
+                    )
+                    .await?;
+                }
             }
             if !f.contains('\n') {
                 trailers.push(format!("{PROTECTED}{f}"));
@@ -329,8 +356,12 @@ pub async fn snapshot(
 pub enum Entry {
     /// The file's exact bytes.
     Present(Vec<u8>),
-    /// The file did not exist when the checkpoint was taken.
+    /// The file did not exist when the checkpoint was taken (it was named as
+    /// protected, so its absence was recorded).
     Absent,
+    /// Missing from the checkpoint and not ignored today. Most likely absent then
+    /// too, but an ignore rule removed since would look the same.
+    Unrecorded,
     /// The checkpoint skipped it (.gitignore), so its old state is unknown.
     Excluded,
     /// Git could not read it: the operation must stop.
@@ -377,7 +408,7 @@ pub async fn entry_at(root: &Path, commit: &str, file: &str) -> Entry {
     }
     match git_raw(root, &["check-ignore", "-q", "--no-index", "--", file]).await {
         Ok((true, _, _)) => Entry::Excluded,
-        Ok((false, _, err)) if err.is_empty() => Entry::Absent,
+        Ok((false, _, err)) if err.is_empty() => Entry::Unrecorded,
         Ok((false, _, err)) => Entry::Unreadable(format!("{file}: {err}")),
         Err(e) => Entry::Unreadable(format!("{file}: {e}")),
     }
@@ -400,9 +431,12 @@ pub async fn prepare_restore(root: &Path, files: &[(String, Vec<String>)]) -> Re
     for (f, sources) in files {
         let mut found = None;
         let mut excluded = false;
+        let mut unrecorded = false;
         for c in sources {
             match entry_at(root, c, f).await {
                 Entry::Excluded => excluded = true,
+                // Not proof of absence: a later checkpoint that recorded it wins.
+                Entry::Unrecorded => unrecorded = true,
                 e => {
                     found = Some(e);
                     break;
@@ -412,10 +446,11 @@ pub async fn prepare_restore(root: &Path, files: &[(String, Vec<String>)]) -> Re
         match found {
             Some(Entry::Present(b)) => plan.ops.push((f.clone(), Some(b))),
             Some(Entry::Absent) => plan.ops.push((f.clone(), None)),
+            None if unrecorded => plan.ops.push((f.clone(), None)),
             Some(Entry::Unreadable(why)) => {
                 problems.push(format!("{f} could not be read from the checkpoint ({why})"))
             }
-            Some(Entry::Excluded) | None => {
+            Some(Entry::Excluded) | Some(Entry::Unrecorded) | None => {
                 // Never delete what we cannot prove was absent.
                 if excluded && root.join(f).exists() {
                     problems.push(format!(
@@ -445,13 +480,30 @@ pub fn apply_restore(root: &Path, plan: &RestorePlan) -> Result<()> {
                         .with_context(|| format!("creating folder for {f}"))?;
                 }
                 let tmp = p.with_file_name(format!(
-                    ".{}.veeria-restore",
+                    ".{}.{}.veeria-restore",
                     p.file_name()
                         .map(|n| n.to_string_lossy())
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    crate::opencode::random_token()
                 ));
-                std::fs::write(&tmp, b).with_context(|| format!("writing {f}"))?;
-                std::fs::rename(&tmp, &p).with_context(|| format!("replacing {f}"))?;
+                let write = || -> std::io::Result<()> {
+                    use std::io::Write;
+                    let mut out = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&tmp)?;
+                    out.write_all(b)?;
+                    out.sync_all()?;
+                    // Keep the replaced file's permissions (an executable stays executable).
+                    if let Ok(m) = std::fs::metadata(&p) {
+                        std::fs::set_permissions(&tmp, m.permissions())?;
+                    }
+                    std::fs::rename(&tmp, &p)
+                };
+                if let Err(e) = write() {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e).with_context(|| format!("restoring {f}"));
+                }
             }
             None => match std::fs::remove_file(&p) {
                 Ok(()) => {}
@@ -474,6 +526,18 @@ pub async fn restore_files(root: &Path, commit: &str, files: &[String]) -> Resul
     apply_restore(root, &plan)
 }
 
+/// A file's bytes on disk, None when it does not exist. Fails for anything that
+/// is not a plain file (a folder, an unreadable path).
+pub fn disk_state(root: &Path, file: &str) -> std::io::Result<Option<Vec<u8>>> {
+    let p = root.join(file);
+    match std::fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(m) if m.is_file() => std::fs::read(&p).map(Some),
+        Ok(_) => Err(std::io::Error::other("not a plain file")),
+    }
+}
+
 /// Files whose disk content differs from a snapshot (edited after it). With no
 /// snapshot, every file counts as changed.
 pub async fn changed_since(
@@ -486,14 +550,14 @@ pub async fn changed_since(
     };
     let mut changed = vec![];
     for f in files {
-        let now = match std::fs::read(root.join(f)) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => bail!("could not read {f}: {e}"),
+        let Ok(now) = disk_state(root, f) else {
+            // A folder or unreadable path now: newer work, which can only be kept.
+            changed.push(f.clone());
+            continue;
         };
         let same = match (entry_at(root, snap, f).await, &now) {
             (Entry::Present(b), Some(n)) => &b == n,
-            (Entry::Absent, None) => true,
+            (Entry::Absent | Entry::Unrecorded, None) => true,
             (Entry::Unreadable(why), _) => bail!("could not read {f} from the snapshot ({why})"),
             _ => false,
         };
@@ -680,6 +744,72 @@ mod tests {
         );
         // Without a snapshot of what the rewind left, everything counts as changed.
         assert_eq!(changed_since(root, None, &files).await.unwrap(), files);
+    }
+
+    /// Review follow-ups: exact bytes despite .gitattributes, permissions kept,
+    /// and absence never inferred from today's ignore rules when a later
+    /// checkpoint recorded the file.
+    #[tokio::test]
+    async fn exact_bytes_modes_and_unrecorded_absence() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        ensure_repo(root).await.unwrap();
+        std::fs::write(root.join(".gitattributes"), "*.env text eol=lf\n").unwrap();
+        std::fs::write(root.join(".gitignore"), "*.env\n").unwrap();
+        std::fs::write(root.join("b.env"), b"a\r\nb\r\n").unwrap();
+        let c1 = snapshot(root, "c1", "before", &["b.env".into()])
+            .await
+            .unwrap();
+        std::fs::write(root.join("b.env"), "changed\n").unwrap();
+        restore_files(root, &c1, &["b.env".into()]).await.unwrap();
+        assert_eq!(std::fs::read(root.join("b.env")).unwrap(), b"a\r\nb\r\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(root.join("run.sh"), "echo 1\n").unwrap();
+            std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            let c = snapshot(root, "c2", "before", &["run.sh".into()])
+                .await
+                .unwrap();
+            std::fs::write(root.join("run.sh"), "echo 2\n").unwrap();
+            restore_files(root, &c, &["run.sh".into()]).await.unwrap();
+            let m = std::fs::metadata(root.join("run.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(m & 0o111, 0o111, "still executable");
+        }
+        // x.env is ignored and not captured by `first`; the ignore rule is then
+        // removed. A later checkpoint that recorded it decides, not today's rules.
+        std::fs::write(root.join("x.env"), "kept\n").unwrap();
+        let first = snapshot(root, "f", "before step 1", &[]).await.unwrap();
+        let later = snapshot(root, "l", "before step 2", &["x.env".into()])
+            .await
+            .unwrap();
+        std::fs::write(root.join(".gitignore"), "").unwrap();
+        std::fs::write(root.join("x.env"), "step 2 wrote this\n").unwrap();
+        assert_eq!(entry_at(root, &first, "x.env").await, Entry::Unrecorded);
+        let plan = prepare_restore(root, &[("x.env".into(), vec![first.clone(), later])])
+            .await
+            .unwrap();
+        apply_restore(root, &plan).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("x.env")).unwrap(),
+            "kept\n"
+        );
+        // A stray staging-like file is left alone.
+        std::fs::write(root.join(".a.txt.veeria-restore"), "unrelated\n").unwrap();
+        std::fs::write(root.join("a.txt"), "1\n").unwrap();
+        let c = snapshot(root, "c3", "before", &["a.txt".into()])
+            .await
+            .unwrap();
+        std::fs::write(root.join("a.txt"), "2\n").unwrap();
+        restore_files(root, &c, &["a.txt".into()]).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".a.txt.veeria-restore")).unwrap(),
+            "unrelated\n"
+        );
     }
 
     /// Audit #2: a Git read failure stops the restore before anything is written.
