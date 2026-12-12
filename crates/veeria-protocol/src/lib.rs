@@ -61,6 +61,9 @@ wire_enum! {
     pub enum LogLevel { Info, Warn, Error }
     /// Where a project's effective settings came from, strongest first.
     pub enum SettingsSource { File, Database, Default }
+    /// Whether the person has agreed to let veeria run a project's check command.
+    /// `unknown` means they haven't been asked about this exact command yet.
+    pub enum CheckTrustState { Unknown, Trusted, Declined }
     /// A command the agent asked to run. `pending` waits for the person;
     /// `blocked` is never run (see `blockedReason`).
     pub enum CommandStatus { Pending, Blocked, Rejected, Running, Done, Failed, Cancelled, TimedOut }
@@ -703,6 +706,23 @@ wire! {
         /// Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
         /// until the file changes.
         pub file_keys: Vec<String>,
+        /// The project's check command, where it came from and whether it may run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub check_trust: Option<CheckTrust>,
+    }
+
+    /// A project's check command and the person's consent to run it (VEE-080).
+    /// A command from the repository's `.veeria/settings.json` never runs until the
+    /// person trusts this exact command for this project; a changed command asks again.
+    pub struct CheckTrust {
+        /// Exactly what runs after each applied step, through `sh -c`.
+        pub command: String,
+        /// Absolute folder it runs in (the project root).
+        pub cwd: String,
+        /// Where the command came from.
+        pub origin: SettingsSource,
+        pub state: CheckTrustState,
     }
 
     pub struct FsEntry {
@@ -1003,6 +1023,8 @@ pub mod calls {
     wire! {
         pub struct ProjectOpen { pub root_path: String }
         pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
+        /// Trust (or decline) running this exact check command in this project.
+        pub struct CheckTrustSet { pub project_id: Id, pub command: String, pub trust: bool }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
         pub struct ThreadSend {
             pub thread_id: Id,

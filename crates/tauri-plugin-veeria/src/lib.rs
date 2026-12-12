@@ -40,6 +40,18 @@ async fn project_settings_update(
 }
 
 #[tauri::command]
+async fn check_trust_set(
+    engine: State<'_, Engine>,
+    project_id: String,
+    command: String,
+    trust: bool,
+) -> Res<SettingsSnapshot> {
+    engine
+        .check_trust_set(&project_id, &command, trust)
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn thread_create(
     engine: State<'_, Engine>,
     project_id: String,
@@ -606,6 +618,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             project_open,
             project_settings_update,
+            check_trust_set,
             thread_create,
             thread_send,
             thread_cancel,
