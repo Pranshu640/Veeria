@@ -8,21 +8,27 @@ window.addEventListener(
     const params = new URLSearchParams(location.search);
     const walkthrough = params.get("scene") === "walk";
     if (params.has("inline") && window.frameElement) {
-      // Wheel events over an unfocused Monaco editor should still scroll
-      // the landing page. Once the visitor clicks in, keep normal IDE controls.
+      // Wheel events do not bubble across the iframe boundary. Give the
+      // page its usual glide until the visitor focuses or expands Taskly.
+      const frame = window.frameElement;
       window.addEventListener(
         "wheel",
         (event) => {
           if (
-            !document.hasFocus() &&
-            !window.frameElement?.closest("dialog:modal") &&
-            event.target.closest?.(".monaco-editor") &&
-            !event.ctrlKey
-          ) {
+            document.hasFocus() ||
+            frame.closest("dialog:modal") ||
+            event.ctrlKey
+          )
+            return;
+          if (!frame.dispatchEvent(new WheelEvent("wheel", event))) {
+            event.preventDefault();
+            event.stopPropagation();
+          } else if (event.target.closest?.(".monaco-editor")) {
+            // With reduced motion the browser handles scroll chaining.
             event.stopPropagation();
           }
         },
-        { capture: true, passive: true },
+        { capture: true, passive: false },
       );
       // Let the editor and explorer finish their own scrolling first.
       const afterLayout = (message) =>

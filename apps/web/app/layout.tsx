@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Header, Footer } from "@/components/navigation";
+import { SmoothScroll } from "@/components/smooth-scroll";
 import "@/styles/base.css";
 import "@/styles/panorama.css";
 import "@/styles/editor.css";
@@ -50,6 +51,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <a href="#main" className="skip">
           Skip to content
         </a>
+        <SmoothScroll />
         <Header />
         {children}
         <Footer />

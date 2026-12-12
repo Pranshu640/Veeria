@@ -243,3 +243,38 @@ test("the rock bank spans the shoreline and the cave opens onto Veeria", async (
     ).toBeInViewport();
   }
 });
+
+test("wheel scrolling glides over the inline IDE and respects reduced motion", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const frame = page.locator(".hero-app iframe");
+  await expect(frame).toBeVisible({ timeout: 15000 });
+  await frame.evaluate((el) =>
+    el.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  const start = await page.evaluate(() => scrollY);
+  const reduced = await page.evaluate(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const viewport = page.viewportSize()!;
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await page.evaluate(() => {
+    // Observe the first actual movement, even when the test runner is slow.
+    const start = scrollY;
+    const first = () => {
+      if (scrollY === start) return;
+      document.body.dataset.firstDelta = String(scrollY - start);
+      removeEventListener("scroll", first);
+    };
+    addEventListener("scroll", first);
+  });
+  await page.mouse.wheel(0, 360);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(start + 360);
+  const first = Number(
+    await page.locator("body").getAttribute("data-first-delta"),
+  );
+  expect(first).toBeGreaterThan(0);
+  if (reduced) expect(first).toBe(360);
+  else expect(first).toBeLessThan(360);
+});
