@@ -324,3 +324,120 @@
   pointer-events: auto;
   text-align: left;
 }
+.hero-app {
+  --frame-height: clamp(740px, 54vw, 860px);
+  height: var(--frame-height);
+  z-index: 2;
+  width: min(82%, 1320px);
+}
+.desktop.embedded:not(:modal) {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  border: 1px solid #9c886c78;
+  box-shadow:
+    0 0 0 6px #fff7ea66,
+    0 20px 65px -25px #432d1bab;
+}
+.embedded:not(:modal) .desktop-scroll {
+  overscroll-behavior-y: auto;
+}
+.embedded .demo-help {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  min-height: 42px;
+}
+.embedded .demo-help small {
+  font-size: 12px;
+}
+.demo-steps {
+  list-style: none;
+  display: flex;
+  padding: 0;
+  margin: 0 0 0 4%;
+  gap: 24px;
+  counter-reset: phase;
+}
+.demo-steps li {
+  color: var(--muted);
+  counter-increment: phase;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.demo-steps li:before {
+  content: counter(phase);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font:
+    12px Mono,
+    monospace;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.demo-steps [aria-current] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.demo-steps [aria-current]:before {
+  background: var(--accent);
+  color: var(--paper);
+}
+@media (max-width: 1280px) {
+  .hero-app {
+    width: 90%;
+  }
+}
+@container (width < 1060px) {
+  .embedded .demo-help small {
+    display: none;
+  }
+  .embedded .demo-help {
+    justify-content: center;
+  }
+}
+@container (width < 700px) {
+  .embedded .demo-bar {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .demo-steps {
+    margin: 0;
+    order: 3;
+    width: 100%;
+    justify-content: space-evenly;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .embedded .demo-panes {
+    justify-content: center;
+  }
+}
+@media (max-width: 1180px) {
+  .hero-app {
+    --frame-height: 790px;
+  }
+}
+@media (max-width: 800px) {
+  .hero-app {
+    --frame-height: 842px;
+  }
+}
+/* Initial tab selection scrolls the file into view inside Taskly. Isolate
+   the iframe until the explorer settles so it cannot move the page. */
+.embedded .demo-wait {
+  justify-content: flex-start;
+  padding-top: 65px;
+}
+.embedded iframe:has(+ .demo-wait) {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+}

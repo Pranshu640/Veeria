@@ -289,7 +289,7 @@ dialog::backdrop {
   background: #0a090bd9;
   backdrop-filter: blur(7px);
 }
-html:has(dialog[open]) {
+html:has(dialog:modal) {
   overflow: hidden;
 }
 .close {

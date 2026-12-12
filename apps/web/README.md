@@ -1,6 +1,6 @@
 # Veeria web
 
-The Next.js site pairs a small interactive review with a working browser build of Veeria. Later sections explain the workflow and show desktop captures. The landing page and setup guide are prerendered. No model tokens, backend, or desktop signing credentials are needed.
+The Next.js site opens a working browser build of Veeria directly in the hero. Later sections explain the workflow and show desktop captures. The landing page and setup guide are prerendered. No model tokens, backend, or desktop signing credentials are needed.
 
 ## Run locally
 
@@ -25,19 +25,19 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 ## Try the page
 
 - Drag the sun to the opposite horizon. The navigation toggle shares the same preference. Reduced motion removes the travel animation.
-- **Try the review** opens the guided example on the page. Inspect the reason for a session change, accept or skip it, confirm the routine helper and finish. This is a small illustration of the review workflow.
+- **Try the IDE** takes you to Taskly. Use the expand button to keep working in the same session at full size. On narrow screens the Files, Editor and Lumi buttons move between panes.
 - The desktop gallery near the bottom uses captures in `public/tour`. Select a scene or click the image to inspect it.
-- Select **Open the full IDE sample** to open the actual Veeria browser UI on the Taskly login project. Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
+- Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
 - Try a different risk level, follow the sign-in map, show a Coach hint, then open **Walk through Taskly**. The walkthrough follows a separate sample request that loads a task list.
 - Tap Lumi throughout the page. Fish with Lumi at the lake, switch the sky at the campfire, roll the yarn in Coach or wake the sleeping cat after the walkthrough.
 
 ## How the demo ships
 
-`tooling/desktop-demo.mjs` builds the sibling desktop Vite project into ignored `public/taskly` using a dedicated asset base and demo mode. Only the output receives `tooling/launch.js`. It starts one of two fixed scenarios using the browser demo store and refuses native and non-demo projects. No desktop source is modified. The larger editor assets and Monaco workers load only when visitors open the sample. Closing the dialog unloads it. Demo preferences and walkthrough history can persist in browser storage.
+`tooling/desktop-demo.mjs` builds the sibling desktop Vite project into ignored `public/taskly` using a dedicated asset base and demo mode. Only the output receives `tooling/launch.js`. It starts one of two fixed scenarios using the browser demo store and refuses native and non-demo projects. No desktop source is modified. The hero starts loading the editor after hydration. Only the current demo stage is sent to the page. Expanding the hero preserves its iframe. The separate walkthrough and Coach dialogs load on demand. Demo preferences and walkthrough history can persist in browser storage.
 
 The sign-in map and Coach card use HTML controls. When updating the desktop captures, verify the zoom targets in `components/tour.tsx`. The 16-pixel desktop icon is separate from the landing page artwork.
 
-From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The two pools sit on the section boundaries in the valley grid. Only the vertical falls and cliff stretch when content changes height. Keep the spillway and shoreline coordinates in `styles/valley.css` aligned with the illustrated pools in `tooling/valley.mjs`. The local fonts include their licenses.
+From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The waterfall ends at the lake just after the free AI guide. The same command renders the slate wall, crystal ledge and cave arches in `tooling/cave.mjs`. Toggle the hanging lanterns and the crystal seam with a click or the keyboard. The local fonts include their licenses.
 
 ## Hosting
 

@@ -26,19 +26,13 @@ nav a {
 html {
   position: relative;
 }
-.sample-view {
-  z-index: 2;
-}
-.sample-foot {
-  padding-left: clamp(0px, calc(15vw - (100vw - 100%) / 2), 130px);
-}
-
 .valley {
   position: relative;
   display: grid;
   grid-template-columns: 100%;
   --unit: min(0.089vw, 1.36px);
-  --spring: -245px;
+  --spring: -175px;
+  --cliff-top: -540px;
   --lake-height: clamp(335px, 34.375vw, 800px);
 }
 .valley #free-ai {
@@ -46,18 +40,13 @@ html {
   padding-top: max(62px, calc(72 * var(--unit)));
 }
 .valley .basin {
-  grid-area: 3/1;
+  grid-area: 2/1;
 }
 .valley .wrap {
   position: relative;
   width: min(78%, 1110px);
   margin-right: max(5%, (100% - 1190px)/2);
   padding-block: clamp(58px, 6vw, 100px);
-}
-.valley .risk {
-  grid-area: 2/1;
-  padding-bottom: 24px;
-  padding-top: max(66px, calc(84 * var(--unit)));
 }
 .routes small {
   display: block;
@@ -69,12 +58,9 @@ html {
 .routes details[open] summary {
   color: var(--accent);
 }
-/* The first two landings sit on section boundaries. The last one is
-   pinned to the lake, independent of the length of either article. */
 .falls {
-  grid-area: 1/1/4/2;
-  display: grid;
-  grid-template-rows: subgrid;
+  grid-area: 1/1/3/2;
+
   position: relative;
   pointer-events: none;
   z-index: 1;
@@ -87,26 +73,10 @@ html {
   position: absolute;
   left: 0;
   width: var(--rock-width);
-  top: calc(var(--spring) - 42px);
+  top: var(--cliff-top);
   bottom: calc(var(--waterline) + 20 * var(--unit));
   background: url(/art/falls.webp) left top/100% 100% no-repeat;
   mask-image: linear-gradient(transparent, #000 95px);
-}
-.pool {
-  position: absolute;
-  width: 100%;
-  aspect-ratio: 280/170;
-  top: calc(-80 * var(--unit));
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-}
-.upper {
-  grid-row: 1;
-  background-image: url(/art/upper-pool.webp);
-}
-.lower {
-  grid-row: 2;
-  background-image: url(/art/lower-pool.webp);
 }
 .shore {
   position: absolute;
@@ -118,14 +88,9 @@ html {
 .drop {
   position: absolute;
   width: calc(80 * var(--unit));
-  top: calc(40 * var(--unit));
-  bottom: 0;
-}
-.spring {
-  grid-row: 1;
+  bottom: var(--waterline);
   top: var(--spring);
   left: calc(5 * var(--unit));
-  bottom: 100%;
 }
 .spring::before {
   content: "";
@@ -135,15 +100,6 @@ html {
   height: calc(115 * var(--unit));
   bottom: calc(100% - 25 * var(--unit));
   background: url(/art/spring.webp) center/contain no-repeat;
-}
-.middle {
-  grid-row: 1/2;
-  left: calc(25 * var(--unit));
-}
-.mouth {
-  grid-row: 2/4;
-  left: calc(3 * var(--unit));
-  bottom: var(--waterline);
 }
 .torrent {
   display: block;
@@ -354,13 +310,12 @@ html {
   background: #ffeebe;
   box-shadow: 0 0 33px #ffe8b666;
 }
-[data-night] .falls :is(.drop, .pool) {
+[data-night] .falls .drop {
   filter: grayscale(1) sepia(0.34) hue-rotate(157deg) saturate(1.65)
     brightness(0.8);
 }
 [data-night] .falls::before,
-[data-night] :is(.peaks, .camp, .lake, .shore),
-[data-night] .source::after {
+[data-night] :is(.peaks, .camp, .lake, .shore) {
   filter: hue-rotate(192deg) saturate(0.63) brightness(0.68);
 }
 [data-night] .ripples {
@@ -369,17 +324,6 @@ html {
 .source {
   text-align: center;
   position: relative;
-  padding: 64px 0 clamp(148px, 17vw, 320px);
-}
-.source::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  inset: auto 0 0;
-  height: clamp(174px, 25vw, 500px);
-  background:
-    url(/art/low.webp) center bottom/100% 100% no-repeat,
-    url(/art/high.webp) center bottom/100% 95% no-repeat;
 }
 .source .wrap {
   position: relative;
@@ -401,7 +345,7 @@ html {
     margin-right: 4%;
   }
   .valley {
-    --spring: -305px;
+    --cliff-top: -630px;
   }
 }
 @media (max-width: 870px) {
@@ -423,14 +367,13 @@ html {
   }
   .valley {
     --unit: min(0.098vw, 0.65px);
-    --spring: -450px;
+    --cliff-top: -730px;
+    --spring: -100px;
   }
   .falls {
     --rock-width: 12.5vw;
   }
-  .valley .tier-tabs {
-    gap: 3.3vw;
-  }
+
   .valley h2 {
     font-size: clamp(34px, 9vw, 48px);
   }
@@ -546,4 +489,65 @@ html {
   .near-bank {
     transform: none !important;
   }
+}
+
+.mist {
+  position: absolute;
+  inset: auto -90% -1% -70%;
+  height: calc(65 * var(--unit));
+  background: radial-gradient(ellipse at 46% 75%, #fff8d9c7, transparent 65%);
+  animation: swirl 2.7s ease-in-out infinite alternate;
+}
+@keyframes swirl {
+  to {
+    translate: 9% -8%;
+    scale: 1.15 1.4;
+    opacity: 0.6;
+  }
+}
+.vista .reflection {
+  background: url(/art/lake.webp) center/100% 100% no-repeat;
+  mask-image:
+    linear-gradient(transparent 52%, #000 58%, transparent 89%),
+    repeating-linear-gradient(#000 0px 1px, transparent 3px 5px);
+  mask-composite: intersect;
+  animation: shimmer 3s ease-in-out infinite alternate;
+}
+@keyframes shimmer {
+  from {
+    translate: -0.6% 0;
+  }
+  to {
+    translate: 0.8% 0.6%;
+  }
+}
+.vista .currents {
+  inset: 53% 11% 19% 4%;
+  overflow: hidden;
+}
+.currents i {
+  position: absolute;
+  width: 19%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #fff6bf, transparent);
+  animation: skim 5s ease-in-out infinite;
+}
+@keyframes skim {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.1);
+  }
+  50% {
+    opacity: 0.93;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(58%) scaleX(0.5);
+  }
+}
+[data-night] .reflection {
+  filter: hue-rotate(192deg) saturate(0.63) brightness(0.68);
+}
+.basin[data-visible="false"] * {
+  animation-play-state: paused;
 }

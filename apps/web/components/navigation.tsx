@@ -24,7 +24,7 @@ export function Header() {
     >
       <Brand />
       <nav id="navigation" aria-label="Main" onClick={() => set(false)}>
-        <Link href="/#review">Review</Link>
+        <Link href="/#review">Try IDE</Link>
         <Link href="/#free-ai">Free AI</Link>
         <Link href="/#flow">Flow</Link>
         <Link href="/#coach">Coach</Link>

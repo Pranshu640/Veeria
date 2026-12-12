@@ -1,23 +1,6 @@
 import { test, expect } from "@playwright/test";
 test("real captures, close-ups and the desktop gallery", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("iframe")).toHaveCount(0);
-  const sample = page.getByRole("region", {
-    name: "Interactive Veeria review sample",
-  });
-  await expect(sample.locator('img[src^="/tour/"]')).toHaveCount(0);
-  await sample.getByRole("button", { name: "Why pause here?" }).click();
-  await expect(
-    sample.getByText("Review cookie settings", { exact: false }),
-  ).toBeVisible();
-  await sample.getByRole("button", { name: "Accept change" }).click();
-  await sample.getByRole("button", { name: "Go to next decision" }).click();
-  await sample.getByRole("button", { name: "Confirm function" }).click();
-  await sample.getByRole("button", { name: "Finish sample review" }).click();
-  await expect(sample.getByText("Example review complete")).toBeVisible();
-  await sample.getByRole("button", { name: "Restart review" }).click();
-  await expect(sample.getByText("2 decisions left")).toBeVisible();
-
   await expect(page.locator(".camera img")).toHaveAttribute(
     "src",
     "/tour/review.png",
@@ -30,20 +13,21 @@ test("real captures, close-ups and the desktop gallery", async ({ page }) => {
   await page.getByRole("button", { name: "Show full app" }).click();
   await page.getByRole("button", { name: "Enlarge desktop capture" }).click();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("dialog")).toContainText("Review");
+  await expect(page.locator("#zoom")).toContainText("Review");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("#zoom")).toBeHidden();
 });
-test("the desktop sample launches on demand and offers the real plan", async ({
+test("the inline Taskly IDE keeps the real plan when expanded and shows review", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Open the full IDE sample" }).click();
-  const app = page.frameLocator("iframe");
+  const app = page.frameLocator(".hero-app iframe");
   await expect(app.locator(".vx-app")).toBeVisible({ timeout: 15000 });
   await expect(app.getByText("Answer and plan")).toBeVisible({
     timeout: 15000,
   });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole("link", { name: "Try the IDE" }).click();
   const viewport = page.locator(".desktop-scroll:visible");
   const panes = page.getByRole("group", { name: "Jump to an IDE pane" });
   if (await panes.isVisible()) {
@@ -58,8 +42,20 @@ test("the desktop sample launches on demand and offers the real plan", async ({
   }
   await app.getByText("Answer and plan").click();
   await expect(app.getByText("Approve plan")).toBeVisible({ timeout: 15000 });
-  await page.getByRole("button", { name: "Close sample" }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
+  const active = page.locator(".demo-steps [aria-current]");
+  await expect(active).toHaveText("Plan");
+  await page.getByRole("button", { name: "Expand IDE" }).click();
+  await expect(page.locator(".embedded:modal")).toBeVisible();
+  await expect(app.getByText("Approve plan")).toBeVisible();
+  await page.getByRole("button", { name: "Restore inline IDE" }).click();
+  await app.getByText("Approve plan").click();
+  await expect(active).toHaveText("Review");
+  const confirm = app.getByRole("button", { name: /Confirm normalizeEmail/ });
+  await expect(confirm).toBeInViewport({ ratio: 0.9 });
+  await confirm.click();
+  await page.getByRole("button", { name: "Restart sample" }).click();
+  await expect(active).toHaveText("Answer");
+  await expect(app.getByText("Before I plan")).toBeVisible({ timeout: 15000 });
 });
 test("visual story and walkthrough", async ({ page }) => {
   await page.goto("/");
@@ -71,7 +67,7 @@ test("visual story and walkthrough", async ({ page }) => {
   await expect(page.locator(".coach-line")).toContainText("postLogin");
   await page.getByRole("button", { name: "Walk through Taskly" }).click();
   await expect(
-    page.frameLocator("iframe").locator(".vx-tour-note").first(),
+    page.frameLocator("dialog:modal iframe").locator(".vx-tour-note").first(),
   ).toBeVisible({ timeout: 15000 });
 });
 test("sun and navbar share the theme, Lumi reacts, and setup is reachable", async ({
@@ -151,45 +147,35 @@ test("Lumi fishes, the fire changes the sky and the scene respects reduced motio
   );
   if (reduced)
     await expect(page.locator(".near-bank")).toHaveCSS("transform", "none");
-  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.locator("iframe")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
-test("waterfalls still meet their pools and the lake when the guide reflows", async ({
+test("one waterfall feeds the lake above the lanterns and the cave", async ({
   page,
 }) => {
   await page.goto("/");
   await page.evaluate(() => document.fonts.ready);
-  const checkLandings = async () => {
-    const { ends, targets, clearance } = await page
-      .locator(".valley")
-      .evaluate((valley) => {
-        const rect = (selector: string) =>
-          valley.querySelector(selector)!.getBoundingClientRect();
-        const drops = Array.from(valley.querySelectorAll(".torrent"), (el) =>
-          el.getBoundingClientRect(),
-        );
-        const lake = rect(".basin");
-        return {
-          ends: drops.map((drop) => drop.bottom),
-          targets: [rect(".upper"), rect(".lower")]
-            .map((pool) => pool.top + (pool.height * 80) / 170)
-            .concat(lake.top + lake.height * 0.64),
-          clearance: Math.min(
-            rect("#free-ai").left - drops[1].right,
-            rect(".risk").left - drops[2].right,
-          ),
-        };
-      });
-    expect(ends).toHaveLength(3);
-    ends.forEach((end, i) =>
-      expect(Math.abs(end - targets[i])).toBeLessThan(1),
-    );
-    expect(clearance).toBeGreaterThan(0);
-  };
-  await checkLandings();
-  await page.getByText("Start without an API key").click();
-  await checkLandings();
+  await expect(page.locator(".torrent")).toHaveCount(1);
+  const alignment = () =>
+    page.locator(".valley").evaluate((el) => {
+      const stream = el.querySelector(".torrent")!.getBoundingClientRect();
+      const lake = el.querySelector(".basin")!.getBoundingClientRect();
+      return Math.abs(stream.bottom - lake.top - lake.height * 0.64);
+    });
+  expect(await alignment()).toBeLessThan(1);
   await page.getByText("What if a model fills up?").click();
-  await checkLandings();
+  expect(await alignment()).toBeLessThan(1);
+  for (const [name, initial] of [
+    ["Light the cliff lantern", true],
+    ["Illuminate the crystal seam", false],
+    ["Light the cave lantern", true],
+  ] as const) {
+    const control = page.getByRole("button", { name });
+    await expect(control).toHaveAttribute("aria-pressed", String(initial));
+    await control.click();
+    await expect(control).toHaveAttribute("aria-pressed", String(!initial));
+  }
+  await page.getByRole("link", { name: /Back to top/ }).click();
+  await expect(page.locator("h1")).toBeInViewport();
 });

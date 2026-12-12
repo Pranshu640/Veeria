@@ -1,4 +1,5 @@
 // Engraved panorama. Run with Node, librsvg & cwebp to regenerate the landing page artwork.
+import { cave } from "./cave.mjs";
 import { valley } from "./valley.mjs";
 import { execFileSync as run } from "node:child_process";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -327,5 +328,16 @@ const social =
   '</g><path d="M470 438Q760 398 1124 427Q912 417 615 438" fill="none" stroke="#f66128" stroke-width="7" stroke-linecap="round"/></svg>';
 writeFileSync(temp + "/social.svg", social);
 run("rsvg-convert", [temp + "/social.svg", "-o", "app/opengraph-image.png"]);
-valley({ r, n, path, trace, edge, ridge, plate, append: (svg) => (s += svg) });
+const tools = {
+  r,
+  n,
+  path,
+  trace,
+  edge,
+  ridge,
+  plate,
+  append: (svg) => (s += svg),
+};
+valley(tools);
+cave(tools);
 rmSync(temp, { recursive: true });

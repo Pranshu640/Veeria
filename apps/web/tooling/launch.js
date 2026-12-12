@@ -7,6 +7,59 @@ window.addEventListener(
     if (!state || state.core || state.project?.id !== "demo") return;
     const params = new URLSearchParams(location.search);
     const walkthrough = params.get("scene") === "walk";
+    if (params.has("inline") && window.frameElement) {
+      // Wheel events over an unfocused Monaco editor should still scroll
+      // the landing page. Once the visitor clicks in, keep normal IDE controls.
+      window.addEventListener(
+        "wheel",
+        (event) => {
+          if (
+            !document.hasFocus() &&
+            !window.frameElement?.closest("dialog:modal") &&
+            event.target.closest?.(".monaco-editor") &&
+            !event.ctrlKey
+          ) {
+            event.stopPropagation();
+          }
+        },
+        { capture: true, passive: true },
+      );
+      // Let the editor and explorer finish their own scrolling first.
+      const afterLayout = (message) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              window.parent.postMessage(message, location.origin),
+            ),
+          ),
+        );
+      afterLayout("taskly-mounted");
+      let stage, step;
+      store.subscribe((next) => {
+        const current = !next.plan
+          ? "taskly-answer"
+          : ["approved", "in-progress", "done"].includes(next.plan.status)
+            ? "taskly-review"
+            : "taskly-plan";
+        if (current !== stage)
+          window.parent.postMessage(current, location.origin);
+        if (next.currentStepId && next.currentStepId !== step)
+          afterLayout("taskly-step");
+        stage = current;
+        step = next.currentStepId;
+      });
+      const root = window.frameElement.ownerDocument.documentElement;
+      const sync = () =>
+        state.setTheme(root.hasAttribute("data-night") ? "dark" : "light");
+      const observer = new MutationObserver(sync);
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["data-night"],
+      });
+      window.addEventListener("pagehide", () => observer.disconnect(), {
+        once: true,
+      });
+    }
     const unsubscribe = store.subscribe((next) => {
       const ready = walkthrough
         ? next.tour?.walk.stops.length > 0
@@ -15,14 +68,20 @@ window.addEventListener(
       unsubscribe();
       // Let React and Monaco lay out the first actionable view before positioning the iframe.
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => window.parent.postMessage("taskly-ready", location.origin));
+        requestAnimationFrame(() =>
+          window.parent.postMessage("taskly-ready", location.origin),
+        );
       });
     });
-    state.setTheme(params.get("theme") === "dark" ? "dark" : "light");
+    const root = window.frameElement?.ownerDocument.documentElement;
+    const night = root
+      ? root.hasAttribute("data-night")
+      : params.get("theme") === "dark";
+    state.setTheme(night ? "dark" : "light");
     const available = window.frameElement?.parentElement?.clientWidth;
-    if (available && available < state.agentWidth) state.setAgentWidth(available);
-    if (walkthrough)
-      void state.startWalkthrough("GET /tasks");
+    if (available && available < state.agentWidth)
+      state.setAgentWidth(available);
+    if (walkthrough) void state.startWalkthrough("GET /tasks");
     else {
       state.open("src/routes/auth.ts");
       state.send("Add login with email and password");

@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Lumi } from "./lumi";
 import { Icon } from "./icons";
 
 type Scene = "login" | "walk";
@@ -19,6 +20,66 @@ function showPane(viewport: HTMLDivElement | null, pane: Pane) {
   const stops = { Files: 0, Editor: overflow / 2, Lumi: overflow };
   viewport.scrollLeft = stops[pane];
 }
+function demoUrl(scene: Scene) {
+  const theme = document.documentElement.hasAttribute("data-night")
+    ? "dark"
+    : "light";
+  return "/taskly/index.html?scene=" + scene + "&theme=" + theme;
+}
+
+export function HeroDemo() {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const id = requestAnimationFrame(() =>
+      setUrl(demoUrl("login") + "&inline=1"),
+    );
+    return () => cancelAnimationFrame(id);
+  }, []);
+  function toggle() {
+    const el = modal.current;
+    if (!el) return;
+    // Keep the same iframe and its in-memory project while changing modes.
+    el.close();
+    if (expanded) {
+      el.show();
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+    } else el.showModal();
+    setExpanded(!expanded);
+    el.querySelector<HTMLButtonElement>(".resize-demo")?.focus({
+      preventScroll: true,
+    });
+  }
+  return (
+    <div className="product-view hero-app" id="review">
+      <Lumi
+        pose="look"
+        tip="Choose how sign-in should work. I’ll show you the five files we need to change."
+      />
+      <dialog
+        ref={modal}
+        open
+        className="desktop embedded"
+        aria-label="Veeria with Taskly"
+        onCancel={(e) => {
+          e.preventDefault();
+          if (expanded) toggle();
+        }}
+      >
+        {url && (
+          <Workspace
+            scene="login"
+            url={url}
+            close={toggle}
+            expanded={expanded}
+          />
+        )}
+      </dialog>
+    </div>
+  );
+}
+
 export function Desktop({
   scene = "login",
   children,
@@ -34,10 +95,7 @@ export function Desktop({
     if (url) modal.current?.showModal();
   }, [url]);
   function start() {
-    const theme = document.documentElement.hasAttribute("data-night")
-      ? "dark"
-      : "light";
-    setUrl("/taskly/index.html?scene=" + scene + "&theme=" + theme);
+    setUrl(demoUrl(scene));
   }
   return (
     <>
@@ -66,25 +124,34 @@ function Workspace({
   scene,
   url,
   close,
+  expanded,
 }: {
   scene: Scene;
   url: string;
   close: () => void;
+  expanded?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const viewportId = useId();
   const [ready, setReady] = useState(false);
   const [timeout, setTimeoutState] = useState(false);
+  const embedded = expanded !== undefined;
+  const [step, setStep] = useState(0);
   const [run, setRun] = useState(0);
   useEffect(() => {
     const id = setTimeout(() => setTimeoutState(true), 18000);
     function receive(e: MessageEvent) {
       if (
-        e.source === frame.current?.contentWindow &&
-        e.origin === location.origin &&
-        e.data === "taskly-ready"
-      ) {
+        e.source !== frame.current?.contentWindow ||
+        e.origin !== location.origin
+      )
+        return;
+      if (e.data === "taskly-answer") setStep(0);
+      if (e.data === "taskly-step") showPane(viewport.current, "Editor");
+      if (e.data === "taskly-plan") setStep(1);
+      if (e.data === "taskly-review") setStep(2);
+      if (e.data === "taskly-ready" || e.data === "taskly-mounted") {
         clearTimeout(id);
         setReady(true);
       }
@@ -96,15 +163,35 @@ function Workspace({
     };
   }, [run]);
   useLayoutEffect(() => {
-    if (ready) showPane(viewport.current, scene === "walk" ? "Editor" : "Lumi");
-  }, [ready, scene]);
+    if (!ready || !viewport.current) return;
+    const el = viewport.current;
+    const position = () =>
+      showPane(el, scene === "walk" || step === 2 ? "Editor" : "Lumi");
+    position();
+    const resize = new ResizeObserver(position);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [ready, scene, step]);
   return (
     <>
       <div className="demo-bar">
-        <strong>{scene === "walk" ? "Explore Taskly" : "Add a login"}</strong>
-        <span>Scripted sample · Use sample data only</span>
+        <strong>
+          {scene === "walk" ? "Explore Taskly" : "Taskly · Add sign-in"}
+        </strong>
+        {embedded ? (
+          <ol className="demo-steps" aria-label="Sign-in demo progress">
+            {["Answer", "Plan", "Review"].map((label, i) => (
+              <li key={label} aria-current={i === step ? "step" : undefined}>
+                {label}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <span>Scripted sample · Use sample data only</span>
+        )}
         <button
           onClick={() => {
+            setStep(0);
             setReady(false);
             setTimeoutState(false);
             setRun((n) => n + 1);
@@ -113,8 +200,18 @@ function Workspace({
         >
           <Icon name="reset" />
         </button>
-        <button onClick={close} aria-label="Close sample">
-          <Icon name="close" />
+        <button
+          className="resize-demo"
+          onClick={close}
+          aria-label={
+            embedded
+              ? expanded
+                ? "Restore inline IDE"
+                : "Expand IDE"
+              : "Close sample"
+          }
+        >
+          <Icon name={expanded === false ? "expand" : "close"} />
         </button>
       </div>
       <div className="demo-panes" role="group" aria-label="Jump to an IDE pane">
@@ -156,7 +253,12 @@ function Workspace({
       <div className="demo-help">
         {scene === "walk"
           ? "Step through the route to see where Taskly loads more data than it needs."
-          : "Lumi will ask two questions. Choose your answers to see the five-file plan."}
+          : [
+              "Choose two answers in Lumi, then select “Answer and plan”.",
+              "Check the five files in Lumi, then approve the plan.",
+              "Review the proposed edits in the editor before applying each step.",
+            ][step]}
+        {embedded && <small>Scripted demo · Use sample data only</small>}
       </div>
     </>
   );

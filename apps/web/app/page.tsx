@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
+import { Cave, Lantern, CrystalSeam } from "@/components/cave";
 import { Campsite, Waterfall } from "@/components/campsite";
 import { Landscape } from "@/components/landscape";
 import { Lumi } from "@/components/lumi";
 import { Flow } from "@/components/flow";
 import { Risk, Explore } from "@/components/story";
 import { Coach } from "@/components/coach";
-import { SampleWindow } from "@/components/sample-window";
+import { HeroDemo } from "@/components/desktop";
 import { Tour } from "@/components/tour";
 import { repo } from "@/lib/repo";
 
@@ -39,14 +40,14 @@ export default function Home() {
           </Link>
           <a href="#review" className="secondary">
             <Icon name="play" />
-            Try the review
+            Try the IDE
           </a>
         </div>
       </div>
-      <section className="hero" aria-label="Try Veeria’s review workflow">
+      <section className="hero" aria-label="Try the Taskly sign-in demo">
         <div className="stage">
           <Landscape />
-          <SampleWindow />
+          <HeroDemo />
         </div>
       </section>
       <div className="valley">
@@ -97,111 +98,117 @@ export default function Home() {
             </small>
           </div>
         </section>
-        <Risk />
         <Campsite />
       </div>
-      <Flow />
-      <Coach />
-      <Explore />
-      <section className="capture-section" id="desktop-tour">
-        <div className="wrap capture-intro">
-          <h2>
-            Inside the <em>desktop app.</em>
-          </h2>
-          <p>See where the plan, inline review and Flow appear in Veeria.</p>
-        </div>
-        <Tour />
-      </section>
-      <section id="faq" className="wrap split">
-        <div className="copy">
-          <div className="eyebrow">Before you build</div>
-          <h2>
-            Good to <em>know.</em>
-          </h2>
-          <Link className="primary" href="/get-started">
-            Get started ↗
-          </Link>
-        </div>
-        <div className="questions">
-          <Lumi
-            pose="peek"
-            tip="Try the sample before opening your own project. I’ve already set it up for you."
-          />
-          <details open>
-            <summary>Can I keep using my coding agent?</summary>
-            <p>
-              Connect a signed-in CLI such as Codex, Claude Code or Gemini. You
-              can also add a provider key or try a free model through OpenCode.
-              Provider limits and fees apply.{" "}
-              <Link href="/get-started#providers">See setup options ↗</Link>
-            </p>
-          </details>
-          <details>
-            <summary>Do I review every line?</summary>
-            <p>
-              It depends on risk. Veeria can apply mechanical edits
-              automatically and group routine changes by function. Higher-risk
-              edits get a closer review in smaller groups of lines.
-            </p>
-          </details>
-          <details>
-            <summary>Which languages work best?</summary>
-            <p>
-              TypeScript, JavaScript and Python have the strongest support.
-              Parsing, call graphs and project checks vary across languages.
-            </p>
-          </details>
-          <details>
-            <summary>What happens to my code?</summary>
-            <p>
-              Veeria keeps project history locally. Model requests can send code
-              and context to external providers, including fallback models.
-              Start with a disposable repository without sensitive files.
-            </p>
-          </details>
-          <details>
-            <summary>Does this demo use an AI model?</summary>
-            <p>
-              The guided review uses an example with three kinds of edits. Open
-              the full IDE sample to try the desktop interface with Taskly and
-              scripted replies. Connecting an agent or opening your own project
-              requires the installed app.
-            </p>
-          </details>
-          <details>
-            <summary>Where can I get the app?</summary>
-            <p>
-              See <a href={repo + "/releases"}>GitHub Releases ↗</a> for
-              available packages or follow the{" "}
-              <Link href="/get-started">macOS source build guide</Link>.
-            </p>
-          </details>
-        </div>
-      </section>
-      <section className="source">
-        <div className="wrap">
-          <div className="eyebrow">Open source</div>
-          <h2>
-            See how <em>Veeria works.</em>
-          </h2>
-          <p>
-            Trace a model switch, read the rules behind a review or change them
-            for your own workflow. Veeria’s Rust engine is MIT-licensed.
-          </p>
-          <div className="row actions">
-            <a
-              href={repo + "/tree/main/crates/veeria-engine"}
-              className="primary"
-            >
-              <Icon name="git" />
-              Explore the engine ↗
-            </a>
-            <Link className="secondary" href="/get-started">
-              Build from source
+      <div className="underground">
+        <Lantern />
+        <Risk />
+        <Flow />
+        <Coach />
+        <CrystalSeam />
+        <Explore />
+        <section className="capture-section" id="desktop-tour">
+          <div className="wrap capture-intro">
+            <h2>
+              Inside the <em>desktop app.</em>
+            </h2>
+            <p>See where the plan, inline review and Flow appear in Veeria.</p>
+          </div>
+          <Tour />
+        </section>
+        <section id="faq" className="wrap split">
+          <div className="copy">
+            <div className="eyebrow">Before you build</div>
+            <h2>
+              Good to <em>know.</em>
+            </h2>
+            <Link className="primary" href="/get-started">
+              Get started ↗
             </Link>
           </div>
-        </div>
-      </section>
+          <div className="questions">
+            <Lumi
+              pose="peek"
+              tip="Try the sample before opening your own project. I’ve already set it up for you."
+            />
+            <details open>
+              <summary>Can I keep using my coding agent?</summary>
+              <p>
+                Connect a signed-in CLI such as Codex, Claude Code or Gemini.
+                You can also add a provider key or try a free model through
+                OpenCode. Provider limits and fees apply.{" "}
+                <Link href="/get-started#providers">See setup options ↗</Link>
+              </p>
+            </details>
+            <details>
+              <summary>Do I review every line?</summary>
+              <p>
+                It depends on risk. Veeria can apply mechanical edits
+                automatically and group routine changes by function. Higher-risk
+                edits get a closer review in smaller groups of lines.
+              </p>
+            </details>
+            <details>
+              <summary>Which languages work best?</summary>
+              <p>
+                TypeScript, JavaScript and Python have the strongest support.
+                Parsing, call graphs and project checks vary across languages.
+              </p>
+            </details>
+            <details>
+              <summary>What happens to my code?</summary>
+              <p>
+                Veeria keeps project history locally. Model requests can send
+                code and context to external providers, including fallback
+                models. Start with a disposable repository without sensitive
+                files.
+              </p>
+            </details>
+            <details>
+              <summary>Does this demo use an AI model?</summary>
+              <p>
+                Taskly runs in Veeria’s desktop interface with scripted replies.
+                You can explore files, approve a plan and review edits without
+                an AI account. Connecting an agent or opening your own project
+                requires the installed app.
+              </p>
+            </details>
+            <details>
+              <summary>Where can I get the app?</summary>
+              <p>
+                See <a href={repo + "/releases"}>GitHub Releases ↗</a> for
+                available packages or follow the{" "}
+                <Link href="/get-started">macOS source build guide</Link>.
+              </p>
+            </details>
+          </div>
+        </section>
+        <section className="source">
+          <div className="wrap">
+            <div className="eyebrow">Open source</div>
+            <h2>
+              See how <em>Veeria works.</em>
+            </h2>
+            <p>
+              Trace a model switch, read the rules behind a review or change
+              them for your own workflow. Veeria’s Rust engine is MIT-licensed.
+            </p>
+            <div className="row actions">
+              <a
+                href={repo + "/tree/main/crates/veeria-engine"}
+                className="primary"
+              >
+                <Icon name="git" />
+                Explore the engine ↗
+              </a>
+              <Link className="secondary" href="/get-started">
+                Build from source
+              </Link>
+            </div>
+          </div>
+        </section>
+        <Cave />
+      </div>
     </main>
   );
 }

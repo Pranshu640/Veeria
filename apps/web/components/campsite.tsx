@@ -11,8 +11,6 @@ import {
 } from "framer-motion";
 import { switchSky } from "@/lib/theme";
 
-// The cliff follows the page grid. Only the curtains stretch between
-// spillways, so the pools stay level when content changes height.
 export function Waterfall() {
   const cliff = useRef<HTMLDivElement>(null);
   const visible = useInView(cliff, { margin: "0px 0px 480px 0px" });
@@ -23,33 +21,30 @@ export function Waterfall() {
       className="falls"
       aria-hidden="true"
     >
-      <div className="pool upper" />
-      <div className="pool lower" />
       <div className="shore" />
-      {["spring", "middle", "mouth"].map((level) => (
-        <div key={level} className={"drop " + level}>
-          <svg
-            className="torrent"
-            viewBox="0 0 80 500"
-            preserveAspectRatio="none"
-          >
-            {[3, 14, 21, 34, 41, 54].map((x, i) => (
-              <path
-                key={x}
-                d={`M${9 + x} 0 Q${13 + (x * 5) / 6} 260 ${(x * 4) / 3} 500`}
-                style={{
-                  animationDelay: -i * 0.23 + "s",
-                  animationDuration: 1.15 + i * 0.12 + "s",
-                }}
-              />
-            ))}
-          </svg>
-          <svg className="splash" viewBox="0 0 184 80">
-            <ellipse cx="92" cy="59" rx="59" ry="8" />
-            <ellipse cx="92" cy="59" rx="59" ry="8" />
-          </svg>
-        </div>
-      ))}
+      <div className="drop spring">
+        <svg
+          className="torrent"
+          viewBox="0 0 80 500"
+          preserveAspectRatio="none"
+        >
+          {[3, 14, 21, 34, 41, 54].map((x, i) => (
+            <path
+              key={x}
+              d={`M${9 + x} 0 Q${13 + (x * 5) / 6} 260 ${(x * 4) / 3} 500`}
+              style={{
+                animationDelay: -i * 0.23 + "s",
+                animationDuration: 1.15 + i * 0.12 + "s",
+              }}
+            />
+          ))}
+        </svg>
+        <svg className="splash" viewBox="0 0 184 80">
+          <ellipse cx="92" cy="59" rx="59" ry="8" />
+          <ellipse cx="92" cy="59" rx="59" ry="8" />
+        </svg>
+        <span className="mist" />
+      </div>
     </div>
   );
 }
@@ -121,6 +116,19 @@ export function Campsite() {
         <div className="afterglow" />
         <motion.div className="peaks" style={{ x: far, y: peaks }} />
         <div className="lake" />
+        <div className="reflection" />
+        <div className="currents">
+          {Array.from({ length: 12 }, (_, i) => (
+            <i
+              key={i}
+              style={{
+                left: ((i * 17) % 70) + "%",
+                top: ((i * 31) % 92) + "%",
+                animationDelay: -i * 0.65 + "s",
+              }}
+            />
+          ))}
+        </div>
         <svg
           className="ripples"
           preserveAspectRatio="none"

@@ -9,6 +9,7 @@ import "@/styles/experience.css";
 import "@/styles/lumi.css";
 import "@/styles/responsive.css";
 import "@/styles/valley.css";
+import "@/styles/cave.css";
 const host =
   process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
 const origin =
