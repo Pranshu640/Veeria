@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import type { SearchResult } from '@veeria/contracts';
@@ -33,7 +33,7 @@ async function searchLocal(query: string, regex: boolean, caseSensitive: boolean
     if (!TEXT_EXT.test(path) || (globRe && !globRe.test(path))) continue;
     let text = useStore.getState().files[path];
     if (text == null && !isDemo) {
-      try { text = (await call('fs_read', { path })) as string; } catch { continue; }
+      try { text = (await call('fs_read', { projectId: projectId(), path })) as string; } catch { continue; }
     }
     if (text == null) continue;
     const lines = text.split('\n');
@@ -117,7 +117,7 @@ export function SearchPanel() {
     if (path === busyFile) throw new Error(`${path.split('/').pop()} is under review. Finish that step first.`);
     const st = useStore.getState();
     let text = st.files[path];
-    if (text == null) text = isDemo ? '' : ((await (await import('../core/bridge')).call('fs_read', { path })) as string);
+    if (text == null) text = isDemo ? '' : ((await (await import('../core/bridge')).call('fs_read', { projectId: projectId(), path })) as string);
     const lines = text.split('\n');
     let n = 0;
     const r = new RegExp(re.source, re.flags);

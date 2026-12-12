@@ -2,6 +2,8 @@
 const COMMANDS: &[&str] = &[
     "project_open",
     "project_settings_update",
+    "agent_start",
+    "check_trust_set",
     "thread_create",
     "thread_send",
     "thread_cancel",

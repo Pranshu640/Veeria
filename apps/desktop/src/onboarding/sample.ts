@@ -1,10 +1,10 @@
 import { useStore } from '../state/store';
 import { usePrefs } from '../state/prefs';
-import { TASKLY_FILES } from '../demo/taskly';
 import { openFolder } from '../state/workspace';
 import { call } from '../core/bridge';
 import type { ProjectSettings } from '@veeria/contracts';
 import { create } from 'zustand';
+import gitignore from '../../sample/taskly/.gitignore?raw';
 
 /** Set by Help > Show onboarding; first runs open it on their own. */
 export const useOnboarding = create<{ open: boolean }>(() => ({ open: false }));
@@ -14,12 +14,26 @@ export function isSample(root?: string | null) {
   return !!root && /[\\/]sample[\\/]taskly$/.test(root);
 }
 
-/** Writes the sample project (once) and opens it. */
+// The sample project lives in apps/desktop/sample/taskly as real files (VEE-081): no
+// dependencies, working tests (`npm test` is `node --test`), a .gitignore and a lockfile, so
+// Git is clean after setup and "Run the tests" works on a machine with only Node installed.
+const RAW = import.meta.glob('../../sample/taskly/**/*', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const PREFIX = '../../sample/taskly/';
+
+/** The sample's files, by project-relative path. */
+export const SAMPLE_FILES: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(RAW).map(([k, v]) => [k.slice(PREFIX.length), v])),
+  // Globs skip dotfiles.
+  '.gitignore': gitignore,
+};
+
+/** Bumped whenever the sample changes; an older copy on disk is backed up and replaced. */
+export const SAMPLE_VERSION = 2;
+
+/** Writes the sample project (once per version) and opens it. `fresh` resets it, keeping a backup. */
 export async function openSample(fresh = false) {
   const { invoke } = await import('@tauri-apps/api/core');
-  const files = Object.fromEntries(Object.entries(TASKLY_FILES).filter(([, t]) => t !== ''));
-  files['README.md'] ??= '# taskly\n\nA small Express API with a React page, used to try veeria.\n';
-  const root = (await invoke('sample_create', { name: 'taskly', files, fresh })) as string;
+  const root = (await invoke('sample_create', { name: 'taskly', files: SAMPLE_FILES, fresh, version: SAMPLE_VERSION })) as string;
   await openFolder(root);
 }
 

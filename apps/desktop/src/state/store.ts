@@ -37,6 +37,8 @@ export interface CoachState {
   wrong: number;
   revealed: boolean;
   feedback?: CoachFeedback;
+  /** The last version sent for checking, kept so an ungraded check can be retried. */
+  text?: string;
 }
 
 export interface OpenProject {
@@ -52,6 +54,8 @@ export interface State {
   threadId: string | null;
   opening: boolean;
   openError: string | null;
+  /** Why the agent (OpenCode) could not start for this project; the editor works anyway (VEE-082). */
+  agentError: string | null;
   theme: 'light' | 'dark';
   panel: Panel;
   files: Record<string, string>;
@@ -62,6 +66,12 @@ export interface State {
   attachments: Attachment[];
   /** Messages carry the editor's file and selection (VEE-051). The composer chip turns it off for one message. */
   sendEditorContext: boolean;
+  /** The message being typed. Kept here so a send that stops (a failed save) never loses it. */
+  draft: string;
+  /** A send waiting for the person to say what happens to unsaved files (VEE-074). */
+  sendAsk: SendAsk | null;
+  /** A project switch waiting on unsaved files: save, discard or cancel (VEE-074). */
+  leaveAsk: LeaveAsk | null;
   /** Files whose disk text changed while they had unsaved edits: path -> disk text. */
   conflicts: Record<string, string>;
   /** Files that are not text: path -> size in bytes. They open as a short description. */
@@ -163,14 +173,18 @@ export interface State {
   setKey(provider: string, key: string): Promise<void>;
   /** Set the text as it is on disk (read, applied or saved). */
   setDisk(path: string, text: string): void;
-  saveFile(path: string): Promise<void>;
+  /** Saves one file. Refuses a file with an unresolved disk conflict, and one that changed on
+   *  disk since it was read (it becomes a conflict). Never throws: the result says what happened. */
+  saveFile(path: string): Promise<SaveResult>;
   setAgentWidth(w: number): void;
   toggleAgent(): void;
   setPalette(open: boolean, prefix?: string): void;
   setMode(m: ThreadMode): void;
   focusHunk(id: string | null): void;
 
-  send(text: string): void;
+  /** Sends a message. With unsaved files it first asks (sendAsk) unless `save` says what to do;
+   *  files with a disk conflict are never saved. A failed save stops the send and keeps the draft. */
+  send(text: string, opts?: { save?: 'save' | 'skip' }): Promise<SendResult>;
   /** Starts a fresh thread in the open project. */
   newThread(): Promise<void>;
   /** Opens a saved thread and replays it into the feed; sending continues it. */
@@ -209,7 +223,7 @@ export interface State {
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
   coachReveal(): void;
-  coachSubmit(text: string): void;
+  coachSubmit(text: string, applyUngraded?: boolean): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
 }
@@ -258,6 +272,27 @@ export function isDirty(s: Pick<State, 'files' | 'saved'>, p: string) {
   return s.files[p] != null && s.saved[p] != null && s.files[p] !== s.saved[p];
 }
 
+/** Every file with unsaved edits, open in a tab or not. */
+export function dirtyPaths(s: Pick<State, 'files' | 'saved'>) {
+  return Object.keys(s.files).filter((p) => isDirty(s, p));
+}
+
+export type SaveResult = { ok: true } | { ok: false; path: string; reason: 'conflict' | 'error' | 'moved'; message: string };
+export type SendResult = 'sent' | 'asked' | 'failed' | 'empty';
+export interface SendAsk { text: string; files: string[]; conflicted: string[]; error?: string; busy?: boolean }
+export interface LeaveAsk { target: string; files: string[]; error?: string; busy?: boolean }
+
+/** The open project's id, for file calls (every fs_* call names its project, VEE-074). */
+export function projectId() {
+  return useStore.getState().project?.id ?? '';
+}
+
+const SAVE_PREF = 'veeria.saveBeforeSend';
+/** "always": sending saves unsaved files without asking (files with a disk conflict still ask). */
+export const saveBeforeSend = () => (typeof localStorage !== 'undefined' && localStorage.getItem(SAVE_PREF) === 'always' ? 'always' : 'ask');
+export const setSaveBeforeSend = (v: 'always' | 'ask') => (v === 'always' ? localStorage.setItem(SAVE_PREF, v) : localStorage.removeItem(SAVE_PREF));
+const baseName = (p: string) => p.split('/').pop() ?? p;
+
 let seq = 0;
 const nid = (p: string) => `${p}${++seq}`;
 
@@ -279,16 +314,23 @@ function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameter
 /** Reads a file into the editor. A file that is not text is noted as binary instead of
  *  showing a read error in the chat. */
 async function readText(path: string) {
+  const pid = useStore.getState().project?.id;
+  if (!pid) return;
+  // A read that finishes after a project switch belongs to the old project: drop it.
+  const moved = () => useStore.getState().project?.id !== pid;
   try {
-    const text = await call('fs_read', { path });
+    const text = await call('fs_read', { projectId: pid, path });
+    if (moved()) return;
     if (typeof text === 'string' && useStore.getState().files[path] == null) useStore.getState().setDisk(path, text);
   } catch (err) {
+    if (moved()) return;
     const root = useStore.getState().project?.rootPath;
     const probe = root
       ? await import('@tauri-apps/api/core')
           .then(({ invoke }) => invoke<{ size: number; binary: boolean }>('file_probe', { path: absPath(root, path) }))
           .catch(() => null)
       : null;
+    if (moved()) return;
     if (probe?.binary) {
       useStore.setState((s) => ({ binary: { ...s.binary, [path]: probe.size } }));
       return;
@@ -312,6 +354,7 @@ export const useStore = create<State>((set, get) => ({
   threadId: isDemo ? 't1' : null,
   opening: false,
   openError: null,
+  agentError: null,
   theme: savedTheme ?? 'light',
   panel: 'files',
   files: isDemo ? { ...TASKLY_FILES } : {},
@@ -320,6 +363,9 @@ export const useStore = create<State>((set, get) => ({
   binary: {},
   attachments: [],
   sendEditorContext: true,
+  draft: '',
+  sendAsk: null,
+  leaveAsk: null,
   tree: isDemo ? [...TASKLY_TREE] : [],
   dirs: [],
   ignored: new Set<string>(),
@@ -370,7 +416,11 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
+      // One reset, so nothing of the last project (drafts, conflicts, the step under review,
+      // attachments, the thread) survives into this one (VEE-074).
+      fsPending = [];
+      clearTimeout(fsTimer);
+      set({ ...freshProject(get().defaultMode), project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
@@ -416,7 +466,7 @@ export const useStore = create<State>((set, get) => ({
     const dirs: string[] = [];
     const walk = async (dir: string, depth: number) => {
       if (depth > 6 || out.length > 3000) return;
-      const entries = ((await call('fs_list', { path: dir })) as { name: string; path: string; dir: boolean }[]) ?? [];
+      const entries = ((await call('fs_list', { projectId: project.id, path: dir })) as { name: string; path: string; dir: boolean }[]) ?? [];
       for (const e of entries) {
         const rel = e.path.startsWith(root + '/') ? e.path.slice(root.length + 1) : e.path;
         if (e.dir) { dirs.push(rel); await walk(e.path, depth + 1); }
@@ -424,13 +474,15 @@ export const useStore = create<State>((set, get) => ({
       }
     };
     await walk(root, 0);
+    if (get().project?.id !== project.id) return;
     set({ tree: out, dirs });
   },
   async loadDir(path) {
     const project = get().project;
     if (!project || !get().core) return;
     const root = project.rootPath.replace(/\/+$/, '');
-    const entries = ((await call('fs_list', { path: `${root}/${path}` })) as { name: string; path: string; dir: boolean }[]) ?? [];
+    const entries = ((await call('fs_list', { projectId: project.id, path: `${root}/${path}` })) as { name: string; path: string; dir: boolean }[]) ?? [];
+    if (get().project?.id !== project.id) return;
     const kids = entries.map((e) => ({ rel: `${path}/${e.name}`, dir: e.dir }));
     set((s) => {
       const ignored = new Set(s.ignored);
@@ -444,22 +496,25 @@ export const useStore = create<State>((set, get) => ({
   },
   async createPath(path, dir) {
     const { core } = get();
-    await call('fs_create', { path, dir });
+    await call('fs_create', { projectId: projectId(), path, dir });
     if (!core && !dir) get().setDisk(path, '');
     set((s) => (dir ? { dirs: [...new Set([...s.dirs, path])].sort() } : { tree: [...new Set([...s.tree, path])].sort() }));
     if (!dir) get().open(path);
   },
   async copyPath(from, to) {
     // Unsaved edits go with the copy, so save them first; the core copies what is on disk.
-    if (isDirty(get(), from)) await get().saveFile(from);
-    await call('fs_copy', { from, to });
+    if (isDirty(get(), from)) {
+      const saved = await get().saveFile(from);
+      if (!saved.ok) throw new Error(saved.message);
+    }
+    await call('fs_copy', { projectId: projectId(), from, to });
     const text = get().files[from] ?? get().saved[from];
     if (text != null) get().setDisk(to, text);
     set((s) => ({ tree: [...new Set([...s.tree, to])].sort() }));
     get().open(to);
   },
   async renamePath(from, to) {
-    await call('fs_rename', { from, to });
+    await call('fs_rename', { projectId: projectId(), from, to });
     const move = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
     const remap = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [move(k), v]));
     set((s) => ({
@@ -476,14 +531,15 @@ export const useStore = create<State>((set, get) => ({
     }));
   },
   async checkDisk(paths) {
-    const { core, tabs, currentStepId, plan } = get();
-    if (!core) return;
+    const { core, tabs, currentStepId, plan, project } = get();
+    if (!core || !project) return;
     const busy = currentStepId ? plan?.steps.find((x) => x.id === currentStepId)?.file : undefined;
     const want = (paths ?? tabs).filter((p) => !isViewTab(p) && p !== busy && get().saved[p] != null);
     for (const p of want) {
       let disk: string;
-      try { disk = (await call('fs_read', { path: p })) as string; } catch { continue; }
+      try { disk = (await call('fs_read', { projectId: project.id, path: p })) as string; } catch { continue; }
       const s = get();
+      if (s.project?.id !== project.id) return;
       if (disk === s.saved[p]) continue;
       if (s.files[p] === s.saved[p]) s.setDisk(p, disk);
       else set({ conflicts: { ...s.conflicts, [p]: disk } });
@@ -499,7 +555,7 @@ export const useStore = create<State>((set, get) => ({
     else set((s) => ({ saved: { ...s.saved, [path]: disk } }));
   },
   async deletePath(path) {
-    await call('fs_delete', { path });
+    await call('fs_delete', { projectId: projectId(), path });
     get().forgetPaths([path]);
   },
   forgetPaths(paths) {
@@ -696,20 +752,40 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ files: { ...s.files, [path]: text }, saved: { ...s.saved, [path]: text } }));
   },
   async saveFile(path) {
+    const pid = get().project?.id;
+    const name = baseName(path);
+    const fail = (reason: 'conflict' | 'error' | 'moved', message: string): SaveResult => ({ ok: false, path, reason, message });
+    const conflict = () => fail('conflict', `${name} changed on disk while you had unsaved edits. Load the disk version or keep yours first.`);
+    if (get().conflicts[path] != null) return conflict();
     if (beforeSave && get().files[path] != null) await beforeSave(path).catch(() => undefined);
+    const moved = () => get().project?.id !== pid;
+    if (moved()) return fail('moved', `${name} belongs to a project that is no longer open.`);
     const { core, files, saved } = get();
     const text = files[path];
-    if (text == null || text === saved[path]) return;
-    if (core) {
-      try {
-        await call('fs_write', { path, text });
-      } catch (err) {
-        const s = get();
-        set({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't save ${path.split('/').pop()}. ${String(err)}`, done: true }], agentOpen: true });
-        return;
+    if (text == null || text === saved[path]) return { ok: true };
+    if (core && pid) {
+      // Never write over an edit made elsewhere since this file was read: compare first,
+      // and turn a difference into a conflict the person resolves (VEE-074).
+      let disk: string | null = null;
+      try { disk = (await call('fs_read', { projectId: pid, path })) as string; } catch { /* gone or unreadable: saving recreates it */ }
+      if (moved()) return fail('moved', `${name} belongs to a project that is no longer open.`);
+      if (get().conflicts[path] != null) return conflict();
+      const base = get().saved[path];
+      if (disk != null && base != null && disk !== base && disk !== text) {
+        set((s) => ({ conflicts: { ...s.conflicts, [path]: disk } }));
+        return conflict();
       }
+      try {
+        await call('fs_write', { projectId: pid, path, text });
+      } catch (err) {
+        const message = `Couldn't save ${name}. ${String(err).replace(/^Error: /, '')}`;
+        if (!moved()) set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: message, done: true }], agentOpen: true }));
+        return fail('error', message);
+      }
+      if (moved()) return { ok: true };
     }
     set((s) => ({ saved: { ...s.saved, [path]: text } }));
+    return { ok: true };
   },
   setAgentWidth(w) {
     set({ agentWidth: Math.max(340, Math.min(640, w)) });
@@ -852,13 +928,39 @@ export const useStore = create<State>((set, get) => ({
       set({ loadingThread: false });
     }
   },
-  send(text) {
+  async send(text, opts = {}) {
     const typed = text.trim();
     const atts = get().attachments;
-    if (!typed && !atts.length) return;
+    if (!typed && !atts.length) return 'empty';
     // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
     const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
-    if (walk) { set({ sendEditorContext: true }); void get().startWalkthrough(walk[1].replace(/[.?]+$/, '')); return; }
+    if (walk) {
+      set((s) => ({ sendEditorContext: true, draft: s.draft === text ? '' : s.draft, sendAsk: null }));
+      void get().startWalkthrough(walk[1].replace(/[.?]+$/, ''));
+      return 'sent';
+    }
+    // veeria reads files from disk. Unsaved files are saved only when the person says so (or
+    // chose "always"), and a file with a disk conflict is never saved by a message (VEE-074).
+    const pid = get().project?.id;
+    const dirty = dirtyPaths(get());
+    const conflicted = dirty.filter((p) => get().conflicts[p] != null);
+    let save = opts.save;
+    if (dirty.length && !save) {
+      if (saveBeforeSend() === 'always' && !conflicted.length) save = 'save';
+      else { set({ sendAsk: { text, files: dirty, conflicted } }); return 'asked'; }
+    }
+    if (save === 'save') {
+      const want = dirty.filter((p) => get().conflicts[p] == null);
+      set((s) => ({ sendAsk: s.sendAsk ? { ...s.sendAsk, busy: true, error: undefined } : null }));
+      const bad = (await Promise.all(want.map((p) => get().saveFile(p)))).filter((r): r is Extract<SaveResult, { ok: false }> => !r.ok);
+      if (get().project?.id !== pid) return 'failed';
+      if (bad.length) {
+        // Nothing is sent: the draft and the attachments stay for another try.
+        const left = dirtyPaths(get());
+        set({ sendAsk: { text, files: left, conflicted: left.filter((p) => get().conflicts[p] != null), error: `Nothing was sent. ${bad.map((b) => b.message).join(' ')}` } });
+        return 'failed';
+      }
+    }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
     const texts = atts.filter((a) => !a.path);
@@ -867,19 +969,18 @@ export const useStore = create<State>((set, get) => ({
     // The editor's file, selection and open tabs go along unless the person switched it off.
     const ed = get().sendEditorContext ? editorContext?.() ?? null : null;
     const chips = [...(ed ? [ed.label] : []), ...atts.map((a) => a.label)];
+    const sent = new Set(atts.map((a) => a.id));
     set((s) => ({
-      attachments: [],
+      attachments: s.attachments.filter((a) => !sent.has(a.id)),
       sendEditorContext: true,
+      sendAsk: null,
+      draft: s.draft === text ? '' : s.draft,
       feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: chips.length ? chips : undefined }],
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t0) } : s.thread,
     }));
     const threadId = get().threadId;
-    // veeria reads files from disk, so unsaved edits are saved before it starts.
-    const { files, saved } = get();
-    const dirty = Object.keys(files).filter((p) => saved[p] != null && files[p] !== saved[p]);
-    void Promise.all(dirty.map((p) => get().saveFile(p))).then(() => {
-      if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: ed?.context ?? null, ...(paths.length ? { files: paths } : {}) });
-    });
+    if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: ed?.context ?? null, ...(paths.length ? { files: paths } : {}) });
+    return 'sent';
   },
   answerQuestions(setId, answers) {
     const mark = (patch: Partial<Extract<FeedItem, { kind: 'questions' }>>) =>
@@ -954,11 +1055,11 @@ export const useStore = create<State>((set, get) => ({
     if (!c || c.revealed) return;
     set({ coach: { ...c, revealed: true } });
   },
-  coachSubmit(text) {
+  coachSubmit(text, applyUngraded) {
     const c = get().coach;
     if (!c) return;
-    set({ coach: { ...c, index: c.hints.length } });
-    void safeCall('coach_submit', { stepId: c.stepId, text });
+    set({ coach: { ...c, index: c.hints.length, text, feedback: undefined } });
+    void safeCall('coach_submit', { stepId: c.stepId, text, applyUngraded: applyUngraded ?? null });
   },
   coachHandoff() {
     const c = get().coach;
@@ -1001,6 +1102,21 @@ const MOOD_OF: Record<ThreadStatus, { mood: LumiMood; line: string }> = {
 
 /** Thread state that a new or loaded thread starts from. */
 const FRESH_THREAD = { tour: null, feed: [] as FeedItem[], plan: null, graph: null, hunks: {}, stepBefore: {}, currentStepId: null, focusedHunk: null, cardCmd: null, asks: {}, coach: null, attachments: [] };
+
+/** Everything that belongs to one open project, as it is before anything is opened in it. */
+function freshProject(mode: ThreadMode): Partial<State> {
+  return {
+    ...FRESH_THREAD,
+    files: {}, saved: {}, conflicts: {}, binary: {},
+    attachments: [], sendEditorContext: true, draft: '', sendAsk: null, leaveAsk: null,
+    tree: [], dirs: [], ignored: new Set<string>(), treeTruncated: false,
+    tabs: [], active: null, preview: null, pinned: [], closed: [],
+    groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0,
+    revealLine: null, quizzing: null,
+    threadId: null, threadOrigin: 'new',
+    thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode },
+  };
+}
 
 let fsPending: string[] = [];
 let fsTimer: ReturnType<typeof setTimeout> | undefined;

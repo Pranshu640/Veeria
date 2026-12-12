@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>taskly</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 420px; margin: 48px auto; padding: 0 16px; }
+    form { display: flex; gap: 8px; margin-bottom: 16px; }
+    input { flex: 1; padding: 6px 8px; }
+    .done { text-decoration: line-through; color: #888; }
+  </style>
+</head>
+<body>
+  <h1>taskly</h1>
+  <form id="auth">
+    <input name="email" type="email" placeholder="Email" required />
+    <input name="password" type="password" placeholder="Password" required />
+    <button>Sign up</button>
+  </form>
+  <form id="add" hidden>
+    <input name="title" placeholder="What needs doing?" required />
+    <button>Add</button>
+  </form>
+  <ul id="list"></ul>
+  <script type="module">
+    const api = async (method, path, body) => {
+      const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      return res.json();
+    };
+    const list = document.getElementById('list');
+    async function load() {
+      list.replaceChildren(...(await api('GET', '/tasks?limit=20')).map((t) => {
+        const li = document.createElement('li');
+        li.textContent = t.title;
+        if (t.done) li.className = 'done';
+        else li.onclick = async () => { await api('POST', `/tasks/${t.id}/done`); load(); };
+        return li;
+      }));
+    }
+    document.getElementById('auth').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      await api('POST', '/auth/register', { email: f.get('email'), password: f.get('password') });
+      e.target.hidden = true;
+      document.getElementById('add').hidden = false;
+      load();
+    };
+    document.getElementById('add').onsubmit = async (e) => {
+      e.preventDefault();
+      await api('POST', '/tasks', { title: new FormData(e.target).get('title') });
+      e.target.reset();
+      load();
+    };
+  </script>
+</body>
+</html>

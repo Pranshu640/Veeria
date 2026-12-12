@@ -100,74 +100,90 @@ fn extend(
     }
 }
 
-/// Why a hunk is mechanical, if a tool can prove it does not change behaviour.
-/// `indent_matters` is true for languages where leading whitespace is syntax (Python).
-pub fn mechanical_reason(
-    h: &RawHunk,
-    before: &str,
-    after: &str,
-    indent_matters: bool,
-) -> Option<&'static str> {
-    let norm = |s: &str| tokens(s, indent_matters);
-    if norm(&h.old_text) == norm(&h.new_text) {
-        return Some("whitespace and formatting only");
+/// Why a hunk is mechanical, if a parser can prove it does not change behaviour.
+///
+/// Conservative by design (audit #3). The hunk is applied on its own to `before`,
+/// both versions are parsed with the file's tree-sitter grammar, and the hunk is
+/// mechanical only when both parse without errors and their syntax trees are
+/// identical: the same node kinds in the same shape, the same token text, and the
+/// exact same text for every literal and comment. So a moved line that changes a
+/// statement boundary (ASI after `return`), a space inside a string or template, a
+/// re-indent in Python, or any reordering (including imports, whose order is a side
+/// effect) is never mechanical. Files without a first-class grammar (YAML, JSON,
+/// Markdown, Rust, unknown extensions...) are never mechanical.
+pub fn mechanical_reason(h: &RawHunk, before: &str, file: &str) -> Option<&'static str> {
+    let language = crate::graph::lang::Lang::from_path(file)?.ts_language()?;
+    let only = apply(
+        before,
+        &[Decided {
+            range: &h.range,
+            old_text: &h.old_text,
+            new_text: &h.new_text,
+            decision: HunkDecision::Accepted,
+            user_text: None,
+        }],
+    );
+    if only == before {
+        return None;
     }
-    // Import reordering (possibly mixed with formatting): the file's import set is
-    // unchanged and the non-import code differs only in whitespace.
-    let imports = |s: &str| -> HashSet<String> {
-        s.lines()
-            .filter(|l| is_import(l))
-            .map(|l| l.trim().to_string())
-            .collect()
-    };
-    let code = |s: &str| -> String {
-        norm(
-            &s.lines()
-                .filter(|l| !is_import(l))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    };
-    let touches_imports = h.old_text.lines().chain(h.new_text.lines()).any(is_import);
-    if touches_imports
-        && code(&h.old_text) == code(&h.new_text)
-        && imports(before) == imports(after)
-    {
-        return Some("import order only");
-    }
-    None
+    let a = syntax_shape(&language, before)?;
+    let b = syntax_shape(&language, &only)?;
+    (a == b).then_some("whitespace and formatting only (parser-checked)")
 }
 
-/// Token stream of code, ignoring whitespace between tokens. With `indent_matters`,
-/// each non-blank line's indentation width is kept as a token.
-fn tokens(s: &str, indent_matters: bool) -> String {
-    use std::sync::OnceLock;
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        regex::Regex::new(r#"[A-Za-z0-9_$]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S"#).unwrap()
-    });
-    let mut out = String::new();
-    for line in s.lines() {
-        if line.trim().is_empty() {
+/// A canonical form of a file's syntax tree, or None when it does not parse cleanly.
+fn syntax_shape(language: &tree_sitter::Language, text: &str) -> Option<Vec<String>> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(language).ok()?;
+    let tree = parser.parse(text, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let mut out = vec![];
+    // Everything the grammar skips between tokens must be plain ASCII whitespace:
+    // a grammar may silently skip characters (such as U+200B) that the language
+    // itself rejects, and those must never pass as formatting.
+    let mut last = 0usize;
+    let gap_ok = |gap: &str| {
+        gap.bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    };
+    let mut stack = vec![(root, false)];
+    while let Some((node, closing)) = stack.pop() {
+        if closing {
+            out.push(")".into());
             continue;
         }
-        if indent_matters {
-            out.push_str(&format!("<{}>", line.len() - line.trim_start().len()));
+        let kind = node.kind();
+        let atomic = node.child_count() == 0
+            || [
+                "string", "template", "regex", "comment", "jsx_text", "heredoc",
+            ]
+            .iter()
+            .any(|k| kind.contains(k));
+        if atomic {
+            // Literals, comments and tokens are compared byte for byte.
+            if !gap_ok(text.get(last..node.start_byte())?) {
+                return None;
+            }
+            last = last.max(node.end_byte());
+            let t = node.utf8_text(text.as_bytes()).ok()?;
+            out.push(format!("{kind}:{t}"));
+            continue;
         }
-        for m in re.find_iter(line) {
-            out.push_str(m.as_str());
-            out.push('\u{1}');
+        out.push(format!("({kind}"));
+        stack.push((node, true));
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        for c in children.into_iter().rev() {
+            stack.push((c, false));
         }
     }
-    out
-}
-
-fn is_import(l: &str) -> bool {
-    let t = l.trim_start();
-    t.starts_with("import ")
-        || t.starts_with("from ") && t.contains(" import ")
-        || t.starts_with("use ") && t.ends_with(';')
-        || t.starts_with("const ") && t.contains("= require(")
+    if !gap_ok(text.get(last..)?) {
+        return None;
+    }
+    Some(out)
 }
 
 /// A hunk decision as needed to rebuild the file.
@@ -334,28 +350,104 @@ mod tests {
         assert_eq!(apply(before, &d), "a\nc\n");
     }
 
+    fn mech(file: &str, before: &str, after: &str) -> Vec<Option<&'static str>> {
+        compute(before, after)
+            .iter()
+            .map(|h| mechanical_reason(h, before, file))
+            .collect()
+    }
+
     #[test]
     fn mechanical_detection() {
-        let before = "import b from 'b'\nimport a from 'a'\nfunction f(){return 1}\n";
-        let after = "import a from 'a'\nimport b from 'b'\nfunction f() {\n  return 1\n}\n";
-        let hs = compute(before, after);
-        let reasons: Vec<_> = hs
-            .iter()
-            .map(|h| mechanical_reason(h, before, after, false))
-            .collect();
-        assert!(reasons.iter().all(|r| r.is_some()), "{hs:#?} {reasons:?}");
-        let real = compute("x = 1\n", "x = 2\n");
-        assert_eq!(
-            mechanical_reason(&real[0], "x = 1\n", "x = 2\n", true),
-            None
+        // Pure formatting in a first-class language is mechanical.
+        let r = mech(
+            "a.ts",
+            "function f(){return 1}\n",
+            "function f() {\n  return 1\n}\n",
         );
+        assert!(!r.is_empty() && r.iter().all(|r| r.is_some()), "{r:?}");
+        let r = mech("a.py", "x = f(1,2)\n", "x = f(1, 2)\n");
+        assert!(r.iter().all(|r| r.is_some()), "{r:?}");
+        // A real change is not.
+        assert_eq!(mech("a.py", "x = 1\n", "x = 2\n"), vec![None]);
         // Python indentation is syntax: re-indenting is not mechanical.
-        let (b, a) = ("if x:\n    y()\nz()\n", "if x:\n    y()\n    z()\n");
-        let hs = compute(b, a);
-        assert_eq!(mechanical_reason(&hs[0], b, a, true), None);
+        let r = mech("a.py", "if x:\n    y()\nz()\n", "if x:\n    y()\n    z()\n");
+        assert!(r.iter().all(|r| r.is_none()), "{r:?}");
         // Strings keep their inner spaces.
-        let (b, a) = ("s = 'a b'\n", "s = 'ab'\n");
-        assert_eq!(mechanical_reason(&compute(b, a)[0], b, a, false), None);
+        assert_eq!(mech("a.py", "s = 'a b'\n", "s = 'ab'\n"), vec![None]);
+        // A proposal that does not parse is never mechanical.
+        let r = mech("a.ts", "f(1)\n", "f(1\n");
+        assert!(r.iter().all(|r| r.is_none()), "{r:?}");
+    }
+
+    /// Negative regression corpus from the product audit (#3): every one of these
+    /// changes behaviour and must reach the person.
+    #[test]
+    fn behaviour_changes_are_never_mechanical() {
+        let cases: &[(&str, &str, &str)] = &[
+            // ASI: a value moved onto the line after `return` makes it return undefined.
+            (
+                "a.js",
+                "function f() {\n  return 42\n}\n",
+                "function f() {\n  return\n  42\n}\n",
+            ),
+            (
+                "a.ts",
+                "function f(): number {\n  return 42;\n}\n",
+                "function f(): number {\n  return\n  42;\n}\n",
+            ),
+            // A second space inside a template string changes the string.
+            (
+                "a.js",
+                "const s = `hello ${name}`\n",
+                "const s = `hello  ${name}`\n",
+            ),
+            ("a.ts", "const s = 'a b'\n", "const s = 'a  b'\n"),
+            // YAML indentation moves a key out of its parent; unknown formats never pass.
+            ("config.yml", "server:\n  port: 80\n", "server:\nport: 80\n"),
+            ("config.yaml", "a:  1\n", "a: 1\n"),
+            ("data.json", "{\"a\":1}\n", "{ \"a\": 1 }\n"),
+            ("notes.md", "a  b\n", "a b\n"),
+            ("Makefile", "all:\n\tcc x.c\n", "all:\n    cc x.c\n"),
+            // Reversing side-effect imports changes startup order.
+            (
+                "main.js",
+                "import './polyfills'\nimport './app'\n",
+                "import './app'\nimport './polyfills'\n",
+            ),
+            (
+                "main.ts",
+                "import a from 'a'\nimport b from 'b'\nrun()\n",
+                "import b from 'b'\nimport a from 'a'\nrun()\n",
+            ),
+            (
+                "main.py",
+                "import setup_env\nimport app\n",
+                "import app\nimport setup_env\n",
+            ),
+            // Python indentation and continuation.
+            (
+                "a.py",
+                "def f():\n    x()\n    y()\n",
+                "def f():\n    x()\ny()\n",
+            ),
+            // JSX text whitespace is visible text.
+            ("a.jsx", "const e = <p>a b</p>\n", "const e = <p>a  b</p>\n"),
+            // Comments are not code, but a changed comment is still a change.
+            ("a.ts", "// keep  this\nf()\n", "// keep this\nf()\n"),
+            // Characters the grammar skips but the language rejects.
+            ("a.py", "x = 1\n", "x\u{200b} = 1\n"),
+            ("a.ts", "const x = 1\n", "const x =\u{a0}1\n"),
+            // Other languages have no grammar yet.
+            ("lib.rs", "fn f(){}\n", "fn f() {}\n"),
+        ];
+        for (file, b, a) in cases {
+            let r = mech(file, b, a);
+            assert!(
+                r.iter().all(|r| r.is_none()),
+                "{file}: {b:?} -> {a:?} was classed mechanical: {r:?}"
+            );
+        }
     }
 
     #[test]

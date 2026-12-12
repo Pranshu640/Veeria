@@ -25,7 +25,7 @@ It is built for professional developers who use agents every day and want to sta
 2. **The agent plans first.** You get a short plan: which files, in what order, and why each step is needed. Each step is tagged by risk. You can edit or approve the plan before a line is written.
 3. **One file at a time.** The agent works through the plan step by step, never touching more than one file per step, so every change stays small enough to understand.
 4. **Review matches the risk.**
-   - **Mechanical** changes (renames, formatting, imports) apply on their own, because a tool can prove them safe.
+   - **Mechanical** changes (formatting only, in JavaScript, TypeScript and Python) apply on their own when the parser proves the code is identical. Anything else, any always-risky path and anything the agent marks risky is always shown to you.
    - **Routine** changes need one confirm per function.
    - **Risky** changes (auth, data, payments, concurrency, public APIs) are reviewed hunk by hunk, inline in the editor, with the agent's reasoning next to each one.
 5. **Checks run after each step.** Type checks and diagnostics run automatically, so problems surface at the step that caused them, not at the end.

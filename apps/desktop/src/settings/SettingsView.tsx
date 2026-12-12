@@ -1,8 +1,10 @@
+import { BUILD_INFO, buildLabel } from '../buildInfo';
+import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
 import { SHORTCUTS_TAB } from '../commands/registry';
 import type { ProjectSettings } from '@veeria/contracts';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { providerName, shortModel, splitFull } from '../models/ModelPicker';
@@ -109,13 +111,13 @@ export function SettingsView() {
                 </Section>
 
                 <Section title="Review" note="How much of each change you look at. Risky code is always shown hunk by hunk.">
-                  <Row label="Apply mechanical changes without asking" hint="Renames, imports and formatting that a tool can prove safe. They still show in the step log." keys="auto apply">
+                  <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript and Python that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
                     <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
                   </Row>
                   <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">
                     <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
                   </Row>
-                  <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk." keys="risky folders">
+                  <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk, even formatting. The strictest rule always wins." keys="risky folders">
                     <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
                   </Row>
                   <Row label="Explanations" hint="How much veeria says on each card." keys="brief detailed depth">
@@ -134,6 +136,7 @@ export function SettingsView() {
                   <Row label="Check command" hint="Runs in the project folder. Leave empty for a syntax check only." keys="test lint">
                     <TextField value={settings.checkCommand ?? ''} placeholder="npm test -- --run" mono onCommit={(v) => void save({ checkCommand: v.trim() || undefined })} />
                   </Row>
+                  <CheckTrustRow />
                 </Section>
               </>
             )}
@@ -159,9 +162,7 @@ export function SettingsView() {
                   <Row label="Project folder" keys="path location">
                     <span className="mono muted vx-set-path">{project.rootPath}</span>
                   </Row>
-                  <Row label="Project settings file" hint="Commit it to share review rules with your team." keys="settings.json">
-                    <button className="btn sm" onClick={() => useStore.getState().open('.veeria/settings.json')}>Open settings.json</button>
-                  </Row>
+                  <SettingsFileRow />
                 </>
               )}
               <Row label="Threads and history" hint="Saved in veeria's own database on this computer." keys="storage database chats sqlite">
@@ -173,8 +174,11 @@ export function SettingsView() {
             </Section>
 
             <Section title="About">
-              <Row label="Version" keys="build">
-                <span className="mono muted">veeria 0.1.0</span>
+              <Row label="Version" hint={`Built ${BUILD_INFO.date}. Include this line when you report a problem.`} keys="build revision commit">
+                <span className="mono muted vx-set-build">
+                  veeria {buildLabel()}
+                  <button className="btn ghost xs" onClick={() => void navigator.clipboard.writeText(`veeria ${buildLabel()}`)}>Copy</button>
+                </span>
               </Row>
               <Row label="Engine" hint="Inference runs through OpenCode (MIT licence). Thank you to its authors." keys="opencode licence credits">
                 <span className="mono muted">OpenCode</span>
@@ -317,5 +321,65 @@ function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; p
         <button className="btn sm" disabled={!draft.trim()} onClick={add}>Add</button>
       </div>
     </div>
+  );
+}
+
+const SETTINGS_FILE = '.veeria/settings.json';
+
+/** Opens .veeria/settings.json, or offers to create it from the review rules in use (VEE-081). */
+function SettingsFileRow() {
+  const settings = useStore((s) => s.settings);
+  const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const openFile = async () => {
+    setError(null);
+    if (!useStore.getState().core) return useStore.getState().open(SETTINGS_FILE);
+    try {
+      await call('fs_read', { projectId: projectId(), path: SETTINGS_FILE });
+      setMissing(false);
+      useStore.getState().open(SETTINGS_FILE);
+    } catch (err) {
+      if (/no such file|not found|os error 2/i.test(String(err))) setMissing(true);
+      else setError(`Couldn't open it: ${String(err)}`);
+    }
+  };
+  const create = async () => {
+    setError(null);
+    // Only the review rules a team shares; models and the check command stay personal.
+    const shared = settings
+      ? { riskyPaths: settings.riskyPaths, reviewEverything: settings.reviewEverything, autoApplyMechanical: settings.autoApplyMechanical, answersRequired: settings.answersRequired }
+      : {};
+    try {
+      await call('fs_create', { projectId: projectId(), path: '.veeria', dir: true }).catch(() => { /* already there */ });
+      await call('fs_write', { projectId: projectId(), path: SETTINGS_FILE, text: `${JSON.stringify(shared, null, 2)}\n` });
+      setMissing(false);
+      useStore.getState().open(SETTINGS_FILE);
+    } catch (err) {
+      setError(`Couldn't create it: ${String(err)}`);
+    }
+  };
+  return (
+    <Row label="Project settings file" hint={missing ? 'This project has no .veeria/settings.json yet. Create one with your current review rules; values in it win over the settings here.' : 'Commit it to share review rules with your team.'} keys="settings.json">
+      <div className="vx-set-file">
+        {missing
+          ? <><button className="btn sm primary" onClick={() => void create()}>Create settings.json</button><button className="btn sm ghost" onClick={() => setMissing(false)}>Cancel</button></>
+          : <button className="btn sm" onClick={() => void openFile()}>Open settings.json</button>}
+        {error && <span className="vx-set-err" role="alert">{error}</span>}
+      </div>
+    </Row>
+  );
+}
+
+/** Where the check command came from and whether it may run (VEE-080). */
+function CheckTrustRow() {
+  const { trust, busy } = useCheckTrust();
+  if (!trust || trust.origin !== 'file') return null;
+  const state = trust.state === 'trusted' ? 'Trusted: runs after each step.' : trust.state === 'declined' ? 'Not trusted: it won’t run.' : 'Not trusted yet: it won’t run until you say so.';
+  return (
+    <Row label="Command from the repository" hint={`${originLabel(trust)} sets ${trust.command}. ${state}`} keys="trust check">
+      {trust.state === 'trusted'
+        ? <button className="btn sm" disabled={busy} onClick={() => void answerCheckTrust(false)}>Stop trusting</button>
+        : <button className="btn sm" disabled={busy} onClick={() => void answerCheckTrust(true)}>Trust and run</button>}
+    </Row>
   );
 }

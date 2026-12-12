@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { monaco, languageOf } from '../editor/monaco';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { usePrefs } from '../state/prefs';
 import { call } from '../core/bridge';
 import { git } from './git';
@@ -20,7 +20,7 @@ export function DiffView({ path }: { path: string }) {
     (async () => {
       const head = await git.headText(path);
       let now = useStore.getState().files[path];
-      if (now == null && core) now = await (call('fs_read', { path }) as Promise<string>).catch(() => '');
+      if (now == null && core) now = await (call('fs_read', { projectId: projectId(), path }) as Promise<string>).catch(() => '');
       if (live) setTexts({ head, now: now ?? '' });
     })().catch((e) => live && setErr(String(e)));
     return () => { live = false; };

@@ -61,6 +61,9 @@ wire_enum! {
     pub enum LogLevel { Info, Warn, Error }
     /// Where a project's effective settings came from, strongest first.
     pub enum SettingsSource { File, Database, Default }
+    /// Whether the person has agreed to let veeria run a project's check command.
+    /// `unknown` means they haven't been asked about this exact command yet.
+    pub enum CheckTrustState { Unknown, Trusted, Declined }
     /// A command the agent asked to run. `pending` waits for the person;
     /// `blocked` is never run (see `blockedReason`).
     pub enum CommandStatus { Pending, Blocked, Rejected, Running, Done, Failed, Cancelled, TimedOut }
@@ -368,6 +371,13 @@ wire! {
         pub step_id: Id,
         pub passed: bool,
         pub notes: Vec<CoachNote>,
+        /// False when veeria could not check behaviour (no model answer, or an
+        /// unreadable one). Ungraded work is never counted as passed unless the
+        /// person explicitly applies it without a check.
+        pub behavior_checked: bool,
+        /// True when the file changed on disk while veeria was checking: nothing
+        /// was written and the person's version is kept.
+        pub stale: bool,
     }
 
     pub struct ProjectSettings {
@@ -703,6 +713,23 @@ wire! {
         /// Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
         /// until the file changes.
         pub file_keys: Vec<String>,
+        /// The project's check command, where it came from and whether it may run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub check_trust: Option<CheckTrust>,
+    }
+
+    /// A project's check command and the person's consent to run it (VEE-080).
+    /// A command from the repository's `.veeria/settings.json` never runs until the
+    /// person trusts this exact command for this project; a changed command asks again.
+    pub struct CheckTrust {
+        /// Exactly what runs after each applied step, through `sh -c`.
+        pub command: String,
+        /// Absolute folder it runs in (the project root).
+        pub cwd: String,
+        /// Where the command came from.
+        pub origin: SettingsSource,
+        pub state: CheckTrustState,
     }
 
     pub struct FsEntry {
@@ -806,6 +833,11 @@ wire! {
         pub settings: ProjectSettings,
         /// True when veeria ran `git init` because the folder was not a repository.
         pub git_initialised: bool,
+        /// Set when the agent (OpenCode) could not start. The project is open anyway:
+        /// the editor, search and source control work, and `agent_start` retries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub agent_error: Option<String>,
     }
 
     pub struct StepProposal {
@@ -1007,6 +1039,10 @@ pub mod calls {
     wire! {
         pub struct ProjectOpen { pub root_path: String }
         pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
+        /// Starts (or restarts) the agent for an open project.
+        pub struct AgentStart { pub project_id: Id }
+        /// Trust (or decline) running this exact check command in this project.
+        pub struct CheckTrustSet { pub project_id: Id, pub command: String, pub trust: bool }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
         pub struct ThreadSend {
             pub thread_id: Id,
@@ -1036,7 +1072,13 @@ pub mod calls {
         pub struct HunkRaise { pub hunk_id: Id }
         pub struct HunkViewed { pub hunk_id: Id }
         pub struct StepApply { pub step_id: Id }
-        pub struct CoachSubmit { pub step_id: Id, pub text: String }
+        pub struct CoachSubmit {
+            pub step_id: Id,
+            pub text: String,
+            /// The person chose to apply their version although veeria could not
+            /// check its behaviour.
+            pub apply_ungraded: Option<bool>,
+        }
         /// Coach mode: let the agent write this step after all (becomes a normal review).
         pub struct CoachHandoff { pub step_id: Id }
         /// Switch one step between review and coach mode.
@@ -1053,13 +1095,14 @@ pub mod calls {
         pub struct QuestionsAnswer { pub set_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct CheckpointRewind { pub step_id: Id }
         pub struct GraphGet { pub scope: GraphScope, pub id: Id }
-        pub struct FsRead { pub path: String }
-        pub struct FsList { pub path: String }
+        /// Every file operation names its project (VEE-074); paths are relative to it or absolute under it.
+        pub struct FsRead { pub project_id: Id, pub path: String }
+        pub struct FsList { pub project_id: Id, pub path: String }
         /// Save the person's own edit between steps (refused while that file has a step in review).
-        pub struct FsWrite { pub path: String, pub text: String }
-        pub struct FsCreate { pub path: String, pub dir: bool }
-        pub struct FsRename { pub from: String, pub to: String }
-        pub struct FsDelete { pub path: String }
+        pub struct FsWrite { pub project_id: Id, pub path: String, pub text: String }
+        pub struct FsCreate { pub project_id: Id, pub path: String, pub dir: bool }
+        pub struct FsRename { pub project_id: Id, pub from: String, pub to: String }
+        pub struct FsDelete { pub project_id: Id, pub path: String }
         pub struct SearchText {
             pub project_id: Id,
             pub query: String,
@@ -1075,12 +1118,12 @@ pub mod calls {
         pub struct UsageSummary { pub days: Option<u32> }
         pub struct SettingsGet { pub project_id: Option<Id> }
         /// Moves to the OS Trash unless `permanent` is true.
-        pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
-        pub struct FsCopy { pub from: String, pub to: String }
+        pub struct FsDeleteArgs { pub project_id: Id, pub path: String, pub permanent: Option<bool> }
+        pub struct FsCopy { pub project_id: Id, pub from: String, pub to: String }
         /// Copies files or folders from anywhere on disk (absolute `paths`) into a project folder
         /// (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
         /// Returns the created paths, relative to the project.
-        pub struct FsImport { pub paths: Vec<String>, pub dir: String }
+        pub struct FsImport { pub project_id: Id, pub paths: Vec<String>, pub dir: String }
         /// The last lines kept in memory (up to 1000), oldest first.
         pub struct LogRecent { pub project_id: Option<Id> }
         /// Builds a tour from a function/route name, a node id or a file path.

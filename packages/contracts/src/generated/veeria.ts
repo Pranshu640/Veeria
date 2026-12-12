@@ -28,6 +28,11 @@ fix: string | null, };
 export type AgentCliState = "ready" | "not-installed" | "signed-out" | "error";
 
 /**
+ * Starts (or restarts) the agent for an open project.
+ */
+export type AgentStart = { projectId: string, };
+
+/**
  * The agent CLIs and whether each is installed and signed in. `refresh`
  * asks them again instead of answering from the last minute's check.
  */
@@ -60,6 +65,36 @@ projectDefaults?: ProjectSettings, };
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
 /**
+ * A project's check command and the person's consent to run it (VEE-080).
+ * A command from the repository's `.veeria/settings.json` never runs until the
+ * person trusts this exact command for this project; a changed command asks again.
+ */
+export type CheckTrust = { 
+/**
+ * Exactly what runs after each applied step, through `sh -c`.
+ */
+command: string, 
+/**
+ * Absolute folder it runs in (the project root).
+ */
+cwd: string, 
+/**
+ * Where the command came from.
+ */
+origin: SettingsSource, state: CheckTrustState, };
+
+/**
+ * Trust (or decline) running this exact check command in this project.
+ */
+export type CheckTrustSet = { projectId: string, command: string, trust: boolean, };
+
+/**
+ * Whether the person has agreed to let veeria run a project's check command.
+ * `unknown` means they haven't been asked about this exact command yet.
+ */
+export type CheckTrustState = "unknown" | "trusted" | "declined";
+
+/**
  * A step that was applied and can be rewound to (History).
  */
 export type CheckpointInfo = { stepId: string, planId: string, order: number, file: string, intent: string, at: number, status: StepStatus, 
@@ -88,7 +123,18 @@ export type ClarifyAnswer = { threadId: string, answers: { [key in string]: stri
 
 export type ClarifyQuestion = { id: string, question: string, suggestions: Array<string>, };
 
-export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, };
+export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, 
+/**
+ * False when veeria could not check behaviour (no model answer, or an
+ * unreadable one). Ungraded work is never counted as passed unless the
+ * person explicitly applies it without a check.
+ */
+behaviorChecked: boolean, 
+/**
+ * True when the file changed on disk while veeria was checking: nothing
+ * was written and the person's version is kept.
+ */
+stale: boolean, };
 
 /**
  * Coach mode: let the agent write this step after all (becomes a normal review).
@@ -114,7 +160,12 @@ ghost: string, symbol: string, };
 
 export type CoachNote = { line: number, text: string, severity: Severity, };
 
-export type CoachSubmit = { stepId: string, text: string, };
+export type CoachSubmit = { stepId: string, text: string, 
+/**
+ * The person chose to apply their version although veeria could not
+ * check its behaviour.
+ */
+applyUngraded: boolean | null, };
 
 /**
  * Python files only for now. Send the whole text on open and on each change.
@@ -229,16 +280,16 @@ score: number, level: OwnLevel,
  */
 at: number, };
 
-export type FsCopy = { from: string, to: string, };
+export type FsCopy = { projectId: string, from: string, to: string, };
 
-export type FsCreate = { path: string, dir: boolean, };
+export type FsCreate = { projectId: string, path: string, dir: boolean, };
 
-export type FsDelete = { path: string, };
+export type FsDelete = { projectId: string, path: string, };
 
 /**
  * Moves to the OS Trash unless `permanent` is true.
  */
-export type FsDeleteArgs = { path: string, permanent: boolean | null, };
+export type FsDeleteArgs = { projectId: string, path: string, permanent: boolean | null, };
 
 export type FsEntry = { name: string, path: string, dir: boolean, };
 
@@ -247,18 +298,21 @@ export type FsEntry = { name: string, path: string, dir: boolean, };
  * (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
  * Returns the created paths, relative to the project.
  */
-export type FsImport = { paths: Array<string>, dir: string, };
+export type FsImport = { projectId: string, paths: Array<string>, dir: string, };
 
-export type FsList = { path: string, };
+export type FsList = { projectId: string, path: string, };
 
-export type FsRead = { path: string, };
+/**
+ * Every file operation names its project (VEE-074); paths are relative to it or absolute under it.
+ */
+export type FsRead = { projectId: string, path: string, };
 
-export type FsRename = { from: string, to: string, };
+export type FsRename = { projectId: string, from: string, to: string, };
 
 /**
  * Save the person's own edit between steps (refused while that file has a step in review).
  */
-export type FsWrite = { path: string, text: string, };
+export type FsWrite = { projectId: string, path: string, text: string, };
 
 export type GraphDelta = { scope: GraphScope, rootId: string, nodes: Array<GraphNode>, edges: Array<GraphEdge>, };
 
@@ -565,7 +619,12 @@ export type ProjectOpened = { project: Project, settings: ProjectSettings,
 /**
  * True when veeria ran `git init` because the folder was not a repository.
  */
-gitInitialised: boolean, };
+gitInitialised: boolean, 
+/**
+ * Set when the agent (OpenCode) could not start. The project is open anyway:
+ * the editor, search and source control work, and `agent_start` retries.
+ */
+agentError?: string, };
 
 export type ProjectOwnership = { projectId: string, 
 /**
@@ -715,7 +774,11 @@ project?: ProjectSettings, projectSource?: SettingsSource,
  * Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
  * until the file changes.
  */
-fileKeys: Array<string>, };
+fileKeys: Array<string>, 
+/**
+ * The project's check command, where it came from and whether it may run.
+ */
+checkTrust?: CheckTrust, };
 
 /**
  * Where a project's effective settings came from, strongest first.

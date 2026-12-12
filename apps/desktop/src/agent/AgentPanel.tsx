@@ -1,3 +1,5 @@
+import { SendAskCard } from '../shell/Unsaved';
+import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
@@ -58,6 +60,7 @@ export function AgentPanel() {
         <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>
         <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
+      <AgentDown />
       {origin === 'history' && <div className="vx-history-banner"><Icon name="history" size={12} /> Opened from history. Send a message to carry on where it left off.</div>}
       <div
         className="vx-feed"
@@ -134,9 +137,11 @@ function EmptyThread() {
   const send = useStore.getState().send;
   const core = useStore((s) => s.core);
   const sample = useStore((s) => isSample(s.project?.rootPath));
-  const ideas = core && !sample
-    ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
-    : ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests'];
+  const ideas = !core
+    ? ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests']
+    : sample
+      ? ['Make sign-ins last 30 days', 'Walk me through GET /tasks', 'Run the tests']
+      : ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
@@ -462,12 +467,21 @@ function StepCard({ stepId }: { stepId: string }) {
             </div>
           ))}
           {coach?.feedback ? (
-            coach.feedback.notes.map((n, i) => (
-              <div key={i} className="vx-unit auto">
-                <Icon name={coach.feedback!.passed ? 'check' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : 'var(--removed)'} />
-                <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
-              </div>
-            ))
+            <>
+              {coach.feedback.notes.map((n, i) => (
+                <div key={i} className="vx-unit auto">
+                  <Icon name={coach.feedback!.passed ? 'check' : n.severity === 'warning' ? 'ring' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
+                  <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
+                </div>
+              ))}
+              {!coach.feedback.passed && !coach.feedback.behaviorChecked && !coach.feedback.stale && coach.text != null
+                && !coach.feedback.notes.some((n) => n.severity === 'error') && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }} data-testid="coach-ungraded">
+                  <button className="btn sm" onClick={() => useStore.getState().coachSubmit(coach.text!)}>Check again</button>
+                  <button className="btn sm ghost" onClick={() => useStore.getState().coachSubmit(coach.text!, true)}>Apply without a check</button>
+                </div>
+              )}
+            </>
           ) : (
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; veeria checks it.</p>
           )}
@@ -517,7 +531,9 @@ function StepCard({ stepId }: { stepId: string }) {
 }
 
 function Composer() {
-  const [text, setText] = useState('');
+  // The draft lives in the store, so a send that stops (unsaved files, a failed save) keeps it.
+  const text = useStore((s) => s.draft);
+  const setText = (draft: string) => useStore.setState({ draft });
   const mode = useStore((s) => s.thread.mode);
   const status = useStore((s) => s.thread.status);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -540,8 +556,7 @@ function Composer() {
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
-    send(text);
-    setText('');
+    void send(text);
   };
   return (
     <div className="vx-composer">
@@ -550,6 +565,7 @@ function Composer() {
           <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
         </div>
       )}
+      <SendAskCard />
       <div className="vx-composer-box">
         {(atts.length > 0 || ctxLabel) && (
           <div className="vx-attach">

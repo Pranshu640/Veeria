@@ -5,6 +5,8 @@ description = "Everything the veeria desktop UI needs: all veeria commands."
 permissions = [
   "allow-project-open",
   "allow-project-settings-update",
+  "allow-agent-start",
+  "allow-check-trust-set",
   "allow-thread-create",
   "allow-thread-send",
   "allow-thread-cancel",

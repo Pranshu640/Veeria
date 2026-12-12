@@ -11,7 +11,7 @@ import type {
   FsCopy, FsImport, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
   WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet,
   CommandAnswer, CommandCancel, CommandsList,
-  HunkRejectWithDependents,
+  HunkRejectWithDependents, AgentStart, CheckTrustSet,
   LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename, LspDocumentSymbols, LspFormat, LspCodeActions, LspCodeActionResolve,
 } from './generated/veeria';
 
@@ -21,6 +21,8 @@ export type Id = string;
 export interface ClientCalls {
   project_open: ProjectOpen;
   project_settings_update: ProjectSettingsUpdate;
+  agent_start: AgentStart;
+  check_trust_set: CheckTrustSet;
   thread_create: ThreadCreate;
   thread_send: ThreadSend;
   thread_cancel: ThreadCancel;
