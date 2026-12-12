@@ -749,3 +749,4 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-trust-facts dd { margin: 0; word-break: break-all; }
 .vx-trust-err { color: var(--removed); font-size: 12.5px; margin: 0; }
 .vx-trust-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.vx-set-build { display: inline-flex; align-items: center; gap: 8px; }

@@ -1,3 +1,4 @@
+import { buildLabel } from '../buildInfo';
 import { COMMANDS, keysOf, onKeysChange, runCommand, isMac, type MenuName } from './registry';
 
 /** "mod+shift+t" as a native accelerator ("CmdOrCtrl+Shift+T"). */
@@ -42,7 +43,7 @@ export async function installMenu() {
     submenus.push(await Submenu.new({
       text: 'veeria',
       items: [
-        await PredefinedMenuItem.new({ item: { About: { name: 'veeria', version: '0.1.0', credits: 'Inference runs through OpenCode (MIT).' } } }),
+        await PredefinedMenuItem.new({ item: { About: { name: 'veeria', version: buildLabel(), credits: 'Inference runs through OpenCode (MIT).' } } }),
         await sep(),
         await MenuItem.new({ id: 'app.settings', text: 'Settings…', accelerator: accel(keysOf(COMMANDS.find((c) => c.id === 'file.settings')!)[0]), action: () => runCommand('file.settings', 'menu') }),
         await sep(),
