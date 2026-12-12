@@ -1,0 +1,367 @@
+.lumi {
+  --cat: 80px;
+  display: block;
+  width: var(--cat);
+  height: calc(var(--cat) * 0.875);
+  position: relative;
+  isolation: isolate;
+  z-index: 3;
+}
+.kitten {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.kitten .cat,
+.kitten .wool {
+  stroke: none;
+  image-rendering: pixelated;
+  display: block;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 0 #ffdbb36b);
+}
+.kitten .cat {
+  position: relative;
+  transform-origin: center bottom;
+  transition: filter 0.25s ease;
+}
+.kitten:is(:hover, :focus-visible) .cat {
+  filter: drop-shadow(0 0 5px #ffb65d88);
+}
+.petted .cat,
+.play.petted .cat {
+  animation: hop 0.65s steps(6);
+}
+.kitten .wool {
+  position: absolute;
+  bottom: 5%;
+  left: -31%;
+  width: 31%;
+  height: auto;
+  transition: transform 0.65s cubic-bezier(0.2, 0.65, 0.3, 1);
+}
+.petted .wool {
+  transform: translateX(-270%) rotate(-470deg);
+}
+.nap:not(.petted) .cat {
+  transform: translateY(2%) scaleY(0.84);
+  transform-origin: bottom;
+}
+.zzz {
+  position: absolute;
+  top: 7%;
+  right: 6%;
+  font:
+    600 14px Mono,
+    monospace;
+  color: var(--accent);
+  animation: drift 3s steps(6) infinite;
+}
+.speech {
+  position: absolute;
+  width: max-content;
+  max-width: min(230px, 68vw);
+  background: var(--ink);
+  color: var(--page);
+  padding: 10px 14px;
+  border-radius: 12px 12px 12px 2px;
+  left: 14%;
+  bottom: calc(100% + 9px);
+  font:
+    500 14px/1.45 Geist,
+    sans-serif;
+  letter-spacing: 0;
+  text-align: left;
+  box-shadow: 0 6px 19px #21190e1c;
+  pointer-events: none;
+}
+.speech:empty {
+  display: none;
+}
+.prints {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: fit-content;
+  pointer-events: none;
+}
+.prints svg {
+  width: 12px;
+  transform: rotate(67deg) translateX(4px);
+  opacity: 0.34;
+}
+.prints svg:nth-child(2n) {
+  transform: rotate(95deg) translateX(-6px);
+}
+.prints svg:first-child {
+  opacity: 0.12;
+}
+.prints svg:nth-child(2) {
+  opacity: 0.19;
+}
+.prints svg:nth-child(3) {
+  opacity: 0.25;
+}
+.prints svg path {
+  fill: var(--accent);
+}
+.lumi .prints {
+  position: absolute;
+  right: 105%;
+  bottom: 15%;
+  transform: rotate(-8deg);
+}
+.lumi:where(.petted) .prints svg {
+  animation: stamp 0.45s steps(4);
+}
+.lumi.look {
+  position: absolute;
+  left: 4%;
+  bottom: calc(100% - 4px);
+  --cat: 72px;
+}
+.look .prints {
+  right: auto;
+  left: 100%;
+  bottom: 12%;
+  transform: scaleX(-1) rotate(4deg);
+}
+.lumi.play,
+.lumi.peek,
+.lumi.walk {
+  margin-left: auto;
+}
+.play .speech,
+.peek .speech,
+.walk .speech {
+  left: auto;
+  right: 20%;
+  border-radius: 12px 12px 2px;
+}
+.play .prints {
+  right: 155%;
+  transform: rotate(6deg);
+}
+.lumi.nap .prints {
+  right: auto;
+  left: 110%;
+  transform: scaleX(-1) rotate(-6deg);
+}
+.lumi.walk .kitten {
+  animation: prowl 9s steps(32) 2 alternate;
+}
+.lumi.walk:hover .kitten,
+.lumi.walk.petted .kitten,
+.lumi.walk:focus-within .kitten {
+  animation: none;
+}
+@keyframes stamp {
+  50% {
+    opacity: 0.85;
+  }
+}
+@keyframes prowl {
+  0%,
+  15% {
+    translate: -48px;
+    scale: -1 1;
+  }
+  75%,
+  100% {
+    translate: 0;
+    scale: -1 1;
+  }
+}
+@keyframes hop {
+  35% {
+    transform: translateY(-9px) rotate(4deg);
+  }
+  70% {
+    transform: translateY(0);
+  }
+  85% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes drift {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    transform: translate(4px, -7px);
+    opacity: 1;
+  }
+}
+@media (max-width: 740px) {
+  .lumi {
+    --cat: 64px;
+  }
+  .lumi.look {
+    --cat: 54px;
+    left: 7%;
+  }
+  .prints {
+    gap: 8px;
+  }
+  .prints svg {
+    width: 10px;
+  }
+  .look .prints {
+    left: 94%;
+  }
+}
+@media (max-width: 430px) {
+  .look .prints {
+    display: none;
+  }
+}
+.kitten .strand {
+  position: absolute;
+  bottom: 2%;
+  right: 92%;
+  width: 100%;
+  height: auto;
+  stroke: #db6138;
+  fill: none;
+  stroke-width: 2.1;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0.85;
+  transition: stroke-dashoffset 0.65s cubic-bezier(0.2, 0.65, 0.3, 1);
+}
+.petted .strand {
+  stroke-dashoffset: 0;
+}
+.lumi .fluff {
+  position: absolute;
+  width: 21px;
+  right: 7%;
+  bottom: 7%;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.look .fluff,
+.nap .fluff {
+  display: none;
+}
+.petted .fluff {
+  animation: shed 1.3s ease-out both;
+}
+@keyframes shed {
+  0% {
+    opacity: 0;
+    transform: translate(-10px, -15px);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(5px, -27px) rotate(110deg);
+  }
+  100% {
+    transform: rotate(300deg);
+    opacity: 0.6;
+  }
+}
+
+/* Each strip has 32 equal frames. */
+.frames {
+  position: absolute;
+  inset: auto 0 -4%;
+  margin: auto;
+  width: 100%;
+  aspect-ratio: 60/58;
+  background: url(/lumi/sit.png) 0 0/3200% 100% no-repeat;
+  animation: flipbook 4s steps(32) infinite;
+}
+.walk .frames,
+.petted .frames {
+  background-image: url(/lumi/hello.png);
+}
+.play .frames {
+  background-image: url(/lumi/pounce.png);
+  scale: -1 1;
+}
+.nap:not(.petted) .frames {
+  background-image: url(/lumi/nap.png);
+  animation-duration: 6s;
+}
+@keyframes flipbook {
+  to {
+    background-position-x: calc(100% * 32 / 31);
+  }
+}
+.play:not(.petted) .wool {
+  animation: bat 4s infinite;
+}
+@keyframes bat {
+  0%,
+  25%,
+  64%,
+  100% {
+    transform: translateX(20%) rotate(30deg);
+  }
+  37% {
+    transform: translateX(-66%) rotate(-75deg);
+  }
+}
+.lumi:where(:not(.petted)) .prints svg {
+  animation: trail 7s steps(4) infinite;
+}
+.lumi .prints svg:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.lumi .prints svg:nth-child(3) {
+  animation-delay: 0.36s;
+}
+.lumi .prints svg:nth-child(4) {
+  animation-delay: 0.54s;
+}
+.lumi .prints svg:nth-child(5) {
+  animation-delay: 0.72s;
+}
+@keyframes trail {
+  0%,
+  22%,
+  100% {
+    opacity: 0;
+  }
+  27% {
+    opacity: 0.62;
+  }
+  44%,
+  90% {
+    opacity: 0.25;
+  }
+}
+@media (max-width: 870px) {
+  .lumi:not(.nap) .speech {
+    font-size: 12px;
+    line-height: 1.3;
+    padding: 7px 10px;
+    bottom: 5px;
+    max-width: min(240px, 59vw);
+    right: 100%;
+  }
+
+  .lumi.play .speech {
+    bottom: 50%;
+  }
+  .coach-example .lumi {
+    margin-top: 6px;
+  }
+}
+
+.lumi.look .speech {
+  left: 106%;
+  right: auto;
+  bottom: 5px;
+}
+:is(.lumi, .falls, .basin)[data-visible="false"] * {
+  animation-play-state: paused;
+}

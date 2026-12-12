@@ -1,0 +1,284 @@
+@media (max-width: 1080px) {
+  .wrap {
+    width: 90%;
+  }
+  .split,
+  #faq {
+    grid-template-columns: 42% 52%;
+  }
+  .coach {
+    grid-template-columns: 49% 45%;
+  }
+  .notebook {
+    gap: 6%;
+  }
+  .path-item p {
+    margin-left: 0;
+  }
+  .map-controls {
+    font-size: 12px;
+  }
+}
+@media (max-width: 870px) {
+  header {
+    height: 74px;
+  }
+  nav {
+    gap: 19px;
+  }
+  .split,
+  #faq,
+  .flow-band .split,
+  .notebook {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .split,
+  #faq,
+  .flow-band .split,
+  .notebook,
+  .explore > .wrap {
+    max-width: 620px;
+  }
+  .split,
+  #faq {
+    padding-block: 66px;
+  }
+  h2,
+  .flow-band h2 {
+    font-size: clamp(44px, 7vw, 60px);
+  }
+  .copy p {
+    max-width: 555px;
+    margin-bottom: 0;
+  }
+  .coach .copy {
+    order: 0;
+  }
+  .choice {
+    margin-top: 22px;
+  }
+  .path-options {
+    margin-top: 28px;
+  }
+  .tier-copy {
+    min-height: 205px;
+  }
+  .coach-example {
+    margin-top: -8px;
+  }
+  .notebook {
+    margin-top: 36px;
+  }
+  .answer {
+    min-height: 216px;
+  }
+  .endnote {
+    margin-top: 0;
+  }
+  .lesson-note {
+    min-height: 0;
+  }
+  .map-side {
+    width: 100%;
+    max-width: 510px;
+    justify-self: center;
+  }
+  .map-controls {
+    font-size: 13px;
+  }
+  .map-controls button {
+    min-height: 40px;
+  }
+  .explore h2,
+  .explore > .wrap > .eyebrow,
+  .lead {
+    text-align: left;
+  }
+}
+@media (max-width: 740px) {
+  #menu {
+    display: grid !important;
+    font-size: 20px;
+  }
+  header .row {
+    gap: 10px;
+  }
+  header {
+    font-size: 13px;
+    height: 66px;
+  }
+  .brand {
+    font-size: 27px;
+  }
+  .brand img {
+    width: 27px;
+  }
+  nav {
+    display: none;
+  }
+  .open nav {
+    display: flex;
+    justify-content: space-around;
+    position: absolute;
+    top: 96%;
+    width: 100%;
+    padding: 18px 10px;
+    gap: 6px;
+    background: var(--paper);
+    border: 1px solid var(--thin);
+    border-radius: 12px;
+    box-shadow: 0 7px 15px #311c091a;
+  }
+  h1 {
+    font-size: clamp(43px, 11.8vw, 72px);
+    line-height: 1.05;
+  }
+  h1 em {
+    display: table;
+    margin: auto;
+    font-size: 1.18em;
+  }
+  .primary,
+  .secondary {
+    font-size: 14px;
+    min-height: 47px;
+    padding: 0 15px;
+    border-radius: 11px;
+    gap: 7px;
+  }
+  .actions {
+    gap: 9px;
+  }
+  .hero {
+    padding-bottom: 44px;
+  }
+  h2,
+  .flow-band h2 {
+    font-size: clamp(38px, 10vw, 54px);
+  }
+  .copy p,
+  .lead,
+  .answer p,
+  .tier-copy p {
+    font-size: 16px;
+  }
+  .eyebrow {
+    font-size: 12px;
+  }
+  .tier-tabs {
+    gap: 20px;
+  }
+  .tier-tabs button {
+    font-size: 15px;
+  }
+  .path-item button {
+    gap: 12px;
+  }
+  .map-controls {
+    font-size: 11px;
+    padding-top: 9px;
+  }
+  .map-controls button {
+    font-size: 14px;
+  }
+  .flow-band .split {
+    gap: 8px;
+  }
+  .tier-copy {
+    min-height: 229px;
+  }
+  .coach-example {
+    margin-top: 0;
+  }
+  .coach-example .lumi {
+    margin-top: -24px;
+  }
+  .coach-example .play .prints {
+    display: none;
+  }
+  .endnote > .prints {
+    transform: translate(-108%, 40px) rotate(6deg);
+  }
+  .answer {
+    min-height: 248px;
+  }
+  #providers button {
+    padding: 7px 12px;
+    font-size: 14px;
+  }
+  summary {
+    font-size: 18px;
+  }
+  footer {
+    font-size: 13px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  footer .brand {
+    font-size: 24px;
+  }
+}
+@media (max-width: 480px) {
+  .intro .primary,
+  .intro .secondary {
+    padding: 0 12px;
+  }
+  .coach-example .lumi {
+    margin-top: 0;
+  }
+  .tier-tabs {
+    gap: 15px;
+  }
+  .tier-tabs button {
+    font-size: 14px;
+  }
+  .tier-copy {
+    min-height: 234px;
+  }
+  .endnote .lumi .prints {
+    display: none;
+  }
+  .endnote > .prints {
+    transform: translate(-105%, 40px);
+  }
+}
+@media (max-width: 380px) {
+  .intro .actions svg,
+  .github span {
+    display: none;
+  }
+  #providers button,
+  .choice button {
+    padding: 6px 8px;
+  }
+  footer .brand img {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.mobile-path {
+  display: none;
+}
+@media (max-width: 870px) {
+  .path-options {
+    display: none;
+  }
+  .mobile-path {
+    display: block;
+    min-height: 5em;
+    margin: 6px 0 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+}

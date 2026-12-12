@@ -1,0 +1,108 @@
+# Builds the Windows and Linux installers and attaches them to a GitHub release.
+# The macOS DMG is signed and notarized on a Mac (`pnpm release:mac`) and uploaded by hand.
+# Publish a release (or pre-release) and this workflow fills in the other two platforms.
+name: release
+
+on:
+  release:
+    types: [published]
+  # Packaging changes are built on their PR too (nothing is uploaded without a tag).
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'apps/desktop/src-tauri/**', 'scripts/fetch-*.mjs']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload to (leave empty to only build)
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    name: bundle (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A manual run with a tag builds that tag, so uploads always match the release.
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Linux packages for Tauri
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev libayatana-appindicator3-dev libssl-dev patchelf build-essential rpm libfuse2
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - run: pnpm install --frozen-lockfile
+
+      # linuxdeploy runs ldd on every ELF file in the AppImage and aborts on musl-only native
+      # modules (msgpackr-extract ships one). glibc systems load the glibc build next to it.
+      - name: Drop musl-only native modules
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          node ../../scripts/fetch-opencode.mjs
+          find src-tauri/resources/opencode-deps -name '*musl*.node' -print -delete
+
+      # Same as `pnpm --filter @veeria/desktop bundle`: pinned OpenCode and native TypeScript, then `tauri build`.
+      - name: Bundle
+        working-directory: apps/desktop
+        run: |
+          node ../../scripts/fetch-opencode.mjs
+          node ../../scripts/fetch-typescript.mjs
+          pnpm tauri build --config src-tauri/tauri.bundle.conf.json --verbose
+        env:
+          # linuxdeploy is itself an AppImage: let it run without FUSE, and skip its strip step,
+          # which fails on binaries built with newer toolchains (the OpenCode sidecar).
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          NO_STRIP: true
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p out
+          b=apps/desktop/src-tauri/target/release/bundle
+          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp "$b"/appimage/*.AppImage "out/veeria-$v-linux-x86_64.AppImage"
+            cp "$b"/deb/*.deb "out/veeria-$v-linux-amd64.deb"
+            cp "$b"/rpm/*.rpm "out/veeria-$v-linux-x86_64.rpm"
+          else
+            cp "$b"/nsis/*-setup.exe "out/veeria-$v-windows-x64-setup.exe"
+            cp "$b"/msi/*.msi "out/veeria-$v-windows-x64.msi"
+          fi
+          cd out
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veeria-${{ runner.os }}
+          path: out/*
+
+      - name: Upload to the release
+        if: env.TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
