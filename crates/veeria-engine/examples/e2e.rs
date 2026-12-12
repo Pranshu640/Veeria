@@ -415,7 +415,7 @@ async fn main() -> anyhow::Result<()> {
             .iter()
             .map(|f| (f.to_string(), std::fs::read_to_string(root.join(f)).ok()))
             .collect();
-        let pv = engine2.checkpoint_preview(&first.step_id).await?;
+        let pv = engine2.checkpoint_preview(&first.step_id, false).await?;
         println!(
             "rewind preview: {:?}",
             pv.files
@@ -432,7 +432,9 @@ async fn main() -> anyhow::Result<()> {
             .checkpoints_list(&thread.id)?
             .iter()
             .any(|c| c.can_undo_rewind));
-        let back = engine2.checkpoint_undo_rewind(&first.step_id).await?;
+        let back = engine2
+            .checkpoint_undo_rewind(&first.step_id, &[], &[])
+            .await?;
         let same = before_files
             .iter()
             .all(|(f, t)| std::fs::read_to_string(root.join(f)).ok() == *t);

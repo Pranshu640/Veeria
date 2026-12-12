@@ -772,6 +772,10 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub restored: Option<String>,
+        /// Undo previews only: the file was edited after the rewind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub changed_since: Option<bool>,
     }
 
     /// What `checkpoint_rewind` would do, without doing it.
@@ -1170,9 +1174,12 @@ pub mod calls {
             pub diagnostics: Option<Vec<LspDiagnostic>>,
         }
         pub struct LspCodeActionResolve { pub project_id: Id, pub path: String, pub resolve: String }
-        pub struct CheckpointPreview { pub step_id: Id }
+        /// With `undo`, previews undoing the latest rewind to this step instead.
+        pub struct CheckpointPreview { pub step_id: Id, pub undo: Option<bool> }
         /// Puts back the files and step states from before the latest rewind to this step.
-        pub struct CheckpointUndoRewind { pub step_id: Id }
+        /// Files edited since the rewind must be listed in `keep` (left as they are)
+        /// or `replace` (backed up, then replaced); otherwise nothing changes.
+        pub struct CheckpointUndoRewind { pub step_id: Id, pub keep: Option<Vec<String>>, pub replace: Option<Vec<String>> }
         /// Either part may be sent alone. `project` needs `projectId`.
         pub struct SettingsUpdate {
             pub project_id: Option<Id>,

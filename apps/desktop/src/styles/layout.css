@@ -651,6 +651,10 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-tl-add { color: var(--added); font-size: 11px; }
 .vx-tl-del { color: var(--removed); font-size: 11px; }
 .vx-tl-warn { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+.vx-tl-filerow { display: flex; align-items: center; gap: 4px; }
+.vx-tl-filerow .vx-tl-file { flex: 1; min-width: 0; }
+.vx-tl-edited { color: var(--removed); font-size: 10.5px; flex: none; }
+.vx-tl-diff { margin: 2px 0 4px; padding: 4px 6px; max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.45; background: var(--bg); border-radius: var(--r-2); white-space: pre; }
 .vx-tl-err { color: var(--removed); font-size: 11.5px; }
 .vx-tl-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 

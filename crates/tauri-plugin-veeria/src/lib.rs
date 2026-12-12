@@ -438,13 +438,32 @@ async fn checkpoints_list(
 }
 
 #[tauri::command]
-async fn checkpoint_preview(engine: State<'_, Engine>, step_id: String) -> Res<RewindPreview> {
-    engine.checkpoint_preview(&step_id).await.map_err(e)
+async fn checkpoint_preview(
+    engine: State<'_, Engine>,
+    step_id: String,
+    undo: Option<bool>,
+) -> Res<RewindPreview> {
+    engine
+        .checkpoint_preview(&step_id, undo.unwrap_or(false))
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
-async fn checkpoint_undo_rewind(engine: State<'_, Engine>, step_id: String) -> Res<Vec<String>> {
-    engine.checkpoint_undo_rewind(&step_id).await.map_err(e)
+async fn checkpoint_undo_rewind(
+    engine: State<'_, Engine>,
+    step_id: String,
+    keep: Option<Vec<String>>,
+    replace: Option<Vec<String>>,
+) -> Res<Vec<String>> {
+    engine
+        .checkpoint_undo_rewind(
+            &step_id,
+            &keep.unwrap_or_default(),
+            &replace.unwrap_or_default(),
+        )
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
