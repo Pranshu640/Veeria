@@ -97,7 +97,8 @@ function installDeps() {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "package.json"), JSON.stringify({ dependencies: { "@opencode-ai/plugin": VERSION } }, null, 2) + "\n")
   const npm = process.platform === "win32" ? "npm.cmd" : "npm"
-  execFileSync(npm, ["install", "--no-audit", "--no-fund", "--omit=dev"], { cwd: dir, stdio: "inherit" })
+  // Node refuses to spawn .cmd files without a shell on Windows (CVE-2024-27980).
+  execFileSync(npm, ["install", "--no-audit", "--no-fund", "--omit=dev"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" })
   console.log(`installed @opencode-ai/plugin@${VERSION} into ${dir}`)
 }
 
