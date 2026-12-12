@@ -156,7 +156,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
 
   // Checkpoints: the text of a step's file before it was applied, and the last rewind per step for undo.
   const appliedAt = new Map<string, number>();
-  const rewinds = new Map<string, { files: Record<string, string>; steps: string[] }>();
+  const rewinds = new Map<string, { files: Record<string, string>; after: Record<string, string | undefined>; steps: string[] }>();
   /** Applied steps from `stepId` on, in plan order: what a rewind to before `stepId` undoes. */
   function rewindScope(stepId: string) {
     const from = plan.steps.find((x) => x.id === stepId);
@@ -430,7 +430,12 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
           stepId: x.id, planId: plan.id, order: x.order, file: x.file, intent: x.intent, at: appliedAt.get(x.id) ?? 0, status: x.status, canUndoRewind: rewinds.has(x.id),
         }));
       case 'checkpoint_preview': {
-        const { stepId } = args as ClientCalls['checkpoint_preview'];
+        const { stepId, undo } = args as ClientCalls['checkpoint_preview'];
+        if (undo) {
+          const rw = rewinds.get(stepId);
+          if (!rw) throw new Error('No rewind to undo');
+          return { stepId, steps: rw.steps, files: Object.entries(rw.files).map(([path, restored]) => ({ path, current: files[path], restored: restored || undefined, changedSince: files[path] !== rw.after[path] })) };
+        }
         const scope = rewindScope(stepId);
         // The earliest step in scope decides what each file goes back to.
         const back: Record<string, string> = {};
@@ -445,19 +450,25 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         for (const x of scope) keep[x.file] ??= files[x.file] ?? '';
         for (const x of [...scope].reverse()) files[x.file] = befores.get(x.id) ?? '';
         scope.forEach((x) => setStep(x, { status: 'planned' }));
-        rewinds.set(stepId, { files: keep, steps: scope.map((x) => x.id) });
+        const after: Record<string, string> = {};
+        for (const f of Object.keys(keep)) after[f] = files[f];
+        rewinds.set(stepId, { files: keep, after, steps: scope.map((x) => x.id) });
         emit({ type: 'plan.updated', plan: structuredClone(plan) });
         return Object.keys(keep);
       }
       case 'checkpoint_undo_rewind': {
-        const { stepId } = args as ClientCalls['checkpoint_undo_rewind'];
+        const a = args as ClientCalls['checkpoint_undo_rewind'];
+        const { stepId } = a, keep = a.keep ?? [], replace = a.replace ?? [];
         const rw = rewinds.get(stepId);
         if (!rw) throw new Error('No rewind to undo');
-        Object.assign(files, rw.files);
+        const open = Object.keys(rw.files).filter((f) => files[f] !== rw.after[f] && !keep.includes(f) && !replace.includes(f));
+        if (open.length) throw new Error(`${open.join(', ')} changed after the rewind. Open Undo rewind again to keep or replace those edits.`);
+        const back = Object.keys(rw.files).filter((f) => !keep.includes(f));
+        for (const f of back) files[f] = rw.files[f];
         plan.steps.filter((x) => rw.steps.includes(x.id)).forEach((x) => setStep(x, { status: 'applied' }));
         rewinds.delete(stepId);
         emit({ type: 'plan.updated', plan: structuredClone(plan) });
-        return Object.keys(rw.files);
+        return back;
       }
       case 'fs_read': {
         const { path } = args as ClientCalls['fs_read'];
