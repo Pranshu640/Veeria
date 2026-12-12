@@ -34,7 +34,8 @@ const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 
 /** `|---|:--:|` and friends: the row under a table's header. */
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const RULE_CELL = /^:?-+:?$/;
+const isTableRule = (line: string) => line.includes('-') && splitRow(line).every((c) => RULE_CELL.test(c));
 
 /**
  * A table row's cells. Pipes inside code spans or escaped as `\|` stay in the cell; the
@@ -51,7 +52,8 @@ export function splitRow(line: string): string[] {
     if (c === '`') {
       let n = 1;
       while (t[i + n] === '`') n++;
-      if (!tick) tick = n; else if (tick === n) tick = 0;
+      // Only a code span that closes on this line hides pipes; a lone backtick is literal.
+      if (!tick) { if (t.indexOf('`'.repeat(n), i + n) >= 0) tick = n; } else if (tick === n) tick = 0;
       cur += t.slice(i, i + n);
       i += n - 1;
       continue;
@@ -69,7 +71,7 @@ export function splitRow(line: string): string[] {
 function tableAt(lines: string[], i: number): boolean {
   const head = lines[i];
   const rule = lines[i + 1];
-  if (!head?.includes('|') || rule === undefined || !rule.includes('-') || !TABLE_RULE.test(rule)) return false;
+  if (!head?.includes('|') || rule === undefined || !rule.includes('|') || !isTableRule(rule)) return false;
   return splitRow(rule).length === splitRow(head).length;
 }
 
@@ -109,7 +111,8 @@ function parseBlocks(src: string): Block[] {
       });
       i += 2;
       const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+      // GFM: rows run until a blank line or another block; a row may have one cell, no pipe.
+      while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !QUOTE.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i])) {
         // GFM: missing cells are empty, extra cells are dropped.
         const cells = splitRow(lines[i++]);
         rows.push(head.map((_, c) => cells[c] ?? ''));

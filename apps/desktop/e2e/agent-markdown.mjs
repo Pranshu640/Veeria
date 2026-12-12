@@ -85,6 +85,13 @@ await page.evaluate(() => {
 });
 const lt = page.locator('.vx-msg-agent .vx-chat-md').last();
 check('table: streaming row shows', (await lt.locator('tbody td').nth(1).innerText()) === 'tw');
+await page.evaluate(() => {
+  const s = window.__store;
+  s.setState({ feed: [...s.getState().feed, { kind: 'agent', id: 'md-table-edge', text: '| A | B |\n|---|---|\n| ` | keep |\nonly-one-cell', done: true }] });
+});
+const et = page.locator('.vx-msg-agent .vx-chat-md').last();
+check('table: lone backtick keeps cells apart', (await et.locator('tbody tr').first().locator('td').nth(1).innerText()) === 'keep');
+check('table: a row with one cell and no pipe', (await et.locator('tbody tr').count()) === 2);
 await tb.screenshot({ path: '/tmp/agent-table.png' }).catch(() => {});
 await page.locator('.vx-msg-agent').nth(-2).screenshot({ path: process.env.SHOT ?? '/tmp/agent-markdown.png' }).catch(() => {});
 check('no page errors', errs.length === 0);

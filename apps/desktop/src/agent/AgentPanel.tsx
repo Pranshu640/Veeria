@@ -242,6 +242,14 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
   const [step, setStep] = useState(0);
   const done = !!answers;
   const n = questions.length;
+  const optsRef = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    // After moving on, keyboard focus goes to the next question's picked option.
+    if (!moved.current) return;
+    moved.current = false;
+    optsRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+  }, [step]);
   if (done) {
     return (
       <div className="card vx-block vx-clarify">
@@ -260,10 +268,29 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
       </div>
     );
   }
+  if (!n) {
+    // No questions came: still let the person send the plan on its way.
+    return (
+      <div className="card vx-block vx-clarify">
+        <div className="vx-block-head"><span className="vx-block-title">Before I plan</span></div>
+        <div className="vx-block-actions">
+          <button className="btn primary sm" onClick={() => useStore.getState().answerClarify(id, {})}>Plan it</button>
+        </div>
+      </div>
+    );
+  }
   const q = questions[Math.min(step, n - 1)];
   const choose = (s: string) => {
     setPick((p) => ({ ...p, [q.id]: s }));
-    if (step < n - 1) setStep(step + 1);
+    if (step < n - 1) { moved.current = true; setStep(step + 1); }
+  };
+  const arrows = (e: React.KeyboardEvent, k: number) => {
+    const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const next = (k + d + q.suggestions.length) % q.suggestions.length;
+    setPick((p) => ({ ...p, [q.id]: q.suggestions[next] }));
+    optsRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
   };
   return (
     <div className="card vx-block vx-clarify">
@@ -280,11 +307,11 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
       </div>
       <div className="vx-q" key={q.id}>
         <div className="vx-q-text">{q.question}</div>
-        <div className="vx-q-opts" role="radiogroup" aria-label={q.question}>
-          {q.suggestions.map((s) => {
+        <div className="vx-q-opts" role="radiogroup" aria-label={q.question} ref={optsRef}>
+          {q.suggestions.map((s, k) => {
             const on = pick[q.id] === s;
             return (
-              <button key={s} role="radio" aria-checked={on} className={`vx-opt ${on ? 'on' : ''}`} onClick={() => choose(s)}>
+              <button key={s} role="radio" aria-checked={on} tabIndex={on ? 0 : -1} className={`vx-opt ${on ? 'on' : ''}`} onClick={() => choose(s)} onKeyDown={(e) => arrows(e, k)}>
                 <span className="vx-opt-mark" aria-hidden="true" />
                 <span>{s}</span>
               </button>
