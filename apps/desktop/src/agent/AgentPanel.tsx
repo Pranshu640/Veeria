@@ -232,38 +232,75 @@ function Tools({ items }: { items: ToolActivity[] }) {
   );
 }
 
+/**
+ * veeria's questions before it plans, one at a time (issue 57): picking an answer moves to
+ * the next question. "Answer and plan" is always there and uses the picks so far (each
+ * question starts on its first suggestion). Once answered, the card lists every answer.
+ */
 function ClarifyCard({ id, questions, answers }: { id: string; questions: ClarifyQuestion[]; answers?: Record<string, string> }) {
   const [pick, setPick] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.id, q.suggestions[0]])));
+  const [step, setStep] = useState(0);
   const done = !!answers;
+  const n = questions.length;
+  if (done) {
+    return (
+      <div className="card vx-block vx-clarify">
+        <div className="vx-block-head">
+          <span className="vx-block-title">Before I plan</span>
+          <span className="muted">{n === 1 ? '1 answer' : `${n} answers`}</span>
+        </div>
+        <dl className="vx-clarify-done">
+          {questions.map((q) => (
+            <div key={q.id}>
+              <dt>{q.question}</dt>
+              <dd>{answers[q.id] || <span className="muted">veeria decides</span>}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    );
+  }
+  const q = questions[Math.min(step, n - 1)];
+  const choose = (s: string) => {
+    setPick((p) => ({ ...p, [q.id]: s }));
+    if (step < n - 1) setStep(step + 1);
+  };
   return (
-    <div className="card vx-block">
+    <div className="card vx-block vx-clarify">
       <div className="vx-block-head">
         <span className="vx-block-title">Before I plan</span>
-        <span className="muted">{questions.length} questions</span>
+        {n > 1 && (
+          <span className="vx-clarify-steps" aria-label={`Question ${step + 1} of ${n}`}>
+            {questions.map((x, k) => (
+              <button key={x.id} className={`vx-clarify-dot ${k === step ? 'on' : ''} ${k < step ? 'seen' : ''}`} onClick={() => setStep(k)} aria-label={`Question ${k + 1}`} />
+            ))}
+            <span className="muted">{step + 1} of {n}</span>
+          </span>
+        )}
       </div>
-      {questions.map((q, i) => (
-        <div key={q.id} className="vx-q">
-          <div className="vx-q-text"><span className="mono muted">{i + 1}</span> {q.question}</div>
-          <div className="vx-q-opts">
-            {q.suggestions.map((s) => {
-              const on = (answers ?? pick)[q.id] === s;
-              return (
-                <button key={s} disabled={done} className={`vx-opt ${on ? 'on' : ''}`} onClick={() => setPick((p) => ({ ...p, [q.id]: s }))}>
-                  {s}
-                </button>
-              );
-            })}
-          </div>
+      <div className="vx-q" key={q.id}>
+        <div className="vx-q-text">{q.question}</div>
+        <div className="vx-q-opts" role="radiogroup" aria-label={q.question}>
+          {q.suggestions.map((s) => {
+            const on = pick[q.id] === s;
+            return (
+              <button key={s} role="radio" aria-checked={on} className={`vx-opt ${on ? 'on' : ''}`} onClick={() => choose(s)}>
+                <span className="vx-opt-mark" aria-hidden="true" />
+                <span>{s}</span>
+              </button>
+            );
+          })}
         </div>
-      ))}
-      {!done && (
-        <div className="vx-block-actions">
-          <button className="btn primary sm" onClick={() => useStore.getState().answerClarify(id, pick)}>
-            Answer and plan <kbd>⌘↵</kbd>
-          </button>
-          <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
-        </div>
-      )}
+      </div>
+      <div className="vx-block-actions">
+        {step > 0 && <button className="btn ghost sm" onClick={() => setStep(step - 1)}>Back</button>}
+        {step < n - 1 && <button className="btn sm" onClick={() => setStep(step + 1)}>Next</button>}
+        <span style={{ flex: 1 }} />
+        <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
+        <button className={`btn sm ${step === n - 1 ? 'primary' : ''}`} onClick={() => useStore.getState().answerClarify(id, pick)}>
+          Answer and plan <kbd>⌘↵</kbd>
+        </button>
+      </div>
     </div>
   );
 }
