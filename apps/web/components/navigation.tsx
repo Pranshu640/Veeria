@@ -30,6 +30,7 @@ export function Header() {
         <Link href="/#coach">Coach</Link>
         <Link href="/#explore">Explore</Link>
         <Link href="/#faq">FAQ</Link>
+        <Link href="/download">Download</Link>
       </nav>
       <div className="row">
         <button
@@ -61,6 +62,7 @@ export function Footer() {
   return (
     <footer className="wrap">
       <Brand />
+      <Link href="/download">Download</Link>
       <Link href="/get-started">Setup</Link>
       <a href={repo}>GitHub ↗</a>
       <a href="#main">Back to top ↑</a>
