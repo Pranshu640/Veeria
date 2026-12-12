@@ -2575,7 +2575,6 @@ impl Engine {
     /// Applies a fully decided step: write, check, checkpoint, tell the agent.
     pub async fn step_apply(&self, step_id: &str) -> Result<()> {
         let (pid, g) = self.gate_for_step(step_id)?;
-        let root = g.lock().unwrap().root.clone();
         {
             let gg = g.lock().unwrap();
             let pending = gg.pending(step_id).map_err(gate_err)?;
@@ -2583,13 +2582,7 @@ impl Engine {
                 bail!("{pending} change(s) still need a decision");
             }
         }
-        let before = checks::snapshot(
-            &root,
-            &format!("before-{step_id}"),
-            &format!("veeria: before {step_id}"),
-        )
-        .await
-        .ok();
+        let before = Some(self.checkpoint_before(&g, step_id).await?);
         let applied = g.lock().unwrap().apply(step_id);
         let text = match applied {
             Ok(t) => t,
@@ -2618,6 +2611,47 @@ impl Engine {
         };
         self.after_write(&pid, &g, step_id, &text, before, None)
             .await
+    }
+
+    /// Snapshots the project before a step writes its file. Without it the step
+    /// could not be rewound, so a failure stops the write (audit #13): the step
+    /// stays decided and the person can apply it again.
+    async fn checkpoint_before(&self, g: &Arc<Mutex<Gate>>, step_id: &str) -> Result<String> {
+        let (root, file) = {
+            let gg = g.lock().unwrap();
+            (gg.root.clone(), gg.step(step_id).map_err(gate_err)?.file)
+        };
+        let name = format!("before-{step_id}");
+        let msg = format!("veeria: before {step_id}");
+        let protect = [file.clone()];
+        let r = match checks::snapshot(&root, &name, &msg, &protect).await {
+            Ok(r) => Ok(r),
+            Err(_) => checks::snapshot(&root, &name, &msg, &protect).await,
+        };
+        r.map_err(|e| {
+            let m = format!("veeria paused before writing {file}: it could not save a checkpoint to rewind to ({e:#}). Nothing was written. Fix the problem, then apply the step again.");
+            let pid = self.gate_for_step(step_id).map(|(p, _)| p).ok();
+            self.checkpoint_warning(pid.as_deref().unwrap_or_default(), g, step_id, m.clone());
+            anyhow!(m)
+        })
+    }
+
+    /// Tells the person (chat and log) that a checkpoint went wrong.
+    fn checkpoint_warning(&self, pid: &str, g: &Arc<Mutex<Gate>>, step_id: &str, message: String) {
+        self.log(
+            Some(pid).filter(|p| !p.is_empty()),
+            LogSource::Engine,
+            LogLevel::Warn,
+            message.clone(),
+        );
+        let thread = g
+            .lock()
+            .unwrap()
+            .plan_of_step(step_id)
+            .map(|p| p.thread_id.clone());
+        if let Ok(thread_id) = thread {
+            self.emit(ServerEvent::AgentError { thread_id, message });
+        }
     }
 
     /// Shared tail of applying a step (agent-written or coach-written).
@@ -2729,20 +2763,38 @@ impl Engine {
         for r in &results {
             self.emit(ServerEvent::CheckResult { result: r.clone() });
         }
-        let after = checks::snapshot(
-            &root,
-            step_id,
-            &format!("veeria: {} ({})", step.intent, step.file),
-        )
-        .await
-        .ok();
-        if let (Some(b), Some(a)) = (before, after) {
+        let msg = format!("veeria: {} ({})", step.intent, step.file);
+        let protect = [step.file.clone()];
+        let after = match checks::snapshot(&root, step_id, &msg, &protect).await {
+            Ok(a) => Ok(a),
+            // One retry: a concurrent git command (an editor, a hook) can hold the lock.
+            Err(_) => checks::snapshot(&root, step_id, &msg, &protect).await,
+        };
+        if let Some(b) = before {
+            let a = match after {
+                Ok(a) => a,
+                Err(e) => {
+                    // Rewinding only needs the before snapshot, so keep the checkpoint.
+                    self.checkpoint_warning(
+                        _pid,
+                        g,
+                        step_id,
+                        format!("Step {} was written, but veeria could not save the snapshot after it ({e:#}). Rewinding to before this step still works.", step.order),
+                    );
+                    b.clone()
+                }
+            };
             if let Err(e) = self
                 .0
                 .store
                 .save_checkpoint(_pid, step_id, &b, &a, now_ms())
             {
-                tracing::warn!("saving checkpoint: {e}");
+                self.checkpoint_warning(
+                    _pid,
+                    g,
+                    step_id,
+                    format!("Step {} was written, but veeria could not record its checkpoint ({e:#}), so it will not appear in History. Its snapshot is kept under refs/veeria/checkpoints/before-{step_id}.", step.order),
+                );
             }
         }
         let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.passed).collect();
@@ -2918,14 +2970,7 @@ impl Engine {
             feedback: fb.clone(),
         });
         if passed {
-            let root = g.lock().unwrap().root.clone();
-            let before_ref = checks::snapshot(
-                &root,
-                &format!("before-{step_id}"),
-                &format!("veeria: before {step_id}"),
-            )
-            .await
-            .ok();
+            let before_ref = Some(self.checkpoint_before(&g, step_id).await?);
             let text = if text.ends_with('\n') {
                 text.to_string()
             } else {
@@ -3066,14 +3111,39 @@ impl Engine {
 
     // ---------------------------------------------------------------- history, graph, files, models
 
-    pub async fn checkpoint_rewind(&self, step_id: &str) -> Result<Vec<String>> {
-        let (_, g) = self.gate_for_step(step_id)?;
-        let before = self
+    /// Where each file of a rewind comes from: the checkpoint before `step_id`,
+    /// then (for a file .gitignore kept out of it) the checkpoint before the first
+    /// later step that wrote the file, which captured it on purpose.
+    fn rewind_sources(
+        &self,
+        plan: &Plan,
+        step_id: &str,
+        files: &[String],
+    ) -> Result<Vec<(String, Vec<String>)>> {
+        let first = self
             .0
             .store
             .checkpoint(step_id)?
             .map(|c| c.0)
             .ok_or_else(|| anyhow!("no checkpoint for {step_id}"))?;
+        let pos = plan.steps.iter().position(|s| s.id == step_id).unwrap_or(0);
+        let mut out = vec![];
+        for f in files {
+            let mut sources = vec![first.clone()];
+            if let Some(s) = plan.steps[pos..].iter().find(|s| &s.file == f) {
+                if let Some((b, _)) = self.0.store.checkpoint(&s.id)? {
+                    if !sources.contains(&b) {
+                        sources.push(b);
+                    }
+                }
+            }
+            out.push((f.clone(), sources));
+        }
+        Ok(out)
+    }
+
+    pub async fn checkpoint_rewind(&self, step_id: &str) -> Result<Vec<String>> {
+        let (pid, g) = self.gate_for_step(step_id)?;
         let (root, plan) = {
             let gg = g.lock().unwrap();
             (
@@ -3081,22 +3151,27 @@ impl Engine {
                 gg.plan_of_step(step_id).map_err(gate_err)?.clone(),
             )
         };
-        // Keep what is on disk now so the rewind can be undone.
         let (scope_files, _) = g.lock().unwrap().rewind_scope(step_id).map_err(gate_err)?;
+        // Every file is checked before anything changes (audit #2).
+        let sources = self.rewind_sources(&plan, step_id, &scope_files)?;
+        let restore = checks::prepare_restore(&root, &sources).await?;
+        // Keep what is on disk now so the rewind can be undone.
         let at = now_ms();
         let snapshot = checks::snapshot(
             &root,
             &format!("rewind-{step_id}-{at}"),
             &format!("veeria: before rewinding to {step_id}"),
+            &scope_files,
         )
         .await?;
-        let (pid, _) = self.gate_for_step(step_id)?;
+        let rewind_id = new_id("rw");
         self.0.store.save_rewind(&crate::store::Rewind {
-            id: new_id("rw"),
+            id: rewind_id.clone(),
             project_id: pid,
             step_id: step_id.into(),
             snapshot_ref: snapshot,
-            files: scope_files,
+            after_ref: None,
+            files: scope_files.clone(),
             plan: plan.clone(),
             at,
         })?;
@@ -3105,7 +3180,19 @@ impl Engine {
             .unwrap()
             .rewind_targets(step_id)
             .map_err(gate_err)?;
-        checks::restore_files(&root, &before, &files).await?;
+        checks::apply_restore(&root, &restore)?;
+        // What the rewind left, so undoing it can tell later edits apart (audit #14).
+        match checks::snapshot(
+            &root,
+            &format!("rewound-{step_id}-{at}"),
+            &format!("veeria: after rewinding to {step_id}"),
+            &scope_files,
+        )
+        .await
+        {
+            Ok(r) => self.0.store.set_rewind_after(&rewind_id, &r)?,
+            Err(e) => tracing::warn!("snapshot after rewind: {e:#}"),
+        }
         g.lock().unwrap().index.refresh();
         let plan = g.lock().unwrap().plan(&plan.id).map_err(gate_err)?.clone();
         self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
@@ -3121,24 +3208,62 @@ impl Engine {
         Ok(files)
     }
 
-    /// What a rewind to `step_id` would change: each file now and after.
-    pub async fn checkpoint_preview(&self, step_id: &str) -> Result<RewindPreview> {
+    /// What a rewind to `step_id` would change: each file now and after. With
+    /// `undo`, what undoing the latest rewind would change instead, flagging files
+    /// edited since that rewind.
+    pub async fn checkpoint_preview(&self, step_id: &str, undo: bool) -> Result<RewindPreview> {
+        if undo {
+            let rw = self
+                .0
+                .store
+                .open_rewind(step_id)?
+                .ok_or_else(|| anyhow!("no rewind to undo for {step_id}"))?;
+            let root = self.gate(&rw.project_id)?.lock().unwrap().root.clone();
+            let changed = self.changed_since_rewind(&root, &rw).await?;
+            let spec: Vec<(String, Vec<String>)> = rw
+                .files
+                .iter()
+                .map(|f| (f.clone(), vec![rw.snapshot_ref.clone()]))
+                .collect();
+            let plan = checks::prepare_restore(&root, &spec).await?;
+            let mut out = vec![];
+            for (f, bytes) in plan.ops {
+                out.push(RewindFile {
+                    current: std::fs::read_to_string(root.join(&f)).ok(),
+                    restored: bytes.map(|b| String::from_utf8_lossy(&b).to_string()),
+                    changed_since: Some(changed.contains(&f)),
+                    path: f,
+                });
+            }
+            return Ok(RewindPreview {
+                step_id: step_id.into(),
+                files: out,
+                steps: rw
+                    .plan
+                    .steps
+                    .iter()
+                    .filter(|s| s.status == StepStatus::Applied)
+                    .map(|s| s.id.clone())
+                    .collect(),
+            });
+        }
         let (_, g) = self.gate_for_step(step_id)?;
-        let before = self
-            .0
-            .store
-            .checkpoint(step_id)?
-            .map(|c| c.0)
-            .ok_or_else(|| anyhow!("no checkpoint for {step_id}"))?;
-        let (root, (files, steps)) = {
+        let (root, plan, (files, steps)) = {
             let gg = g.lock().unwrap();
-            (gg.root.clone(), gg.rewind_scope(step_id).map_err(gate_err)?)
+            (
+                gg.root.clone(),
+                gg.plan_of_step(step_id).map_err(gate_err)?.clone(),
+                gg.rewind_scope(step_id).map_err(gate_err)?,
+            )
         };
+        let sources = self.rewind_sources(&plan, step_id, &files)?;
+        let restore = checks::prepare_restore(&root, &sources).await?;
         let mut out = vec![];
-        for f in files {
+        for (f, bytes) in restore.ops {
             out.push(RewindFile {
                 current: std::fs::read_to_string(root.join(&f)).ok(),
-                restored: checks::file_at(&root, &before, &f).await,
+                restored: bytes.map(|b| String::from_utf8_lossy(&b).to_string()),
+                changed_since: None,
                 path: f,
             });
         }
@@ -3149,9 +3274,28 @@ impl Engine {
         })
     }
 
+    /// Files of a rewind that changed on disk after it (the person or another
+    /// tool kept working). Without a record of what the rewind left (rewinds made
+    /// before VEE-080), every file counts as changed.
+    async fn changed_since_rewind(
+        &self,
+        root: &std::path::Path,
+        rw: &crate::store::Rewind,
+    ) -> Result<Vec<String>> {
+        checks::changed_since(root, rw.after_ref.as_deref(), &rw.files).await
+    }
+
     /// Reverses the latest rewind to `step_id`: files back as they were, steps
-    /// back to applied. Returns the restored files.
-    pub async fn checkpoint_undo_rewind(&self, step_id: &str) -> Result<Vec<String>> {
+    /// back to applied. Files edited since the rewind are never replaced silently
+    /// (audit #14): each must be listed in `keep` (left as it is now) or `replace`
+    /// (backed up under refs/veeria/checkpoints, then replaced). The UI also puts
+    /// files with unsaved edits in one of the two. Returns the restored files.
+    pub async fn checkpoint_undo_rewind(
+        &self,
+        step_id: &str,
+        keep: &[String],
+        replace: &[String],
+    ) -> Result<Vec<String>> {
         let rw = self
             .0
             .store
@@ -3159,7 +3303,46 @@ impl Engine {
             .ok_or_else(|| anyhow!("no rewind to undo for {step_id}"))?;
         let g = self.gate(&rw.project_id)?;
         let root = g.lock().unwrap().root.clone();
-        checks::restore_files(&root, &rw.snapshot_ref, &rw.files).await?;
+        let changed = self.changed_since_rewind(&root, &rw).await?;
+        let open: Vec<&String> = changed
+            .iter()
+            .filter(|f| !keep.contains(f) && !replace.contains(f))
+            .collect();
+        if !open.is_empty() {
+            bail!(
+                "{} changed after the rewind. Open Undo rewind again to keep or replace those edits.",
+                open.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            );
+        }
+        let files: Vec<String> = rw
+            .files
+            .iter()
+            .filter(|f| !keep.contains(f))
+            .cloned()
+            .collect();
+        let spec: Vec<(String, Vec<String>)> = files
+            .iter()
+            .map(|f| (f.clone(), vec![rw.snapshot_ref.clone()]))
+            .collect();
+        let restore = checks::prepare_restore(&root, &spec).await?;
+        let replaced: Vec<String> = changed
+            .iter()
+            .filter(|f| replace.contains(f))
+            .cloned()
+            .collect();
+        let mut backup = None;
+        if !replaced.is_empty() {
+            let name = format!("undo-rewind-{step_id}-{}", now_ms());
+            checks::snapshot(
+                &root,
+                &name,
+                "veeria: edits replaced by undoing a rewind",
+                &replaced,
+            )
+            .await?;
+            backup = Some(name);
+        }
+        checks::apply_restore(&root, &restore)?;
         {
             let mut gg = g.lock().unwrap();
             gg.restore(vec![rw.plan.clone()], vec![]);
@@ -3169,6 +3352,22 @@ impl Engine {
         self.emit(ServerEvent::PlanUpdated {
             plan: rw.plan.clone(),
         });
+        let kept: Vec<&String> = rw.files.iter().filter(|f| keep.contains(f)).collect();
+        let mut note = format!(
+            "The person undid their rewind: {} are back as they were before it, and the plan's steps are applied again. Re-read files before changing them.",
+            files.join(", ")
+        );
+        if !kept.is_empty() {
+            note.push_str(&format!(
+                " They kept their newer edits in {}, so those files may not match the applied steps.",
+                kept.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if let Some(b) = &backup {
+            note.push_str(&format!(
+                " Their replaced edits are saved under refs/veeria/checkpoints/{b}."
+            ));
+        }
         if let Some(t) = self
             .0
             .st
@@ -3177,12 +3376,9 @@ impl Engine {
             .threads
             .get_mut(&rw.plan.thread_id)
         {
-            t.note = Some(format!(
-                "The person undid their rewind: {} are back as they were before it, and the plan's steps are applied again. Re-read files before changing them.",
-                rw.files.join(", ")
-            ));
+            t.note = Some(note);
         }
-        Ok(rw.files)
+        Ok(files)
     }
 
     /// Applied steps of a thread that can be rewound to, newest first.

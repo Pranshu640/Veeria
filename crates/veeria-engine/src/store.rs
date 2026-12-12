@@ -68,6 +68,10 @@ CREATE INDEX rewinds_step ON rewinds(step_id, at);
     r#"
 ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 "#,
+    // v5, 2026-12-11: what a rewind left, so undo can spot later edits (VEE-080)
+    r#"
+ALTER TABLE rewinds ADD COLUMN after_ref TEXT;
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -600,8 +604,8 @@ impl Store {
     pub fn save_rewind(&self, r: &Rewind) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "INSERT INTO rewinds(id, project_id, step_id, snapshot_ref, files, plan, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![r.id, r.project_id, r.step_id, r.snapshot_ref, j(&r.files), j(&r.plan), r.at as i64],
+                "INSERT INTO rewinds(id, project_id, step_id, snapshot_ref, files, plan, at, after_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![r.id, r.project_id, r.step_id, r.snapshot_ref, j(&r.files), j(&r.plan), r.at as i64, r.after_ref],
             )
         })?;
         Ok(())
@@ -609,27 +613,40 @@ impl Store {
 
     /// The latest rewind to this step that has not been undone.
     pub fn open_rewind(&self, step_id: &str) -> Result<Option<Rewind>> {
-        let row: Option<(String, String, String, String, String, i64)> = self.with(|db| {
+        type Row = (String, String, String, String, String, i64, Option<String>);
+        let row: Option<Row> = self.with(|db| {
             db.query_row(
-                "SELECT id, project_id, snapshot_ref, files, plan, at FROM rewinds WHERE step_id = ?1 AND undone = 0 ORDER BY at DESC LIMIT 1",
+                "SELECT id, project_id, snapshot_ref, files, plan, at, after_ref FROM rewinds WHERE step_id = ?1 AND undone = 0 ORDER BY at DESC LIMIT 1",
                 params![step_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .optional()
         })?;
-        Ok(
-            row.and_then(|(id, project_id, snapshot_ref, files, plan, at)| {
+        Ok(row.and_then(
+            |(id, project_id, snapshot_ref, files, plan, at, after_ref)| {
                 Some(Rewind {
                     id,
                     project_id,
                     step_id: step_id.into(),
                     snapshot_ref,
+                    after_ref,
                     files: uj(&files)?,
                     plan: uj(&plan)?,
                     at: at as u64,
                 })
-            }),
-        )
+            },
+        ))
+    }
+
+    /// Records the snapshot taken right after a rewind.
+    pub fn set_rewind_after(&self, id: &str, after_ref: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "UPDATE rewinds SET after_ref = ?2 WHERE id = ?1",
+                params![id, after_ref],
+            )
+        })?;
+        Ok(())
     }
 
     pub fn mark_rewind_undone(&self, id: &str) -> Result<()> {
@@ -746,6 +763,8 @@ pub struct Rewind {
     pub project_id: String,
     pub step_id: String,
     pub snapshot_ref: String,
+    /// The working tree right after the rewind (None for rewinds before VEE-080).
+    pub after_ref: Option<String>,
     pub files: Vec<String>,
     pub plan: Plan,
     pub at: u64,

@@ -68,14 +68,19 @@ export type CheckpointInfo = { stepId: string, planId: string, order: number, fi
  */
 canUndoRewind: boolean, };
 
-export type CheckpointPreview = { stepId: string, };
+/**
+ * With `undo`, previews undoing the latest rewind to this step instead.
+ */
+export type CheckpointPreview = { stepId: string, undo: boolean | null, };
 
 export type CheckpointRewind = { stepId: string, };
 
 /**
  * Puts back the files and step states from before the latest rewind to this step.
+ * Files edited since the rewind must be listed in `keep` (left as they are)
+ * or `replace` (backed up, then replaced); otherwise nothing changes.
  */
-export type CheckpointUndoRewind = { stepId: string, };
+export type CheckpointUndoRewind = { stepId: string, keep: Array<string> | null, replace: Array<string> | null, };
 
 export type CheckpointsList = { threadId: string, };
 
@@ -652,7 +657,11 @@ current?: string,
 /**
  * Text after the rewind; None when the rewind deletes the file.
  */
-restored?: string, };
+restored?: string, 
+/**
+ * Undo previews only: the file was edited after the rewind.
+ */
+changedSince?: boolean, };
 
 /**
  * What `checkpoint_rewind` would do, without doing it.
