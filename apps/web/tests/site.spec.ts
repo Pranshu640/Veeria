@@ -37,7 +37,7 @@ test("the inline Taskly IDE keeps the real plan when expanded and shows review",
     });
     await panes.getByRole("button", { name: "Files" }).click();
     await expect.poll(position).toBe(0);
-    await panes.getByRole("button", { name: "Lumi" }).click();
+    await panes.getByRole("button", { name: "Agent" }).click();
     await expect.poll(position).toBeGreaterThan(0);
   }
   await app.getByText("Answer and plan").click();
@@ -80,15 +80,15 @@ test("sun and navbar share the theme, Lumi reacts, and setup is reachable", asyn
   await expect(page.locator("html")).toHaveAttribute("data-night", "");
   await page.getByRole("button", { name: "Toggle day or night" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-night");
-  await page.getByRole("button", { name: "Roll Lumi’s yarn" }).click();
+  await page.getByRole("button", { name: "Roll the cat’s yarn" }).click();
   await expect(page.locator(".play .speech")).toContainText("yarn is mine");
-  await page.getByRole("link", { name: "Build for macOS" }).click();
+  await page.getByRole("link", { name: "Setup", exact: true }).click();
   await page.getByRole("button", { name: "Claude Code" }).click();
   await expect(page.locator("#providers + .commands")).toContainText(
     "claude auth login",
   );
 });
-for (const route of ["/", "/get-started"])
+for (const route of ["/", "/get-started", "/download"])
   test("no page overflow at " + route, async ({ page }) => {
     await page.goto(route);
     await page.evaluate(() => document.fonts.ready);
@@ -110,8 +110,8 @@ test("free AI explains limits, backup keys and engine access", async ({
   ).toBeVisible();
   await guide.getByText("What if a model fills up?").click();
   await expect(guide.getByText(/shared allowance/)).toBeVisible();
-  await guide.getByText("Add OpenRouter or Groq").click();
-  await expect(guide.getByText(/OpenRouter key/)).toBeVisible();
+  await guide.getByText("Bring your own keys").click();
+  await expect(guide.getByText(/Google AI Studio/)).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Explore the engine/ }),
   ).toHaveAttribute("href", /\/crates\/veeria-engine$/);
@@ -126,7 +126,7 @@ test("Lumi fishes, the fire changes the sky and the scene respects reduced motio
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  const angler = page.getByRole("button", { name: "Fish with Lumi" });
+  const angler = page.getByRole("button", { name: "Go fishing with the cat" });
   await angler.click();
   await expect(angler.locator(".trout")).toBeVisible();
   await angler.click();
@@ -285,4 +285,13 @@ test("Lenis smooths wheel input over the inline IDE and respects reduced motion"
   });
   if (reduced) await expect(root).toContainClass("lenis");
   else await expect(root).not.toContainClass("lenis");
+});
+
+test("hero download leads to installers and signing notes", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".intro").getByRole("link", { name: "Download" }).click();
+  await expect(page).toHaveURL(/\/download$/);
+  await expect(page.locator("#macos")).toContainText("notarized");
+  await expect(page.locator("#windows")).toContainText("SmartScreen");
+  await expect(page.locator("#linux")).toContainText("not signed");
 });
