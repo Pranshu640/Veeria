@@ -37,7 +37,7 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 
 The sign-in map and Coach card use HTML controls. When updating the desktop captures, verify the zoom targets in `components/tour.tsx`. The 16-pixel desktop icon is separate from the landing page artwork.
 
-From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The waterfall and campfire coordinates in `components/campsite.tsx` and `styles/valley.css` match the illustrations in `tooling/valley.mjs`. The local fonts include their licenses.
+From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The two pools sit on the section boundaries in the valley grid. Only the vertical falls and cliff stretch when content changes height. Keep the spillway and shoreline coordinates in `styles/valley.css` aligned with the illustrated pools in `tooling/valley.mjs`. The local fonts include their licenses.
 
 ## Hosting
 

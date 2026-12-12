@@ -11,10 +11,11 @@ import {
 } from "framer-motion";
 import { switchSky } from "@/lib/theme";
 
-// Match the four cascades and ledges in tooling/valley.mjs.
+// The cliff follows the page grid. Only the curtains stretch between
+// spillways, so the pools stay level when content changes height.
 export function Waterfall() {
   const cliff = useRef<HTMLDivElement>(null);
-  const visible = useInView(cliff);
+  const visible = useInView(cliff, { margin: "0px 0px 480px 0px" });
   return (
     <div
       ref={cliff}
@@ -22,28 +23,33 @@ export function Waterfall() {
       className="falls"
       aria-hidden="true"
     >
-      <svg viewBox="0 0 250 1510" preserveAspectRatio="none">
-        {[
-          [44, 463, 25],
-          [445, 801, 44],
-          [782, 1144, 21],
-          [1120, 1473, 47],
-        ].map(([top, bottom, left]) => (
-          <g key={top}>
-            {[6, 18, 27, 41, 51].map((x, i) => (
+      <div className="pool upper" />
+      <div className="pool lower" />
+      <div className="shore" />
+      {["spring", "middle", "mouth"].map((level) => (
+        <div key={level} className={"drop " + level}>
+          <svg
+            className="torrent"
+            viewBox="0 0 80 500"
+            preserveAspectRatio="none"
+          >
+            {[3, 14, 21, 34, 41, 54].map((x, i) => (
               <path
                 key={x}
-                d={`M${left + x} ${top + 15} l${(i - 2) * 4} ${bottom - top - 27}`}
+                d={`M${9 + x} 0 Q${13 + (x * 5) / 6} 260 ${(x * 4) / 3} 500`}
                 style={{
                   animationDelay: -i * 0.23 + "s",
-                  animationDuration: 0.85 + i * 0.12 + "s",
+                  animationDuration: 1.15 + i * 0.12 + "s",
                 }}
               />
             ))}
-            <ellipse cx={left + 29} cy={bottom - 9} rx="52" ry="10" />
-          </g>
-        ))}
-      </svg>
+          </svg>
+          <svg className="splash" viewBox="0 0 184 80">
+            <ellipse cx="92" cy="59" rx="59" ry="8" />
+            <ellipse cx="92" cy="59" rx="59" ry="8" />
+          </svg>
+        </div>
+      ))}
     </div>
   );
 }

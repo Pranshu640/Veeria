@@ -154,3 +154,42 @@ test("Lumi fishes, the fire changes the sky and the scene respects reduced motio
   await expect(page.locator("iframe")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("waterfalls still meet their pools and the lake when the guide reflows", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  const checkLandings = async () => {
+    const { ends, targets, clearance } = await page
+      .locator(".valley")
+      .evaluate((valley) => {
+        const rect = (selector: string) =>
+          valley.querySelector(selector)!.getBoundingClientRect();
+        const drops = Array.from(valley.querySelectorAll(".torrent"), (el) =>
+          el.getBoundingClientRect(),
+        );
+        const lake = rect(".basin");
+        return {
+          ends: drops.map((drop) => drop.bottom),
+          targets: [rect(".upper"), rect(".lower")]
+            .map((pool) => pool.top + (pool.height * 80) / 170)
+            .concat(lake.top + lake.height * 0.64),
+          clearance: Math.min(
+            rect("#free-ai").left - drops[1].right,
+            rect(".risk").left - drops[2].right,
+          ),
+        };
+      });
+    expect(ends).toHaveLength(3);
+    ends.forEach((end, i) =>
+      expect(Math.abs(end - targets[i])).toBeLessThan(1),
+    );
+    expect(clearance).toBeGreaterThan(0);
+  };
+  await checkLandings();
+  await page.getByText("Start without an API key").click();
+  await checkLandings();
+  await page.getByText("What if a model fills up?").click();
+  await checkLandings();
+});

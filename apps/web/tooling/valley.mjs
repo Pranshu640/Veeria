@@ -264,8 +264,8 @@ export function valley({ r, n, path, trace, edge, ridge, plate, append }) {
     [1433, 414, 320],
     [1520, 405, 382],
     [1586, 450, 493],
-    [43, 422, 345],
-    [144, 469, 220],
+    [17, 422, 292],
+    [144, 469, 105],
     [240, 507, 123],
   ])
     pine(x, y, h, dark, true);
@@ -354,126 +354,209 @@ export function valley({ r, n, path, trace, edge, ridge, plate, append }) {
     line(x, y + 2, x + (r() - 0.5) * h, y - h, dark, 1, 2);
   }
   plate("camp", 1600, 550, 2400);
-  // Rotate the same rough ridge algorithm down the page to cut the cliff.
-  const lip = edge(
+  // Only the vertical rock and falling water stretch. Shelves, the impact
+  // plumes and the shoreline keep their proportions as the copy reflows.
+  const cliff = edge(
     [
-      [-5, 121],
-      [157, 177],
-      [251, 150],
-      [446, 189],
-      [537, 141],
-      [645, 147],
-      [807, 211],
-      [850, 127],
-      [972, 153],
-      [1176, 181],
-      [1259, 149],
-      [1350, 174],
-      [1460, 228],
-      [1483, 115],
+      [-5, 118],
+      [181, 143],
+      [343, 103],
+      [566, 141],
+      [733, 106],
+      [843, 134],
+      [1075, 108],
+      [1180, 145],
+      [1385, 115],
+      [1480, 156],
     ],
-    0.55,
+    0.42,
   );
-  path(trace(lip.map(([y, x]) => [x, y])) + "H0V0Z", "#9e4029");
-  for (let [y, x] of lip) {
-    const len = r() * 130;
+  path(trace(cliff.map(([y, x]) => [x, y])) + "H0V0Z", "#aa4529");
+  for (const [y, x] of cliff) {
+    const len = r() * 120;
     line(
       x,
       y,
       x - len,
-      y + len * 0.39,
-      r() < 0.6 ? "#ffb363" : "#52262a",
-      r() * 0.78,
-      1.25,
+      y + len * 0.45,
+      r() < 0.6 ? "#ffb363" : "#53242a",
+      r() * 0.7,
+      1,
     );
   }
-  for (let [y, x] of [
-    [1455, 173],
-    [1290, 127],
-    [1140, 120],
-    [915, 109],
-    [804, 157],
-    [633, 95],
-    [480, 116],
-    [322, 105],
-    [153, 100],
-  ]) {
-    for (let i = 0; i < 9; i++) {
-      const u = x - r() * 94;
-      pine(u, y + 22, r() * 115 + 36, "#592a24", true);
-    }
-    for (let i = 0; i < 10; i++) {
-      const u = r() * x;
-      rock(
-        u,
-        y + r() * 55,
-        35 + r() * 56,
-        18 + r() * 94,
-        "#c65329",
-        "#602725",
-        "#ffab58",
-      );
-    }
+  const stone = (x, y, w, h) =>
+    rock(x, y, w, h, "#b44c2b", "#59272a", "#ffb266");
+  for (let y = 75; y < 1480; y += 65 + r() * 76) {
+    const edge = 92 + r() * 48;
+    for (let i = 0; i < 6; i++)
+      pine(edge - r() * 70, y, 20 + r() * 86, "#632925", true);
+    for (let i = 0; i < 9; i++)
+      stone(r() * (edge - 20), y + r() * 26, 18 + r() * 42, 28 + r() * 86);
   }
-  for (let [y, b, x, w] of [
-    [44, 463, 25, 57],
-    [445, 801, 44, 64],
-    [782, 1144, 21, 67],
-    [1120, 1473, 47, 72],
-  ]) {
+  plate("falls", 180, 1480, 360);
+
+  // Headwater coming around the edge of the hero's rock face.
+  for (let i = 0; i < 6; i++)
+    pine(10 + r() * 84, 79, 25 + r() * 51, "#572724", true);
+  for (let i = 0; i < 12; i++)
+    stone(r() * 86, 79, 19 + r() * 29, 13 + r() * 22);
+  path("M0 63 Q77 55 74 90 L74 111 H14 V91 Q12 81 0 81 Z", "#aedccc");
+  for (let i = 0; i < 90; i++) {
+    const t = r(),
+      x = 14 + 60 * t,
+      y = 82 - 19 * t;
     path(
-      `M0 ${y - 14}H${x + w - 15}Q${x + w} ${y - 10} ${x + w} ${y + 30}L${x + w + 15} ${b}H${x - 14}L${x} ${y + 26}Q${x} ${y} 0 ${y}Z`,
-      "#ffedc7",
+      `M0 ${n(y)} Q${n(x)} ${n(y - 4)} ${n(x)} 92 v17`,
+      i % 3 ? "#fff7d0" : "#509592",
+      r() * 0.98,
+      1.3,
     );
-    for (let i = 0; i < 110; i++) {
-      let t = r(),
-        u = x + t * w,
-        z = y + r() * (b - y) * 0.55;
+  }
+  stone(75, 92, 27, 31);
+  stone(-8, 91, 24, 14);
+  plate("spring", 140, 115, 336);
+
+  // A bowed curtain, pale along the sunlit edges, breaking up near the foot.
+  // Coordinates are shared with the animated streaks in Waterfall.
+  path("M9 0 H69 Q62 275 80 500 H0 Q14 250 9 0Z", "#ffedc9");
+  for (let i = 0; i < 140; i++) {
+    const t = r(),
+      x = 9 + t * 60;
+    path(
+      `M${n(x)} 0 Q${n(13 + t * 50)} 260 ${n(80 * t)} 500`,
+      ["#93c8bf", "#458f97", "#fff8de", "#fffef2"][i % 4],
+      0.14 + r() * 0.6,
+      0.45 + r() * 2.5,
+    );
+  }
+  for (let i = 0; i < 90; i++) {
+    const x = r() * 76;
+    line(
+      x,
+      500,
+      x + (38 - x) * 0.2,
+      500 - r() * 128,
+      "#fffae2",
+      r(),
+      1 + r() * 2,
+    );
+  }
+  plate("torrent", 80, 500, 200);
+
+  // The water hits each terrace at y=80. The rounded spillway at y=120
+  // meets the next curtain, slightly offset to alternate sides of the pool.
+  for (const [name, outlet, bank] of [
+    ["upper", 34, 222],
+    ["lower", 12, 255],
+  ]) {
+    const w = bank - 26;
+    path(
+      `M0 55 H${bank - 43} L${bank} 90 L${bank - 18} 118 L${bank - 64} 128 L143 131 L117 154 L0 168Z`,
+      "#763027",
+    );
+    for (let i = 0; i < 115; i++) {
+      const x = r() * bank;
       line(
-        u,
-        z,
-        u + (t - 0.5) * 21,
-        b - 7,
-        r() < 0.51 ? "#68a8aa" : "#fffbe4",
-        r() * 0.79,
-        r() * 4,
+        x,
+        92,
+        x - 18,
+        156 - (52 * x) / bank + r() * 9,
+        r() < 0.5 ? "#e17037" : "#47212a",
+        r() * 0.8,
       );
     }
-    for (let i = 0; i < 24; i++) {
-      const u = x + r() * w;
+    for (let i = 0; i < 9; i++)
+      stone(96 + r() * 63, 136 - r() * 11, 22 + r() * 28, 15 + r() * 21);
+    for (let i = 0; i < 12; i++) {
+      const x = 107 + r() * (bank - 127);
+      pine(
+        x,
+        80,
+        Math.min(name === "upper" ? 43 : 66, (bank - x) * 0.53) *
+          (r() * 0.72 + 0.28),
+        "#692a25",
+        true,
+      );
+    }
+    for (let i = 0; i < 17; i++) {
+      const x = 92 + r() * (bank - 127);
+      stone(x, 76 + r() * 10, 24 + r() * 23, 15 + r() * 17);
+    }
+    append(`<defs><linearGradient id="pool" x2="0" y2="1">
+      <stop stop-color="#285866"/><stop offset=".4" stop-color="#59a9a2"/>
+      <stop offset=".85" stop-color="#a3dcc3"/><stop offset="1" stop-color="#fff2cc"/>
+      </linearGradient></defs>`);
+    const pool = `M0 60 Q${w} 54 ${w} 83 Q${w + 6} 108 103 116 L0 119Z`;
+    path(pool, "url(#pool)");
+    append(
+      `<clipPath id="pond"><path d="${pool}"/></clipPath><g clip-path="url(#pond)">`,
+    );
+    for (let i = 0; i < 230; i++) {
+      const x = r() * w,
+        y = 62 + r() * 56;
+      line(
+        x,
+        y,
+        x + 3 + r() * 35,
+        y - 0.4,
+        r() < 0.76 ? "#fff4c7" : "#286772",
+        r() * 0.78,
+        0.4 + r() * 1.25,
+      );
+    }
+    append("</g>");
+    for (let i = 0; i < 22; i++) {
+      const x = outlet + 60 + r() * (bank - outlet - 86);
+      const y = 119 - 31 * ((x - outlet - 60) / (bank - outlet - 86)) ** 2;
+      stone(x, y + r() * 12, 14 + r() * 24, 7 + r() * 16);
+    }
+    for (let i = 0; i < 9; i++)
+      stone(r() * outlet - 19, 121 + r() * 8, 15 + r() * 14, 7 + r() * 14);
+    path(`M${outlet} 123 q0 -13 -9 -17 q33 5 78 -2 q-9 8 -9 19Z`, "#97d3c1");
+    for (let i = 0; i < 89; i++) {
+      const x = outlet + 60 * r();
       path(
-        `M0 ${y - r() * 12}Q${u} ${y - 16} ${u} ${y + 14 + r() * 85}`,
-        "#ffd68f",
-        0.66,
-        1,
+        `M${n(x)} 122 q0 -${n(8 + r() * 9)} ${n((x - outlet - 30) * 0.38)} -${n(10 + r() * 12)}`,
+        i % 4 ? "#fff8dc" : "#469590",
+        r() * 0.95,
+        1.3,
       );
     }
-    for (let side of [0, 1]) {
-      for (let i = 0; i < 11; i++) {
-        const u = side ? x + w + 4 + r() * 24 : -35 + r() * 16;
-        rock(
-          u,
-          b - r() * 63,
-          24 + r() * 40,
-          r() * 62 + 12,
-          "#ab4727",
-          "#582a27",
-          warm,
-        );
-      }
+    path(`M${outlet} 120 h60 v24 h-60Z`, "#a6d5c4");
+    for (let i = 0; i < 64; i++) {
+      const x = outlet + r() * 60;
+      line(x, 114 + r() * 8, x, 144, i % 4 ? "#fffcdf" : "#458f97", r(), 1.5);
     }
-    for (let i = 0; i < 150; i++) {
-      const u = x + w / 2 + (r() - r()) * w * 1.35;
-      const v = b - r() * r() * 48;
-      append(
-        `<circle cx="${n(u)}" cy="${n(v)}" r="${n(r() * (v > b - 17 ? 12 : 3))}" fill="#fff7de" opacity="${n(0.35 + r() * 0.65)}"/>`,
-      );
-    }
+    plate(name + "-pool", 280, 170, 675);
   }
-  for (let i = 0; i < 88; i++) {
-    const x = r() * 174,
-      y = 1470 + r() * 37;
-    line(x, y, x + r() * 74, y, "#ffebbf", r(), 2);
+
+  // A rocky foot for the last drop. Leave open lake water under the spray.
+  path("M0 0 L132 0 L147 23 L185 37 L176 47 L106 49 L0 45Z", "#6b3029");
+  for (let i = 0; i < 22; i++)
+    stone(80 + r() * 76, 34 + r() * 16, 14 + r() * 35, 11 + r() * 29);
+  stone(81, 25, 47, 24);
+  stone(106, 31, 39, 30);
+  for (let i = 0; i < 72; i++) {
+    const x = 50 + r() * 119,
+      y = 50 + r() * r() * 24;
+    line(
+      x,
+      y,
+      x + r() * 65,
+      y,
+      r() < 0.6 ? "#ffefb9" : "#9b563b",
+      r() * 0.7,
+      1.4,
+    );
   }
-  plate("falls", 250, 1510, 500);
+  plate("shore", 240, 80, 576);
+  for (let i = 0; i < 195; i++) {
+    const x = 92 + (r() - r()) * 80;
+    const y = 57 - r() * r() * 43 * (1 - Math.abs(x - 92) / 98);
+    const radius = y > 46 ? 2 + r() * 8 : r() * 2;
+    append(
+      `<circle cx="${n(x)}" cy="${n(y)}" r="${n(radius)}" fill="${i % 3 ? "#fffbe7" : "#cfebdc"}" opacity="${n(0.4 + r() * 0.6)}"/>`,
+    );
+  }
+  plate("spray", 184, 80, 460);
 }

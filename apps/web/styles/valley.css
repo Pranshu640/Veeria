@@ -35,7 +35,18 @@ html {
 
 .valley {
   position: relative;
+  display: grid;
+  grid-template-columns: 100%;
+  --unit: min(0.089vw, 1.36px);
+  --spring: -245px;
   --lake-height: clamp(335px, 34.375vw, 800px);
+}
+.valley #free-ai {
+  grid-area: 1/1;
+  padding-top: max(62px, calc(72 * var(--unit)));
+}
+.valley .basin {
+  grid-area: 3/1;
 }
 .valley .wrap {
   position: relative;
@@ -44,7 +55,9 @@ html {
   padding-block: clamp(58px, 6vw, 100px);
 }
 .valley .risk {
+  grid-area: 2/1;
   padding-bottom: 24px;
+  padding-top: max(66px, calc(84 * var(--unit)));
 }
 .routes small {
   display: block;
@@ -56,26 +69,99 @@ html {
 .routes details[open] summary {
   color: var(--accent);
 }
+/* The first two landings sit on section boundaries. The last one is
+   pinned to the lake, independent of the length of either article. */
 .falls {
-  position: absolute;
-  z-index: 1;
+  grid-area: 1/1/4/2;
+  display: grid;
+  grid-template-rows: subgrid;
+  position: relative;
   pointer-events: none;
-  top: -245px;
-  bottom: calc(var(--lake-height) * 0.29);
-  width: min(17vw, 368px);
-  left: 0;
-  background: url(/art/falls.webp) center/100% 100% no-repeat;
-  mask-image: linear-gradient(transparent, #000 6%, #000 98%, transparent);
+  z-index: 1;
+  width: calc(280 * var(--unit));
+  --waterline: calc(var(--lake-height) * 0.36);
+  --rock-width: min(14vw, 248px);
 }
-.falls svg {
+.falls::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: var(--rock-width);
+  top: calc(var(--spring) - 42px);
+  bottom: calc(var(--waterline) + 20 * var(--unit));
+  background: url(/art/falls.webp) left top/100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, #000 95px);
+}
+.pool {
+  position: absolute;
+  width: 100%;
+  aspect-ratio: 280/170;
+  top: calc(-80 * var(--unit));
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+.upper {
+  grid-row: 1;
+  background-image: url(/art/upper-pool.webp);
+}
+.lower {
+  grid-row: 2;
+  background-image: url(/art/lower-pool.webp);
+}
+.shore {
+  position: absolute;
+  bottom: calc(var(--waterline) - 35 * var(--unit));
+  width: calc(240 * var(--unit));
+  aspect-ratio: 3;
+  background: url(/art/shore.webp) center/cover;
+}
+.drop {
+  position: absolute;
+  width: calc(80 * var(--unit));
+  top: calc(40 * var(--unit));
+  bottom: 0;
+}
+.spring {
+  grid-row: 1;
+  top: var(--spring);
+  left: calc(5 * var(--unit));
+  bottom: 100%;
+}
+.spring::before {
+  content: "";
+  position: absolute;
+  left: calc(-5 * var(--unit));
+  width: calc(140 * var(--unit));
+  height: calc(115 * var(--unit));
+  bottom: calc(100% - 25 * var(--unit));
+  background: url(/art/spring.webp) center/contain no-repeat;
+}
+.middle {
+  grid-row: 1/2;
+  left: calc(25 * var(--unit));
+}
+.mouth {
+  grid-row: 2/4;
+  left: calc(3 * var(--unit));
+  bottom: var(--waterline);
+}
+.torrent {
+  display: block;
+  mask-image: linear-gradient(
+    transparent,
+    #000 calc(23 * var(--unit)),
+    #000 calc(100% - 10 * var(--unit)),
+    transparent
+  );
   width: 100%;
   height: 100%;
-  fill: #fff9db;
+  background: url(/art/torrent.webp) center/100% 100% no-repeat;
 }
-.falls path {
+.torrent path {
   fill: none;
-  stroke: #fffef0;
-  stroke-width: 3;
+  stroke: #fffbe6;
+  stroke-width: 2;
+  stroke-linecap: round;
   stroke-dasharray: 8 37 70 110;
   animation: cascade linear infinite;
 }
@@ -84,15 +170,32 @@ html {
     stroke-dashoffset: -225;
   }
 }
-.falls ellipse {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: foam 1.6s ease-in-out infinite alternate;
+.splash {
+  position: absolute;
+  width: 230%;
+  left: -65%;
+  bottom: calc(-21 * var(--unit));
+  background: url(/art/spray.webp) center/contain no-repeat;
+  overflow: visible;
 }
-@keyframes foam {
+.splash ellipse {
+  transform-origin: center;
+  transform-box: fill-box;
+  stroke: #fff8d6;
+  stroke-width: 1.6px;
+  fill: none;
+  animation: eddies 2.8s linear infinite;
+}
+.splash ellipse + ellipse {
+  animation-delay: -1.4s;
+}
+@keyframes eddies {
+  from {
+    transform: scale(0.5, 0.35);
+  }
   to {
-    transform: scale(1.2, 0.55);
-    opacity: 0.45;
+    transform: scale(1.45, 1.65);
+    opacity: 0;
   }
 }
 .basin {
@@ -137,6 +240,9 @@ html {
 }
 .lake {
   background-image: url(/art/lake.webp);
+}
+.near-bank {
+  z-index: 1;
 }
 .camp {
   background-image: url(/art/camp.webp);
@@ -248,7 +354,12 @@ html {
   background: #ffeebe;
   box-shadow: 0 0 33px #ffe8b666;
 }
-[data-night] :is(.peaks, .camp, .lake, .falls),
+[data-night] .falls :is(.drop, .pool) {
+  filter: grayscale(1) sepia(0.34) hue-rotate(157deg) saturate(1.65)
+    brightness(0.8);
+}
+[data-night] .falls::before,
+[data-night] :is(.peaks, .camp, .lake, .shore),
 [data-night] .source::after {
   filter: hue-rotate(192deg) saturate(0.63) brightness(0.68);
 }
@@ -289,8 +400,8 @@ html {
     width: 79%;
     margin-right: 4%;
   }
-  .falls {
-    top: -305px;
+  .valley {
+    --spring: -305px;
   }
 }
 @media (max-width: 870px) {
@@ -300,9 +411,7 @@ html {
   .valley .copy a {
     margin-top: 18px;
   }
-  .falls {
-    width: 16%;
-  }
+
   .vista {
     inset: 0 -12%;
   }
@@ -312,9 +421,12 @@ html {
     width: 82%;
     margin-right: 5%;
   }
+  .valley {
+    --unit: min(0.098vw, 0.65px);
+    --spring: -450px;
+  }
   .falls {
-    width: 14%;
-    top: -450px;
+    --rock-width: 12.5vw;
   }
   .valley .tier-tabs {
     gap: 3.3vw;
