@@ -110,13 +110,13 @@ export function SettingsView() {
                 </Section>
 
                 <Section title="Review" note="How much of each change you look at. Risky code is always shown hunk by hunk.">
-                  <Row label="Apply mechanical changes without asking" hint="Renames, imports and formatting that a tool can prove safe. They still show in the step log." keys="auto apply">
+                  <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript and Python that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
                     <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
                   </Row>
                   <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">
                     <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
                   </Row>
-                  <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk." keys="risky folders">
+                  <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk, even formatting. The strictest rule always wins." keys="risky folders">
                     <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
                   </Row>
                   <Row label="Explanations" hint="How much veeria says on each card." keys="brief detailed depth">

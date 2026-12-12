@@ -104,9 +104,70 @@ pub struct HunkFacts<'a> {
     pub removes_called: &'a [String],
 }
 
+/// The final tier of one hunk. The strictest applicable rule wins (audit #4), and
+/// the reason always names the rule that won:
+///
+/// 1. Hard rules make a hunk risky whatever the agent said and whatever a tool
+///    proved: "review everything", an always-risky path, removing a function other
+///    code still calls, or a risky-looking pattern.
+/// 2. The agent's own tier comes next: "risky" stays risky; no tier is risky.
+/// 3. Only a hunk that nothing above made risky, that a parser proved is
+///    formatting-only, and that the agent did not mark risky may skip review, and
+///    only while "apply mechanical changes without asking" is on.
 pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSettings) -> Tiered {
+    let agent_tier = ann
+        .and_then(|a| a.tier.as_deref())
+        .map(|t| t.trim().to_ascii_lowercase());
+    let agent_risky = agent_tier.as_deref() == Some("risky");
+    let hard = if settings.review_everything {
+        Some("project setting \"review everything\"".to_string())
+    } else if let Some(p) = settings
+        .risky_paths
+        .iter()
+        .find(|p| path_matches(facts.file, p))
+    {
+        Some(format!("always-risky path {p}"))
+    } else if let Some(f) = facts.removes_called.first() {
+        Some(format!(
+            "removes {f}, which other code still calls (rule 8)"
+        ))
+    } else {
+        pattern_hit(facts.old_text, facts.new_text)
+            .map(|(n, what)| format!("looks like {what} (rule {n})"))
+    };
+    if let Some(rule) = hard {
+        // Strictest rule wins. The agent's tier only matters for logging whether
+        // veeria had to raise it.
+        let raised = !agent_risky;
+        let mut reason = format!("{rule} wins");
+        if agent_risky {
+            if let Some(a) = ann {
+                let why = a.tier_reason.trim();
+                if !why.is_empty() {
+                    reason = format!("{reason}; the agent also marked it risky: {why}");
+                }
+            }
+        } else if facts.mechanical.is_some() {
+            reason = format!("{reason} over a formatting-only proof");
+        } else {
+            reason = format!("{reason}; raised by veeria from routine");
+        }
+        return Tiered {
+            tier: Tier::Risky,
+            reason,
+            raised_by_core: raised,
+        };
+    }
+    if agent_risky {
+        let a = ann.expect("agent_risky implies an annotation");
+        return Tiered {
+            tier: Tier::Risky,
+            reason: non_empty(&a.tier_reason, "agent marked risky"),
+            raised_by_core: false,
+        };
+    }
     if let Some(why) = facts.mechanical {
-        if settings.auto_apply_mechanical && !settings.review_everything {
+        if settings.auto_apply_mechanical {
             return Tiered {
                 tier: Tier::Mechanical,
                 reason: format!("tool-proven: {why}"),
@@ -114,11 +175,7 @@ pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSet
             };
         }
     }
-    let agent_tier = ann
-        .and_then(|a| a.tier.as_deref())
-        .map(|t| t.trim().to_ascii_lowercase());
-    let (mut tier, mut reason) = match (ann, agent_tier.as_deref()) {
-        (Some(a), Some("risky")) => (Tier::Risky, non_empty(&a.tier_reason, "agent marked risky")),
+    let (tier, reason) = match (ann, agent_tier.as_deref()) {
         (Some(a), Some("routine")) | (Some(a), Some("mechanical")) => (
             Tier::Routine,
             non_empty(&a.tier_reason, "agent marked routine"),
@@ -132,34 +189,10 @@ pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSet
             "the agent did not explain this change (rule 10: when in doubt, risky)".to_string(),
         ),
     };
-    let mut raised = false;
-    if tier == Tier::Routine {
-        let raise = if settings.review_everything {
-            Some("project setting: review everything".to_string())
-        } else if let Some(p) = settings
-            .risky_paths
-            .iter()
-            .find(|p| path_matches(facts.file, p))
-        {
-            Some(format!("project marks {p} as risky"))
-        } else if let Some(f) = facts.removes_called.first() {
-            Some(format!(
-                "removes {f}, which other code still calls (rule 8)"
-            ))
-        } else {
-            pattern_hit(facts.old_text, facts.new_text)
-                .map(|(n, what)| format!("looks like {what} (rule {n})"))
-        };
-        if let Some(r) = raise {
-            tier = Tier::Risky;
-            reason = format!("{r}; raised by veeria from routine");
-            raised = true;
-        }
-    }
     Tiered {
         tier,
         reason,
-        raised_by_core: raised,
+        raised_by_core: false,
     }
 }
 
@@ -259,12 +292,82 @@ mod tests {
             mechanical: Some("whitespace and formatting only"),
             removes_called: &[],
         };
-        assert_eq!(decide(Some(&ann("risky")), &f, &s).tier, Tier::Mechanical);
+        assert_eq!(decide(Some(&ann("routine")), &f, &s).tier, Tier::Mechanical);
+        assert_eq!(decide(None, &f, &s).tier, Tier::Mechanical);
+        // An explicit risky annotation beats the formatting proof.
+        assert_eq!(decide(Some(&ann("risky")), &f, &s).tier, Tier::Risky);
         // The agent cannot claim mechanical.
         assert_eq!(
             decide(Some(&ann("mechanical")), &facts("x"), &s).tier,
             Tier::Routine
         );
+    }
+
+    /// Audit #4: every combination of agent tier, path rule, global preference and
+    /// formatting proof resolves to the strictest rule, and the reason names it.
+    #[test]
+    fn strictest_rule_wins() {
+        let tiers = [
+            None,
+            Some("routine"),
+            Some("mechanical"),
+            Some("risky"),
+            Some(""),
+        ];
+        for agent in tiers {
+            for risky_path in [false, true] {
+                for review_everything in [false, true] {
+                    for auto in [false, true] {
+                        for mechanical in [None, Some("whitespace and formatting only")] {
+                            let s = ProjectSettings {
+                                risky_paths: if risky_path {
+                                    vec!["src/auth/".into()]
+                                } else {
+                                    vec![]
+                                },
+                                review_everything,
+                                auto_apply_mechanical: auto,
+                                ..Default::default()
+                            };
+                            let f = HunkFacts {
+                                file: "src/auth/login.ts",
+                                old_text: "return 1",
+                                new_text: "return  1",
+                                mechanical,
+                                removes_called: &[],
+                            };
+                            let a = agent.map(ann);
+                            let t = decide(a.as_ref(), &f, &s);
+                            let label = format!("{agent:?} path={risky_path} all={review_everything} auto={auto} mech={mechanical:?}");
+                            let expect =
+                                if review_everything || risky_path || agent == Some("risky") {
+                                    Tier::Risky
+                                } else if mechanical.is_some() && auto {
+                                    Tier::Mechanical
+                                } else if matches!(agent, Some("routine") | Some("mechanical")) {
+                                    Tier::Routine
+                                } else {
+                                    Tier::Risky
+                                };
+                            assert_eq!(t.tier, expect, "{label}: {}", t.reason);
+                            if review_everything {
+                                assert!(
+                                    t.reason.contains("review everything"),
+                                    "{label}: {}",
+                                    t.reason
+                                );
+                            } else if risky_path {
+                                assert!(
+                                    t.reason.contains("always-risky path src/auth/"),
+                                    "{label}: {}",
+                                    t.reason
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
