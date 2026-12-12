@@ -102,3 +102,55 @@ for (const route of ["/", "/get-started"])
       ),
     ).toBe(true);
   });
+
+test("free AI explains limits, backup keys and engine access", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Start with free AI." }).click();
+  const guide = page.locator("#free-ai");
+  await expect(
+    guide.getByText(/free models work out of the box/),
+  ).toBeVisible();
+  await guide.getByText("What if a model fills up?").click();
+  await expect(guide.getByText(/shared allowance/)).toBeVisible();
+  await guide.getByText("Add OpenRouter or Groq").click();
+  await expect(guide.getByText(/OpenRouter key/)).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Explore the engine/ }),
+  ).toHaveAttribute("href", /\/crates\/veeria-engine$/);
+  await guide.getByRole("link", { name: /Set up free AI/ }).click();
+  await expect(page).toHaveURL(/get-started#free-ai$/);
+  await expect(guide.getByText(/OpenRouter key/)).toBeVisible();
+});
+
+test("Lumi fishes, the fire changes the sky and the scene respects reduced motion", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const angler = page.getByRole("button", { name: "Fish with Lumi" });
+  await angler.click();
+  await expect(angler.locator(".trout")).toBeVisible();
+  await angler.click();
+  await expect(angler.locator(".trout")).toBeHidden();
+  const fire = page.getByRole("button", { name: /at the campfire/ });
+  await fire.click();
+  await expect(page.locator("html")).toHaveAttribute("data-night", "");
+  const reduced = await page.evaluate(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  await expect(angler.locator(".frames")).toHaveCSS(
+    "animation-name",
+    reduced ? "none" : "flipbook",
+  );
+  await expect(fire.locator("path").first()).toHaveCSS(
+    "animation-name",
+    reduced ? "none" : "blaze",
+  );
+  if (reduced)
+    await expect(page.locator(".near-bank")).toHaveCSS("transform", "none");
+  await expect(page.locator("iframe")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -8,6 +8,7 @@ import "@/styles/sample.css";
 import "@/styles/experience.css";
 import "@/styles/lumi.css";
 import "@/styles/responsive.css";
+import "@/styles/valley.css";
 const host =
   process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
 const origin =
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
     template: "%s · Veeria",
   },
   description:
-    "A desktop IDE for working with AI agents. See how Veeria handles routine edits and brings consequential decisions into focus.",
+    "A desktop IDE with an open-source engine. Start with free hosted AI or bring your own agent. Let Veeria handle routine edits and flag the decisions that need you.",
   icons: { icon: "/lumi.svg" },
 };
 const initTheme =

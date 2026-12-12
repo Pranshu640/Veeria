@@ -1,6 +1,6 @@
 "use client";
-import Image from "next/image";
-import { useId, useState, useEffect } from "react";
+import { useInView } from "framer-motion";
+import { useRef, useId, useState, useEffect } from "react";
 
 // Pixel shapes used for the yarn and pawprints.
 const palette: Record<string, string> = {
@@ -77,13 +77,19 @@ export function Lumi({
 }) {
   const [active, setActive] = useState(false);
   const id = useId();
+  const sprite = useRef<HTMLDivElement>(null);
+  const visible = useInView(sprite);
   useEffect(() => {
     if (!active) return;
     const timer = setTimeout(() => setActive(false), 4800);
     return () => clearTimeout(timer);
   }, [active]);
   return (
-    <div className={"lumi " + pose + (active ? " petted" : "")}>
+    <div
+      ref={sprite}
+      data-visible={visible}
+      className={"lumi " + pose + (active ? " petted" : "")}
+    >
       <Prints />
       <svg
         className="fluff"
@@ -114,21 +120,9 @@ export function Lumi({
         }}
         onBlur={() => setActive(false)}
       >
-        <Image
-          className="cat"
-          src={
-            "/lumi/" +
-            (pose === "play" || (pose === "nap" && !active)
-              ? "pounce"
-              : pose === "walk" || active
-                ? "hello"
-                : "sit") +
-            ".svg"
-          }
-          width={47}
-          height={54}
-          alt=""
-        />
+        <span className="cat" aria-hidden="true">
+          <span className="frames" />
+        </span>
         {pose === "play" && (
           <svg className="strand" viewBox="0 0 86 26" aria-hidden="true">
             <path

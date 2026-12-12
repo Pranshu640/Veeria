@@ -43,12 +43,24 @@ export default function Setup() {
         </p>
         <CopyBlock code={commands} />
       </section>
-      <section>
-        <h2>03 &nbsp; Connect an agent</h2>
+      <section id="free-ai">
+        <h2>03 &nbsp; Start with free AI</h2>
         <p>
-          Choose a free model through OpenCode or enter a provider key in
-          Veeria. If you have a supported CLI installed, sign in from Terminal
-          and select that connection in the app.
+          Keep the default OpenCode connection to try a free hosted model
+          without an API key. When a model is unavailable or rate-limited,
+          Veeria tries the next available model with your conversation context.
+        </p>
+        <p>
+          For a backup when OpenCode’s shared allowance runs out, add an
+          OpenRouter key in Settings. Veeria can then try OpenRouter’s free
+          models. You can also add a Groq key. Provider limits and pricing
+          apply. Only connect providers you trust with your code and chat
+          history.
+        </p>
+        <h3>Already use a coding agent?</h3>
+        <p>
+          Sign in to an installed CLI from Terminal and select that connection
+          in Veeria.
         </p>
         <Providers />
       </section>

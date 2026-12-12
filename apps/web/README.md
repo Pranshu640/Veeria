@@ -29,13 +29,15 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 - The desktop gallery near the bottom uses captures in `public/tour`. Select a scene or click the image to inspect it.
 - Select **Open the full IDE sample** to open the actual Veeria browser UI on the Taskly login project. Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
 - Try a different risk level, follow the sign-in map, show a Coach hint, then open **Walk through Taskly**. The walkthrough follows a separate sample request that loads a task list.
-- Tap Lumi throughout the page. Try the yarn in Coach or wake the sleeping cat after the walkthrough.
+- Tap Lumi throughout the page. Fish with Lumi at the lake, switch the sky at the campfire, roll the yarn in Coach or wake the sleeping cat after the walkthrough.
 
 ## How the demo ships
 
 `tooling/desktop-demo.mjs` builds the sibling desktop Vite project into ignored `public/taskly` using a dedicated asset base and demo mode. Only the output receives `tooling/launch.js`. It starts one of two fixed scenarios using the browser demo store and refuses native and non-demo projects. No desktop source is modified. The larger editor assets and Monaco workers load only when visitors open the sample. Closing the dialog unloads it. Demo preferences and walkthrough history can persist in browser storage.
 
-The sign-in map and Coach card use HTML controls. When updating the desktop captures, verify the zoom targets in `components/tour.tsx`. The landing-page Lumi poses are transparent SVG sprites in `public/lumi`. The 16-pixel desktop icon is separate. Regenerate the landscape and social image with `node tooling/print.mjs` from this directory using librsvg and cwebp. The local fonts include their licenses.
+The sign-in map and Coach card use HTML controls. When updating the desktop captures, verify the zoom targets in `components/tour.tsx`. The 16-pixel desktop icon is separate from the landing page artwork.
+
+From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The waterfall and campfire coordinates in `components/campsite.tsx` and `styles/valley.css` match the illustrations in `tooling/valley.mjs`. The local fonts include their licenses.
 
 ## Hosting
 

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
+import { Campsite, Waterfall } from "@/components/campsite";
 import { Landscape } from "@/components/landscape";
 import { Lumi } from "@/components/lumi";
 import { Flow } from "@/components/flow";
@@ -27,8 +28,9 @@ export default function Home() {
           </em>
         </h1>
         <p>
-          Veeria is a desktop IDE that sends routine work to your AI agent and
-          brings the changes that need your judgment into focus.
+          Veeria is a desktop IDE that handles routine edits and flags the
+          changes that need your judgment.{" "}
+          <a href="#free-ai">Start with free AI.</a>
         </p>
         <div className="row actions">
           <Link className="primary" href="/get-started">
@@ -47,7 +49,57 @@ export default function Home() {
           <SampleWindow />
         </div>
       </section>
-      <Risk />
+      <div className="valley">
+        <Waterfall />
+        <section className="wrap split" id="free-ai">
+          <div className="copy">
+            <div className="eyebrow">Free hosted AI</div>
+            <h2>
+              Code without a <em>subscription.</em>
+            </h2>
+            <p>
+              Start a task with a free model through OpenCode. If that model
+              hits a limit, Veeria tries the next one and brings your
+              conversation with it.
+            </p>
+            <Link href="/get-started#free-ai" className="inline">
+              Set up free AI →
+            </Link>
+          </div>
+          <div className="questions routes">
+            <details name="routing" open>
+              <summary>Start without an API key</summary>
+              <p>
+                OpenCode’s free models work out of the box. Open a project,
+                describe your change and review the plan. You don’t need an AI
+                account.
+              </p>
+            </details>
+            <details name="routing">
+              <summary>What if a model fills up?</summary>
+              <p>
+                Veeria rebuilds your thread from local history for the next
+                available model. If OpenCode’s shared allowance runs out, Veeria
+                skips its other models and tries your configured backups.
+              </p>
+            </details>
+            <details name="routing">
+              <summary>Add OpenRouter or Groq</summary>
+              <p>
+                Add an OpenRouter key to unlock the default free backup models.
+                You can also connect Groq with your own key. Check the model’s
+                pricing before you switch.
+              </p>
+            </details>
+            <small>
+              Free usage depends on provider limits and availability. Model
+              requests can include your code and project context.
+            </small>
+          </div>
+        </section>
+        <Risk />
+        <Campsite />
+      </div>
       <Flow />
       <Coach />
       <Explore />
@@ -124,6 +176,30 @@ export default function Home() {
               <Link href="/get-started">macOS source build guide</Link>.
             </p>
           </details>
+        </div>
+      </section>
+      <section className="source">
+        <div className="wrap">
+          <div className="eyebrow">Open source</div>
+          <h2>
+            See how <em>Veeria works.</em>
+          </h2>
+          <p>
+            Trace a model switch, read the rules behind a review or change them
+            for your own workflow. Veeria’s Rust engine is MIT-licensed.
+          </p>
+          <div className="row actions">
+            <a
+              href={repo + "/tree/main/crates/veeria-engine"}
+              className="primary"
+            >
+              <Icon name="git" />
+              Explore the engine ↗
+            </a>
+            <Link className="secondary" href="/get-started">
+              Build from source
+            </Link>
+          </div>
         </div>
       </section>
     </main>

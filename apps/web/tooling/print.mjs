@@ -1,4 +1,5 @@
-// Engraved panorama. Run with Node, librsvg & cwebp to regenerate the three transparent plates.
+// Engraved panorama. Run with Node, librsvg & cwebp to regenerate the landing page artwork.
+import { valley } from "./valley.mjs";
 import { execFileSync as run } from "node:child_process";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,13 +43,13 @@ function edge(points, v) {
 }
 const trace = (xy) =>
   xy.map(([x, y], i) => (i ? "L" : "M") + n(x) + " " + n(y)).join("");
-function ridge(points, v, base, ink, step, amp, skew, tree) {
+function ridge(points, v, base, ink, step, amp, skew, tree, full = false) {
   let xy = edge(points, v);
   path(trace(xy) + "V730H-60Z", base);
   if (tree)
     for (let i = 1; i < xy.length; i++) {
       let [x, y] = xy[i];
-      if (x > 290 && x < 1310) continue;
+      if (!full && x > 290 && x < 1310) continue;
       let h =
         tree *
         (0.04 + Math.pow(r(), 3) * 0.96) *
@@ -87,7 +88,7 @@ function ridge(points, v, base, ink, step, amp, skew, tree) {
   const lines = [];
   for (let i = 0; i < xy.length; i += 2) {
     let [x, y] = xy[i];
-    if (x > 550 && x < 1050) continue;
+    if (!full && x > 550 && x < 1050) continue;
     let slope =
       (xy[Math.min(i + 6, xy.length - 1)][1] - xy[Math.max(0, i - 6)][1]) / 10;
     let len =
@@ -117,16 +118,16 @@ function ridge(points, v, base, ink, step, amp, skew, tree) {
   }
   path(lines.join(""), ink, 0.78, 0.76);
 }
-function plate(name) {
-  plates += s;
+function plate(name, width = 1600, height = 720, pixels = 2800) {
+  if (height === 720) plates += s;
   let svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="720" viewBox="0 0 1600 720">' +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
     s +
     "</svg>";
   writeFileSync(temp + "/" + name + ".svg", svg);
   run("rsvg-convert", [
     "-w",
-    "2800",
+    String(pixels),
     temp + "/" + name + ".svg",
     "-o",
     temp + "/plate.png",
@@ -321,9 +322,10 @@ const social =
   "</g>" +
   '<g text-anchor="middle" fill="#241e19">' +
   '<text x="800" y="118" font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold" font-size="62" letter-spacing="-3">veeria</text>' +
-  '<text x="800" y="273" font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold" font-size="126" letter-spacing="-7">Ship code you</text>' +
-  '<text x="800" y="392" font-family="Georgia,serif" font-style="italic" font-size="146" letter-spacing="-6">understand.</text>' +
+  '<text x="800" y="273" font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold" font-size="94" letter-spacing="-7">Keep the agent moving.</text>' +
+  '<text x="800" y="392" font-family="Georgia,serif" font-style="italic" font-size="114" letter-spacing="-6">Stay in control.</text>' +
   '</g><path d="M470 438Q760 398 1124 427Q912 417 615 438" fill="none" stroke="#f66128" stroke-width="7" stroke-linecap="round"/></svg>';
 writeFileSync(temp + "/social.svg", social);
 run("rsvg-convert", [temp + "/social.svg", "-o", "app/opengraph-image.png"]);
+valley({ r, n, path, trace, edge, ridge, plate, append: (svg) => (s += svg) });
 rmSync(temp, { recursive: true });
