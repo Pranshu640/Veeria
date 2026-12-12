@@ -1,3 +1,4 @@
+import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
 import { SHORTCUTS_TAB } from '../commands/registry';
@@ -134,6 +135,7 @@ export function SettingsView() {
                   <Row label="Check command" hint="Runs in the project folder. Leave empty for a syntax check only." keys="test lint">
                     <TextField value={settings.checkCommand ?? ''} placeholder="npm test -- --run" mono onCommit={(v) => void save({ checkCommand: v.trim() || undefined })} />
                   </Row>
+                  <CheckTrustRow />
                 </Section>
               </>
             )}
@@ -317,5 +319,19 @@ function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; p
         <button className="btn sm" disabled={!draft.trim()} onClick={add}>Add</button>
       </div>
     </div>
+  );
+}
+
+/** Where the check command came from and whether it may run (VEE-080). */
+function CheckTrustRow() {
+  const { trust, busy } = useCheckTrust();
+  if (!trust || trust.origin !== 'file') return null;
+  const state = trust.state === 'trusted' ? 'Trusted: runs after each step.' : trust.state === 'declined' ? 'Not trusted: it won’t run.' : 'Not trusted yet: it won’t run until you say so.';
+  return (
+    <Row label="Command from the repository" hint={`${originLabel(trust)} sets ${trust.command}. ${state}`} keys="trust check">
+      {trust.state === 'trusted'
+        ? <button className="btn sm" disabled={busy} onClick={() => void answerCheckTrust(false)}>Stop trusting</button>
+        : <button className="btn sm" disabled={busy} onClick={() => void answerCheckTrust(true)}>Trust and run</button>}
+    </Row>
   );
 }

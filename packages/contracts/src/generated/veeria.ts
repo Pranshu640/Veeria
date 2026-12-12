@@ -60,6 +60,36 @@ projectDefaults?: ProjectSettings, };
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
 /**
+ * A project's check command and the person's consent to run it (VEE-080).
+ * A command from the repository's `.veeria/settings.json` never runs until the
+ * person trusts this exact command for this project; a changed command asks again.
+ */
+export type CheckTrust = { 
+/**
+ * Exactly what runs after each applied step, through `sh -c`.
+ */
+command: string, 
+/**
+ * Absolute folder it runs in (the project root).
+ */
+cwd: string, 
+/**
+ * Where the command came from.
+ */
+origin: SettingsSource, state: CheckTrustState, };
+
+/**
+ * Trust (or decline) running this exact check command in this project.
+ */
+export type CheckTrustSet = { projectId: string, command: string, trust: boolean, };
+
+/**
+ * Whether the person has agreed to let veeria run a project's check command.
+ * `unknown` means they haven't been asked about this exact command yet.
+ */
+export type CheckTrustState = "unknown" | "trusted" | "declined";
+
+/**
  * A step that was applied and can be rewound to (History).
  */
 export type CheckpointInfo = { stepId: string, planId: string, order: number, file: string, intent: string, at: number, status: StepStatus, 
@@ -709,7 +739,11 @@ project?: ProjectSettings, projectSource?: SettingsSource,
  * Keys set by `.veeria/settings.json`; edits to them in veeria are shadowed
  * until the file changes.
  */
-fileKeys: Array<string>, };
+fileKeys: Array<string>, 
+/**
+ * The project's check command, where it came from and whether it may run.
+ */
+checkTrust?: CheckTrust, };
 
 /**
  * Where a project's effective settings came from, strongest first.

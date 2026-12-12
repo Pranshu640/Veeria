@@ -27,6 +27,7 @@ import { useOnboarding } from './onboarding/sample';
 
 import { FeedbackDialog, CrashNotice } from './feedback/FeedbackDialog';
 import { LeaveDialog } from './shell/Unsaved';
+import { CheckTrustPrompt, wireCheckTrust } from './settings/checkTrust';
 export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
@@ -40,6 +41,7 @@ export function App() {
   }, [theme]);
 
   const core = useStore((s) => s.core);
+  useEffect(() => { if (core) wireCheckTrust(); }, [core]);
   const onboarded = usePrefs((p) => p.onboarded);
   const asked = useOnboarding((s) => s.open);
   const onboarding = asked || (core && !onboarded && !hasProject);
@@ -70,6 +72,7 @@ export function App() {
       <FeedbackDialog />
       <LeaveDialog />
       <CrashNotice />
+      <CheckTrustPrompt />
     </div>
   );
 }
