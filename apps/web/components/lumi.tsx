@@ -107,10 +107,10 @@ export function Lumi({
         className="kitten"
         aria-label={
           pose === "play"
-            ? "Roll Lumi’s yarn"
+            ? "Roll the cat’s yarn"
             : pose === "nap"
-              ? "Wake Lumi"
-              : "Pet Lumi"
+              ? "Wake the cat"
+              : "Pet the cat"
         }
         aria-expanded={active}
         aria-controls={id}

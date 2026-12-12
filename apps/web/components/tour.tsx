@@ -24,7 +24,7 @@ const shots = [
   },
   {
     name: "Coach",
-    text: "Take the keyboard for one route. Lumi checks your attempt and offers a hint.",
+    text: "Take the keyboard for one route. Veeria checks your attempt and offers a hint.",
     origin: "46% 22%",
     scale: 1.92,
   },

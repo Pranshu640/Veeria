@@ -11,13 +11,13 @@ import { Lumi } from "./lumi";
 import { Icon } from "./icons";
 
 type Scene = "login" | "walk";
-type Pane = "Files" | "Editor" | "Lumi";
-const panes: Pane[] = ["Files", "Editor", "Lumi"];
+type Pane = "Files" | "Editor" | "Agent";
+const panes: Pane[] = ["Files", "Editor", "Agent"];
 
 function showPane(viewport: HTMLDivElement | null, pane: Pane) {
   if (!viewport) return;
   const overflow = viewport.scrollWidth - viewport.clientWidth;
-  const stops = { Files: 0, Editor: overflow / 2, Lumi: overflow };
+  const stops = { Files: 0, Editor: overflow / 2, Agent: overflow };
   viewport.scrollLeft = stops[pane];
 }
 function demoUrl(scene: Scene) {
@@ -166,7 +166,7 @@ function Workspace({
     if (!ready || !viewport.current) return;
     const el = viewport.current;
     const position = () =>
-      showPane(el, scene === "walk" || step === 2 ? "Editor" : "Lumi");
+      showPane(el, scene === "walk" || step === 2 ? "Editor" : "Agent");
     position();
     const resize = new ResizeObserver(position);
     resize.observe(el);
@@ -254,8 +254,8 @@ function Workspace({
         {scene === "walk"
           ? "Step through the route to see where Taskly loads more data than it needs."
           : [
-              "Choose two answers in Lumi, then select “Answer and plan”.",
-              "Check the five files in Lumi, then approve the plan.",
+              "Choose two answers in the agent panel, then select “Answer and plan”.",
+              "Check the five files in the agent panel, then approve the plan.",
               "Review the proposed edits in the editor before applying each step.",
             ][step]}
         {embedded && <small>Scripted demo · Use sample data only</small>}

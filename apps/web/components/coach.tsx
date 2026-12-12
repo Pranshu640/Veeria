@@ -14,7 +14,7 @@ export function Coach() {
           Take over <em>when you want to.</em>
         </h2>
         <p>
-          Pick a step you want to write yourself. Lumi can give you a hint on
+          Pick a step you want to write yourself. Veeria can give you a hint on
           the line you’re working on. Leave the other steps with the agent.
         </p>
         <Desktop>Try Coach in the IDE ↗</Desktop>

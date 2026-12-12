@@ -54,9 +54,9 @@ function Fishing() {
   return (
     <button
       className="angler"
-      aria-label="Fish with Lumi"
+      aria-label="Go fishing with the cat"
       aria-pressed={caught}
-      title={caught ? "Release the fish" : "Fish with Lumi"}
+      title={caught ? "Release the fish" : "Go fishing with the cat"}
       onClick={() => setCaught(!caught)}
     >
       <span className="frames" aria-hidden="true" />
