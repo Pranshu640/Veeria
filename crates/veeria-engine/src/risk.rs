@@ -128,7 +128,9 @@ pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSet
     {
         Some(format!("always-risky path {p}"))
     } else if let Some(f) = facts.removes_called.first() {
-        Some(format!("removes {f}, which other code still calls (rule 8)"))
+        Some(format!(
+            "removes {f}, which other code still calls (rule 8)"
+        ))
     } else {
         pattern_hit(facts.old_text, facts.new_text)
             .map(|(n, what)| format!("looks like {what} (rule {n})"))
@@ -305,14 +307,24 @@ mod tests {
     /// formatting proof resolves to the strictest rule, and the reason names it.
     #[test]
     fn strictest_rule_wins() {
-        let tiers = [None, Some("routine"), Some("mechanical"), Some("risky"), Some("")];
+        let tiers = [
+            None,
+            Some("routine"),
+            Some("mechanical"),
+            Some("risky"),
+            Some(""),
+        ];
         for agent in tiers {
             for risky_path in [false, true] {
                 for review_everything in [false, true] {
                     for auto in [false, true] {
                         for mechanical in [None, Some("whitespace and formatting only")] {
                             let s = ProjectSettings {
-                                risky_paths: if risky_path { vec!["src/auth/".into()] } else { vec![] },
+                                risky_paths: if risky_path {
+                                    vec!["src/auth/".into()]
+                                } else {
+                                    vec![]
+                                },
                                 review_everything,
                                 auto_apply_mechanical: auto,
                                 ..Default::default()
@@ -327,20 +339,29 @@ mod tests {
                             let a = agent.map(ann);
                             let t = decide(a.as_ref(), &f, &s);
                             let label = format!("{agent:?} path={risky_path} all={review_everything} auto={auto} mech={mechanical:?}");
-                            let expect = if review_everything || risky_path || agent == Some("risky") {
-                                Tier::Risky
-                            } else if mechanical.is_some() && auto {
-                                Tier::Mechanical
-                            } else if matches!(agent, Some("routine") | Some("mechanical")) {
-                                Tier::Routine
-                            } else {
-                                Tier::Risky
-                            };
+                            let expect =
+                                if review_everything || risky_path || agent == Some("risky") {
+                                    Tier::Risky
+                                } else if mechanical.is_some() && auto {
+                                    Tier::Mechanical
+                                } else if matches!(agent, Some("routine") | Some("mechanical")) {
+                                    Tier::Routine
+                                } else {
+                                    Tier::Risky
+                                };
                             assert_eq!(t.tier, expect, "{label}: {}", t.reason);
                             if review_everything {
-                                assert!(t.reason.contains("review everything"), "{label}: {}", t.reason);
+                                assert!(
+                                    t.reason.contains("review everything"),
+                                    "{label}: {}",
+                                    t.reason
+                                );
                             } else if risky_path {
-                                assert!(t.reason.contains("always-risky path src/auth/"), "{label}: {}", t.reason);
+                                assert!(
+                                    t.reason.contains("always-risky path src/auth/"),
+                                    "{label}: {}",
+                                    t.reason
+                                );
                             }
                         }
                     }

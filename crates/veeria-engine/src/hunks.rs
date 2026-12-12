@@ -141,6 +141,14 @@ fn syntax_shape(language: &tree_sitter::Language, text: &str) -> Option<Vec<Stri
         return None;
     }
     let mut out = vec![];
+    // Everything the grammar skips between tokens must be plain ASCII whitespace:
+    // a grammar may silently skip characters (such as U+200B) that the language
+    // itself rejects, and those must never pass as formatting.
+    let mut last = 0usize;
+    let gap_ok = |gap: &str| {
+        gap.bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    };
     let mut stack = vec![(root, false)];
     while let Some((node, closing)) = stack.pop() {
         if closing {
@@ -149,11 +157,17 @@ fn syntax_shape(language: &tree_sitter::Language, text: &str) -> Option<Vec<Stri
         }
         let kind = node.kind();
         let atomic = node.child_count() == 0
-            || ["string", "template", "regex", "comment", "jsx_text", "heredoc"]
-                .iter()
-                .any(|k| kind.contains(k));
+            || [
+                "string", "template", "regex", "comment", "jsx_text", "heredoc",
+            ]
+            .iter()
+            .any(|k| kind.contains(k));
         if atomic {
             // Literals, comments and tokens are compared byte for byte.
+            if !gap_ok(text.get(last..node.start_byte())?) {
+                return None;
+            }
+            last = last.max(node.end_byte());
             let t = node.utf8_text(text.as_bytes()).ok()?;
             out.push(format!("{kind}:{t}"));
             continue;
@@ -165,6 +179,9 @@ fn syntax_shape(language: &tree_sitter::Language, text: &str) -> Option<Vec<Stri
         for c in children.into_iter().rev() {
             stack.push((c, false));
         }
+    }
+    if !gap_ok(text.get(last..)?) {
+        return None;
     }
     Some(out)
 }
@@ -380,7 +397,11 @@ mod tests {
                 "function f(): number {\n  return\n  42;\n}\n",
             ),
             // A second space inside a template string changes the string.
-            ("a.js", "const s = `hello ${name}`\n", "const s = `hello  ${name}`\n"),
+            (
+                "a.js",
+                "const s = `hello ${name}`\n",
+                "const s = `hello  ${name}`\n",
+            ),
             ("a.ts", "const s = 'a b'\n", "const s = 'a  b'\n"),
             // YAML indentation moves a key out of its parent; unknown formats never pass.
             ("config.yml", "server:\n  port: 80\n", "server:\nport: 80\n"),
@@ -399,13 +420,24 @@ mod tests {
                 "import a from 'a'\nimport b from 'b'\nrun()\n",
                 "import b from 'b'\nimport a from 'a'\nrun()\n",
             ),
-            ("main.py", "import setup_env\nimport app\n", "import app\nimport setup_env\n"),
+            (
+                "main.py",
+                "import setup_env\nimport app\n",
+                "import app\nimport setup_env\n",
+            ),
             // Python indentation and continuation.
-            ("a.py", "def f():\n    x()\n    y()\n", "def f():\n    x()\ny()\n"),
+            (
+                "a.py",
+                "def f():\n    x()\n    y()\n",
+                "def f():\n    x()\ny()\n",
+            ),
             // JSX text whitespace is visible text.
             ("a.jsx", "const e = <p>a b</p>\n", "const e = <p>a  b</p>\n"),
             // Comments are not code, but a changed comment is still a change.
             ("a.ts", "// keep  this\nf()\n", "// keep this\nf()\n"),
+            // Characters the grammar skips but the language rejects.
+            ("a.py", "x = 1\n", "x\u{200b} = 1\n"),
+            ("a.ts", "const x = 1\n", "const x =\u{a0}1\n"),
             // Other languages have no grammar yet.
             ("lib.rs", "fn f(){}\n", "fn f() {}\n"),
         ];

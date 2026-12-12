@@ -477,7 +477,12 @@ impl Gate {
         for rh in raw {
             let symbol = symbol_for(&rh, &before_syms, &after_syms);
             let ann = match_annotation(&args.changes, &symbol);
-            let mech = hunks::mechanical_reason(&rh, &before, &file);
+            // The proof parses the file twice per hunk; skip it when it cannot be used.
+            let mech = if self.settings.auto_apply_mechanical && !self.settings.review_everything {
+                hunks::mechanical_reason(&rh, &before, &file)
+            } else {
+                None
+            };
             let removes: Vec<String> = removed_called
                 .iter()
                 .filter(|q| {
