@@ -5,7 +5,7 @@ models, and the first-run setup asks which one you want.
 
 | Mode | What powers veeria | Needs |
 | --- | --- | --- |
-| Free | A pool of free compute: OpenCode's free models, then the free models of every provider you connected (OpenRouter's free models, Groq's free tier, Google AI Studio's free tier on Flash and Gemma, Free.ai) | Nothing for OpenCode; a free key for the others |
+| Free | A pool of free compute: OpenCode's free models, then the free models of every provider you connected (OpenRouter's free models, Groq's free tier, Free.ai). Google keys are billed by their project, which veeria can't see, so Google stays in Premium | Nothing for OpenCode; a free key for the others |
 | Premium | Your own API keys | A key for OpenRouter, OpenAI, Anthropic, Google Gemini, Groq or GMI Cloud (DeepSeek, Mistral and xAI go through OpenCode) |
 | Sub | Your coding plan through its own CLI | Codex, Claude Code, Gemini CLI or Antigravity, signed in (see [agent-clis.md](agent-clis.md)) |
 

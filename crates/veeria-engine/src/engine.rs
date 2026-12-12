@@ -57,6 +57,8 @@ struct Inner {
     probes: tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::agents::Probe>)>>,
     /// Models each native provider listed for the saved key (VEE-092), reused for 10 minutes.
     natives: Mutex<HashMap<String, (std::time::Instant, Vec<crate::agents::native::Listed>)>>,
+    /// Bumped when a provider's key changes, so a listing fetched with the old key is dropped.
+    key_gen: Mutex<HashMap<String, u64>>,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -244,6 +246,7 @@ impl Engine {
             agent_events,
             probes: Default::default(),
             natives: Default::default(),
+            key_gen: Default::default(),
         }));
         engine.migrate_keys();
         let e = engine.clone();
@@ -1187,7 +1190,7 @@ impl Engine {
             .collect();
         self.set_key_providers(ps)?;
         if crate::agents::native::handles(provider) {
-            self.0.natives.lock().unwrap().remove(provider);
+            self.native_key_changed(provider);
             return Ok(());
         }
         self.restart_idle_sidecars().await;
@@ -2063,6 +2066,7 @@ impl Engine {
             ModelRef::parse(&chain[idx])
         };
         let cli_kind = crate::agents::Kind::from_provider(&model.provider);
+        let native_key = cli_kind.and_then(|k| self.native_key(k));
         // A thread that switched between OpenCode and a CLI (or between CLIs)
         // starts a fresh session there, with its history handed over.
         let stale = {
@@ -2074,7 +2078,10 @@ impl Engine {
             let keep = match (&t.session, cli_kind) {
                 (None, _) => true,
                 (Some(s), None) => !crate::agents::is_cli_session(s),
-                (Some(_), Some(k)) => t.cli.as_ref().is_some_and(|c| c.kind() == k),
+                (Some(_), Some(k)) => t
+                    .cli
+                    .as_ref()
+                    .is_some_and(|c| c.kind() == k && c.uses_key(native_key.as_deref())),
             };
             if keep {
                 None
@@ -2131,7 +2138,7 @@ impl Engine {
                             instructions: crate::agents::instructions(&agent_md),
                             mcp_url: self.0.bridge.mcp_url(&s),
                             events: self.0.agent_events.clone(),
-                            key: self.native_key(kind),
+                            key: native_key.clone(),
                         },
                     )
                     .await?;
@@ -4292,7 +4299,13 @@ impl Engine {
     }
 
     pub async fn models_list(&self, project_id: &str) -> Result<Vec<ModelInfo>> {
-        let v = self.client(project_id)?.providers().await?;
+        // Native providers don't need OpenCode: its failure only empties its own part.
+        let v = match self.client(project_id) {
+            Ok(c) => c.providers().await,
+            Err(e) => Err(e),
+        };
+        let opencode_err = v.as_ref().err().map(|e| e.to_string());
+        let v = v.unwrap_or_default();
         let mut out = vec![];
         for p in v["providers"].as_array().cloned().unwrap_or_default() {
             let pid = p["id"].as_str().unwrap_or("").to_string();
@@ -4337,15 +4350,7 @@ impl Engine {
                     model: l.id.clone(),
                     name: l.name,
                     free: l.free,
-                    privacy: if l.free
-                        && matches!(
-                            api,
-                            crate::agents::native::Api::Google | crate::agents::native::Api::FreeAi
-                        ) {
-                        Privacy::MayTrain
-                    } else {
-                        privacy_of(&full, l.free)
-                    },
+                    privacy: privacy_of(&full, l.free),
                     role: if l.id.contains("flash")
                         || l.id.contains("mini")
                         || l.id.contains("haiku")
@@ -4357,6 +4362,17 @@ impl Engine {
                     },
                 });
             }
+        }
+        if let Some(e) = opencode_err {
+            if out.is_empty() {
+                return Err(anyhow!(e));
+            }
+            self.log(
+                Some(project_id),
+                LogSource::Engine,
+                LogLevel::Warn,
+                format!("OpenCode's models are missing from the list: {e}"),
+            );
         }
         // Agent CLIs that are installed and signed in (VEE-064), in their own order.
         for p in self.agent_probes(false).await {
@@ -4415,12 +4431,27 @@ impl Engine {
                 }
             }
         }
+        let gen_of = |a: Api| {
+            self.0
+                .key_gen
+                .lock()
+                .unwrap()
+                .get(a.id())
+                .copied()
+                .unwrap_or(0)
+        };
+        let gens: HashMap<&'static str, u64> =
+            ask.iter().map(|(a, _)| (a.id(), gen_of(*a))).collect();
         let got = futures_util::future::join_all(
             ask.iter()
                 .map(|(a, k)| async move { (*a, list_models(*a, k).await) }),
         )
         .await;
         for (a, r) in got {
+            // The key changed while this was in flight: the answer is for the old key.
+            if gens.get(a.id()) != Some(&gen_of(a)) {
+                continue;
+            }
             match r {
                 Ok(l) => {
                     self.0
@@ -4440,6 +4471,19 @@ impl Engine {
         }
         out.sort_by_key(|(a, _)| APIS.iter().position(|x| x == a));
         out
+    }
+
+    /// Forgets a provider's model list after its key changed. Sessions pick up
+    /// the new key on their next turn (see `uses_key`).
+    fn native_key_changed(&self, provider: &str) {
+        *self
+            .0
+            .key_gen
+            .lock()
+            .unwrap()
+            .entry(provider.to_string())
+            .or_default() += 1;
+        self.0.natives.lock().unwrap().remove(provider);
     }
 
     /// Whether a model is free, as far as veeria knows.
@@ -4502,7 +4546,7 @@ impl Engine {
         self.save_key(provider, key)?;
         if crate::agents::native::handles(provider) {
             // veeria calls this provider itself: list its models again, OpenCode never sees the key.
-            self.0.natives.lock().unwrap().remove(provider);
+            self.native_key_changed(provider);
             return Ok(());
         }
         // OpenCode reads keys at start (OPENCODE_AUTH_CONTENT); nothing goes to its auth store.
@@ -5527,11 +5571,7 @@ impl Engine {
                         provider,
                         model,
                         free,
-                        privacy: if free {
-                            privacy_of(&full, free)
-                        } else {
-                            Privacy::Retained
-                        },
+                        privacy: privacy_of(&full, free),
                         requests_today: count,
                         limit_today: None,
                     },
@@ -5560,22 +5600,24 @@ impl Engine {
         let Ok(pid) = self.thread_project(thread_id) else {
             return false;
         };
+        // Free or paid is known from the provider's list; load it if the picker hasn't yet.
+        self.native_models(false).await;
         let chain = self.model_chain(&pid);
-        let (failed, mode) = {
+        let (failed, idx, mode) = {
             let st = self.0.st.lock().unwrap();
             let Some(t) = st.threads.get(thread_id) else {
                 return false;
             };
-            (
-                chain[t.model_idx.min(chain.len() - 1)].clone(),
-                t.thread.mode,
-            )
+            let idx = t.model_idx.min(chain.len() - 1);
+            (chain[idx].clone(), idx, t.thread.mode)
         };
         if !self.model_is_free(&failed) {
             return false;
         }
         self.mark_limited(&failed, opencode::is_provider_wide_limit(msg));
-        if chain.iter().all(|m| self.is_limited(m)) {
+        // Free never turns into paid on its own: the next model must be free too.
+        let next = chain.iter().skip(idx + 1).find(|m| !self.is_limited(m));
+        if !next.is_some_and(|m| self.model_is_free(m)) {
             return false;
         }
         let last = self
@@ -5624,8 +5666,16 @@ impl Engine {
         {
             Ok(()) => true,
             Err(e) => {
+                // The old turn's session is gone: settle the thread here.
                 tracing::warn!("moving on from {failed}: {e}");
-                false
+                self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+                self.emit(ServerEvent::AgentError {
+                    thread_id: thread_id.into(),
+                    message: format!(
+                        "{failed} hit its limit and the next free model could not start: {e}"
+                    ),
+                });
+                true
             }
         }
     }
@@ -5923,7 +5973,9 @@ fn privacy_of(model: &str, free: bool) -> Privacy {
         || model.starts_with("lmstudio/")
     {
         Privacy::Private
-    } else if (free && model.starts_with("opencode/")) || model.ends_with(":free") {
+    } else if (free && (model.starts_with("opencode/") || model.starts_with("freeai/")))
+        || model.ends_with(":free")
+    {
         Privacy::MayTrain
     } else {
         Privacy::Retained

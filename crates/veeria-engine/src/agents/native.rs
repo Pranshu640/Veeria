@@ -131,6 +131,8 @@ fn http() -> reqwest::Client {
     C.get_or_init(|| {
         reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(20))
+            // A redirect could carry x-api-key to another origin: never follow one.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default()
     })
@@ -234,10 +236,10 @@ pub fn parse_models(api: Api, v: &Value) -> Vec<Listed> {
                         || m["self_hosted"].as_bool().unwrap_or(false)
                         || !id.contains('/')
                 }
-                // Groq's free tier covers every model (rate limited); Google
-                // AI Studio's covers the Flash and Gemma models.
+                // Groq's free tier covers every model (rate limited). A Google key's
+                // tier depends on its project's billing, which veeria can't see,
+                // so Google models never count as free.
                 Api::Groq => true,
-                Api::Google => id.contains("flash") || id.starts_with("gemma"),
                 _ => false,
             };
             Some(Listed { id, name, free })
@@ -311,6 +313,10 @@ fn is_chat_model(api: Api, id: &str, m: &Value) -> bool {
 
 /// Steps (model calls) one turn may take before veeria stops it.
 const MAX_STEPS: usize = 60;
+/// Most tool calls one model reply may make.
+const MAX_CALLS: usize = 64;
+/// Largest file the read tool opens.
+const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
 /// Most characters a read-only tool hands back.
 const MAX_TOOL_OUTPUT: usize = 60_000;
 
@@ -343,6 +349,11 @@ impl Native {
         self.api
     }
 
+    /// Whether this session was started with `key` (a replaced key needs a new session).
+    pub fn uses_key(&self, key: Option<&str>) -> bool {
+        key == Some(self.key.as_str())
+    }
+
     pub fn accepts(&self, f: &FilePart) -> bool {
         match self.api {
             Api::Anthropic => f.is_image() || f.is_pdf(),
@@ -369,6 +380,8 @@ impl Native {
             .unwrap()
             .push(user_message(self.api.style(), text, files));
         let _ = turn.events.send((turn.session.clone(), AgentEvent::Busy));
+        // Held across the spawn so a Stop can't slip in before the handle is stored.
+        let mut run = self.run.lock().unwrap();
         let task = tokio::spawn(async move {
             if let Err(e) = turn.run().await {
                 let _ = turn
@@ -377,7 +390,7 @@ impl Native {
             }
             let _ = turn.events.send((turn.session.clone(), AgentEvent::Idle));
         });
-        *self.run.lock().unwrap() = Some(task.abort_handle());
+        *run = Some(task.abort_handle());
         Ok(())
     }
 
@@ -390,6 +403,15 @@ impl Native {
                     .events
                     .send((self.start.session.clone(), AgentEvent::Idle));
             }
+        }
+    }
+}
+
+impl Drop for Native {
+    /// A dropped session never keeps calling the provider.
+    fn drop(&mut self) {
+        if let Some(h) = self.run.get_mut().unwrap().take() {
+            h.abort();
         }
     }
 }
@@ -516,6 +538,11 @@ pub fn fold(
                     .as_u64()
                     .unwrap_or(r.calls.len().saturating_sub(1) as u64)
                     as usize;
+                if i >= MAX_CALLS {
+                    return Err(anyhow!(
+                        "the model sent more than {MAX_CALLS} tool calls at once"
+                    ));
+                }
                 while r.calls.len() <= i {
                     r.calls.push(Call::default());
                 }
@@ -703,21 +730,27 @@ impl Turn {
             }
             let mut results = vec![];
             for c in calls {
-                let args: Value = serde_json::from_str(if c.args.trim().is_empty() {
+                let parsed: Result<Value, _> = serde_json::from_str(if c.args.trim().is_empty() {
                     "{}"
                 } else {
                     &c.args
-                })
-                .unwrap_or(json!({}));
+                });
+                let args = parsed.as_ref().cloned().unwrap_or(json!({}));
                 let label = label(&c.name, &args);
                 self.send(AgentEvent::Tool {
                     id: c.id.clone(),
                     label: label.clone(),
                     state: ToolState::Run,
                 });
-                let (out, ok) = match self.tool(&c.name, &args).await {
-                    Ok(o) => (o, true),
-                    Err(e) => (format!("error: {e}"), false),
+                let (out, ok) = match &parsed {
+                    Err(e) => (
+                        format!("error: the arguments are not valid JSON ({e})"),
+                        false,
+                    ),
+                    Ok(_) => match self.tool(&c.name, &args).await {
+                        Ok(o) => (o, true),
+                        Err(e) => (format!("error: {e}"), false),
+                    },
                 };
                 self.send(AgentEvent::Tool {
                     id: c.id.clone(),
@@ -776,22 +809,31 @@ impl Turn {
             return Ok(reply);
         }
         let mut stream = r.bytes_stream();
-        let mut buf = String::new();
+        // Bytes until a whole line is in: a chunk can end inside a UTF-8 character.
+        let mut buf: Vec<u8> = vec![];
+        let mut finished = false;
         while let Some(chunk) = stream.next().await {
-            buf.push_str(&String::from_utf8_lossy(&chunk?));
-            while let Some(nl) = buf.find('\n') {
-                let line = buf[..nl].trim_end_matches('\r').to_string();
-                buf.drain(..=nl);
-                let Some(data) = line.strip_prefix("data:") else {
+            buf.extend_from_slice(&chunk?);
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let raw: Vec<u8> = buf.drain(..=nl).collect();
+                let line = String::from_utf8_lossy(&raw);
+                let Some(data) = line.trim_end().strip_prefix("data:") else {
                     continue;
                 };
                 let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
+                if data == "[DONE]" {
+                    finished = true;
+                    continue;
+                }
+                if data.is_empty() {
                     continue;
                 }
                 let Ok(ev) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
+                if is_end(style, &ev) {
+                    finished = true;
+                }
                 let before = thinking;
                 if let Some(t) = fold(style, &mut reply, &ev, &mut thinking)? {
                     self.send(AgentEvent::Delta {
@@ -803,6 +845,11 @@ impl Turn {
                     self.send(AgentEvent::Thinking);
                 }
             }
+        }
+        if !finished {
+            return Err(anyhow!(
+                "the connection closed before the reply was complete"
+            ));
         }
         Ok(reply)
     }
@@ -842,6 +889,16 @@ impl Turn {
                     .join("\n")
             })
             .unwrap_or_default())
+    }
+}
+
+/// Whether a streamed event marks the end of the reply.
+pub fn is_end(style: Style, ev: &Value) -> bool {
+    match style {
+        Style::OpenAi => ev["choices"][0]["finish_reason"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty()),
+        Style::Anthropic => ev["type"] == "message_stop",
     }
 }
 
@@ -942,25 +999,42 @@ fn cap(mut s: String) -> String {
 
 pub fn read_file(root: &Path, args: &Value) -> Result<String> {
     let p = inside(root, args["path"].as_str().unwrap_or(""))?;
+    let meta = std::fs::metadata(&p)?;
+    if !meta.is_file() {
+        return Err(anyhow!("not a file"));
+    }
+    if meta.len() > MAX_READ_BYTES {
+        return Err(anyhow!(
+            "the file is {} MB, too large to read; use grep to find what you need",
+            meta.len() / (1024 * 1024)
+        ));
+    }
     let bytes = std::fs::read(&p)?;
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return Err(anyhow!("binary file"));
     }
     let text = String::from_utf8_lossy(&bytes);
-    let offset = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
-    let limit = args["limit"].as_u64().unwrap_or(400).clamp(1, 2000) as usize;
     let total = text.lines().count();
-    let mut out: String = text
-        .lines()
-        .enumerate()
-        .skip(offset - 1)
-        .take(limit)
-        .map(|(i, l)| format!("{:>5}  {l}\n", i + 1))
-        .collect();
-    if offset - 1 + limit < total {
+    let offset = args["offset"].as_u64().unwrap_or(1).max(1);
+    if offset as usize > total.max(1) {
+        return Err(anyhow!("offset {offset} is past the end ({total} lines)"));
+    }
+    let offset = offset as usize;
+    let limit = args["limit"].as_u64().unwrap_or(400).clamp(1, 2000) as usize;
+    let mut out = String::new();
+    let mut last = offset - 1;
+    for (i, l) in text.lines().enumerate().skip(offset - 1).take(limit) {
+        let l: String = l.chars().take(2000).collect();
+        out.push_str(&format!("{:>5}  {l}\n", i + 1));
+        last = i + 1;
+        if out.len() > MAX_TOOL_OUTPUT {
+            break;
+        }
+    }
+    if last < total {
         out.push_str(&format!(
             "[{total} lines in all; read on with offset {}]\n",
-            offset + limit
+            last + 1
         ));
     }
     Ok(cap(out))
@@ -1120,6 +1194,24 @@ mod tests {
     }
 
     #[test]
+    fn end_markers_and_bounds() {
+        assert!(is_end(
+            Style::OpenAi,
+            &json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+        ));
+        assert!(!is_end(
+            Style::OpenAi,
+            &json!({"choices": [{"delta": {"content": "a"}, "finish_reason": null}]})
+        ));
+        assert!(is_end(Style::Anthropic, &json!({"type": "message_stop"})));
+        let mut r = Reply::default();
+        let mut th = false;
+        let far = json!({"choices": [{"delta": {"tool_calls": [{"index": 1_000_000, "function": {"name": "x"}}]}}]});
+        assert!(fold(Style::OpenAi, &mut r, &far, &mut th).is_err());
+        assert!(r.calls.is_empty());
+    }
+
+    #[test]
     fn file_tools_stay_in_the_project() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.py"), "one\ntwo\nthree\n").unwrap();
@@ -1128,6 +1220,8 @@ mod tests {
         assert!(out.starts_with("    2  two\n") && out.contains("offset 3"));
         assert_eq!(list_dir(d.path(), &json!({})).unwrap(), "a.py\nsrc/");
         assert!(read_file(d.path(), &json!({"path": "../etc/passwd"})).is_err());
+        assert!(read_file(d.path(), &json!({"path": "a.py", "offset": u64::MAX})).is_err());
+        assert!(read_file(d.path(), &json!({"path": "src"})).is_err());
         assert!(grep(d.path(), &json!({"pattern": "tw."}))
             .unwrap()
             .contains("a.py:2: two"));

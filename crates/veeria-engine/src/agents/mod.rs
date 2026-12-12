@@ -221,6 +221,14 @@ impl Session {
         }
     }
 
+    /// False for a native session whose key was replaced or removed since it started.
+    pub fn uses_key(&self, key: Option<&str>) -> bool {
+        match self {
+            Session::Native(n) => n.uses_key(key),
+            _ => true,
+        }
+    }
+
     /// Whether this CLI can take an attached image or PDF (VEE-068): Codex
     /// takes images, Claude Code images and PDFs, an ACP agent what its
     /// prompt capabilities say.
@@ -349,6 +357,8 @@ pub async fn ask_once(
             .find(|t| !t.is_empty())
             .map(String::from);
         match (answer, error) {
+            // A native turn that failed after some text is a failure, so the caller falls back.
+            (Some(_), Some(e)) if !kind.is_cli() => Err(anyhow::anyhow!(e)),
             (Some(a), _) => Ok(a),
             (None, Some(e)) => Err(anyhow::anyhow!(e)),
             (None, None) => Err(anyhow::anyhow!("{} returned nothing", kind.name())),
@@ -600,10 +610,9 @@ mod tests {
             assert_eq!(Kind::from_provider(k.id()), Some(k));
         }
         assert_eq!(Kind::from_provider("opencode"), None);
-        assert_eq!(
-            Kind::from_provider("openrouter"),
-            Some(Kind::Api(native::Api::OpenRouter))
-        );
+        // VEERIA_PROVIDERS_VIA_OPENCODE=1 hands these back to OpenCode.
+        let expect = native::enabled().then_some(Kind::Api(native::Api::OpenRouter));
+        assert_eq!(Kind::from_provider("openrouter"), expect);
         assert!(!Kind::Api(native::Api::Gmi).is_cli());
         assert!(is_cli_session("cli_123"));
         assert!(!is_cli_session("ses_123"));
