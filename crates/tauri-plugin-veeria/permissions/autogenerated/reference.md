@@ -6,6 +6,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 
 - `allow-project-open`
 - `allow-project-settings-update`
+- `allow-agent-start`
 - `allow-check-trust-set`
 - `allow-thread-create`
 - `allow-thread-send`
@@ -84,6 +85,32 @@ Everything the veeria desktop UI needs: all veeria commands.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`veeria:allow-agent-start`
+
+</td>
+<td>
+
+Enables the agent_start command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-agent-start`
+
+</td>
+<td>
+
+Denies the agent_start command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

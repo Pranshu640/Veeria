@@ -28,6 +28,11 @@ fix: string | null, };
 export type AgentCliState = "ready" | "not-installed" | "signed-out" | "error";
 
 /**
+ * Starts (or restarts) the agent for an open project.
+ */
+export type AgentStart = { projectId: string, };
+
+/**
  * The agent CLIs and whether each is installed and signed in. `refresh`
  * asks them again instead of answering from the last minute's check.
  */
@@ -606,7 +611,12 @@ export type ProjectOpened = { project: Project, settings: ProjectSettings,
 /**
  * True when veeria ran `git init` because the folder was not a repository.
  */
-gitInitialised: boolean, };
+gitInitialised: boolean, 
+/**
+ * Set when the agent (OpenCode) could not start. The project is open anyway:
+ * the editor, search and source control work, and `agent_start` retries.
+ */
+agentError?: string, };
 
 export type ProjectOwnership = { projectId: string, 
 /**
