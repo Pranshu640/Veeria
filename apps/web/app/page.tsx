@@ -34,9 +34,9 @@ export default function Home() {
           <a href="#free-ai">Start with free AI.</a>
         </p>
         <div className="row actions">
-          <Link className="primary" href="/get-started">
-            <Icon name="terminal" />
-            Build for macOS
+          <Link className="primary" href="/download">
+            <Icon name="download" />
+            Download
           </Link>
           <a href="#review" className="secondary">
             <Icon name="play" />
@@ -85,11 +85,11 @@ export default function Home() {
               </p>
             </details>
             <details name="routing">
-              <summary>Add OpenRouter or Groq</summary>
+              <summary>Bring your own keys</summary>
               <p>
-                Add an OpenRouter key to unlock the default free backup models.
-                You can also connect Groq with your own key. Check the model’s
-                pricing before you switch.
+                Free keys from OpenRouter, Groq or Google AI Studio add their
+                free models to the pool. For paid models, connect OpenRouter,
+                OpenAI, Anthropic, Gemini, Groq or GMI Cloud with your own key.
               </p>
             </details>
             <small>
@@ -176,9 +176,9 @@ export default function Home() {
             <details>
               <summary>Where can I get the app?</summary>
               <p>
-                See <a href={repo + "/releases"}>GitHub Releases ↗</a> for
-                available packages or follow the{" "}
-                <Link href="/get-started">macOS source build guide</Link>.
+                Early builds for macOS, Windows and Linux are on the{" "}
+                <Link href="/download">download page</Link>. You can also
+                follow the <Link href="/get-started">source build guide</Link>.
               </p>
             </details>
           </div>
