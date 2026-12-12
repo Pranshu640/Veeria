@@ -6,13 +6,16 @@ use std::path::{Component, Path};
 use tauri::Manager;
 
 /// Writes `files` under `<app data>/sample/<name>` unless it already exists, and returns the folder.
-/// `fresh` replaces an existing copy (Help > Reset the sample project).
+/// `fresh` replaces an existing copy (Help > Reset the sample project), and so does a newer
+/// `version` than the one on disk. A replaced copy is moved aside as `<name>-backup-<time>`,
+/// never deleted, so nothing the person wrote there is lost.
 #[tauri::command]
 pub async fn sample_create(
     app: tauri::AppHandle,
     name: String,
     files: BTreeMap<String, String>,
     fresh: bool,
+    version: Option<u32>,
 ) -> Result<String, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err("bad sample name".into());
@@ -23,11 +26,19 @@ pub async fn sample_create(
         .map_err(|e| e.to_string())?
         .join("sample");
     let root = base.join(&name);
+    let marker = base.join(format!("{name}.version"));
+    let want = version.unwrap_or(1).to_string();
     if root.exists() {
-        if !fresh {
+        let have = std::fs::read_to_string(&marker).unwrap_or_else(|_| "1".into());
+        if !fresh && have.trim() == want {
             return Ok(root.to_string_lossy().into_owned());
         }
-        std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let backup = base.join(format!("{name}-backup-{stamp}"));
+        std::fs::rename(&root, &backup).map_err(|e| e.to_string())?;
     }
     for (rel, text) in &files {
         let p = Path::new(rel);
@@ -62,5 +73,6 @@ pub async fn sample_create(
         "-m",
         "Sample project",
     ]);
+    std::fs::write(&marker, &want).map_err(|e| e.to_string())?;
     Ok(root.to_string_lossy().into_owned())
 }
