@@ -97,20 +97,50 @@ pub async fn probe(bin: &Path) -> Result<Found> {
     if account.is_null() && acct["requiresOpenaiAuth"].as_bool().unwrap_or(true) {
         return Ok((AgentCliState::SignedOut, None, vec![]));
     }
-    let list = peer.request("model/list", json!({})).await?;
-    let models = list["data"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .filter(|m| !m["hidden"].as_bool().unwrap_or(false))
-        .filter_map(|m| {
-            let id = m["model"].as_str().or_else(|| m["id"].as_str())?;
-            let name = m["displayName"].as_str().unwrap_or(id);
-            Some((id.to_string(), name.to_string()))
-        })
-        .collect();
+    let mut items: Vec<Value> = vec![];
+    let mut cursor: Option<String> = None;
+    // model/list is paginated; hidden models (older or special-purpose) are
+    // listed too, after the rest (issue 60).
+    for _ in 0..20 {
+        let list = peer
+            .request(
+                "model/list",
+                json!({"limit": 100, "includeHidden": true, "cursor": cursor}),
+            )
+            .await?;
+        items.extend(list["data"].as_array().cloned().unwrap_or_default());
+        cursor = list["nextCursor"].as_str().map(String::from);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let models = model_entries(&items);
     Ok((AgentCliState::Ready, detail, models))
+}
+
+/// (id, name) for each model: shown ones first, then hidden ones, marked.
+pub fn model_entries(items: &[Value]) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    let entry = |m: &Value| {
+        let id = m["model"].as_str().or_else(|| m["id"].as_str())?;
+        let name = m["displayName"].as_str().unwrap_or(id);
+        Some((id.to_string(), name.to_string()))
+    };
+    let hidden = |m: &Value| m["hidden"].as_bool().unwrap_or(false);
+    let mut out: Vec<(String, String)> = items
+        .iter()
+        .filter(|m| !hidden(m))
+        .filter_map(entry)
+        .collect();
+    out.extend(
+        items
+            .iter()
+            .filter(|m| hidden(m))
+            .filter_map(entry)
+            .map(|(id, name)| (id, format!("{name} (hidden by Codex)"))),
+    );
+    out.retain(|(id, _)| seen.insert(id.clone()));
+    out
 }
 
 impl Codex {
@@ -445,6 +475,24 @@ fn unwrap_shell(cmd: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_list_keeps_shown_models_first_and_marks_hidden_ones() {
+        let items = vec![
+            json!({"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "hidden": false}),
+            json!({"model": "gpt-5-old", "displayName": "GPT-5", "hidden": true}),
+            json!({"id": "codex-mini", "hidden": false}),
+            json!({"model": "gpt-6.2-sol", "hidden": false}),
+        ];
+        assert_eq!(
+            model_entries(&items),
+            vec![
+                ("gpt-6.2-sol".into(), "GPT-6.2-Sol".into()),
+                ("codex-mini".into(), "codex-mini".into()),
+                ("gpt-5-old".into(), "GPT-5 (hidden by Codex)".into()),
+            ]
+        );
+    }
 
     #[test]
     fn a_turn_maps_to_veeria_events() {
