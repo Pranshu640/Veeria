@@ -1,0 +1,1135 @@
+//! Native provider connections (VEE-092): veeria calls a provider's API itself,
+//! with the person's key from the keychain, instead of configuring the provider
+//! inside OpenCode. OpenCode stays the fallback (its free models and every
+//! provider veeria doesn't connect natively).
+//!
+//! Most providers speak OpenAI's chat completions format; Anthropic gets its
+//! own Messages API. The agent loop here streams the reply, runs read-only file
+//! tools in-process (scoped to the project) and sends veeria's own tools
+//! (plan, propose, run, ...) to the bridge's MCP endpoint, exactly like the
+//! agent CLIs do, so every change still goes through veeria's review.
+
+use super::{AgentEvent, Start};
+use crate::attach::FilePart;
+use anyhow::{anyhow, Result};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use veeria_protocol::ToolState;
+
+/// A provider veeria connects to directly. Its id is the provider part of a
+/// model id ("groq/llama-4-maverick") and the name of its keychain entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Api {
+    OpenRouter,
+    OpenAi,
+    Anthropic,
+    Google,
+    Groq,
+    Gmi,
+    FreeAi,
+}
+
+pub const APIS: [Api; 7] = [
+    Api::FreeAi,
+    Api::OpenRouter,
+    Api::Groq,
+    Api::Google,
+    Api::OpenAi,
+    Api::Anthropic,
+    Api::Gmi,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// OpenAI chat completions (`/chat/completions`, Bearer key).
+    OpenAi,
+    /// Anthropic Messages (`/messages`, x-api-key).
+    Anthropic,
+}
+
+impl Api {
+    pub fn id(self) -> &'static str {
+        match self {
+            Api::OpenRouter => "openrouter",
+            Api::OpenAi => "openai",
+            Api::Anthropic => "anthropic",
+            Api::Google => "google",
+            Api::Groq => "groq",
+            Api::Gmi => "gmi",
+            Api::FreeAi => "freeai",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Api> {
+        APIS.into_iter().find(|a| a.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Api::OpenRouter => "OpenRouter",
+            Api::OpenAi => "OpenAI",
+            Api::Anthropic => "Anthropic",
+            Api::Google => "Google Gemini",
+            Api::Groq => "Groq",
+            Api::Gmi => "GMI Cloud",
+            Api::FreeAi => "Free.ai",
+        }
+    }
+
+    pub fn style(self) -> Style {
+        match self {
+            Api::Anthropic => Style::Anthropic,
+            _ => Style::OpenAi,
+        }
+    }
+
+    /// The API root. `VEERIA_API_BASE_<ID>` overrides it (tests, proxies).
+    pub fn base_url(self) -> String {
+        let var = format!("VEERIA_API_BASE_{}", self.id().to_uppercase());
+        if let Ok(v) = std::env::var(var) {
+            if !v.trim().is_empty() {
+                return v.trim().trim_end_matches('/').to_string();
+            }
+        }
+        match self {
+            Api::OpenRouter => "https://openrouter.ai/api/v1",
+            Api::OpenAi => "https://api.openai.com/v1",
+            Api::Anthropic => "https://api.anthropic.com/v1",
+            Api::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Api::Groq => "https://api.groq.com/openai/v1",
+            Api::Gmi => "https://api.gmi-serving.com/v1",
+            Api::FreeAi => "https://api.free.ai/v1",
+        }
+        .to_string()
+    }
+
+    fn chat_path(self) -> &'static str {
+        match self {
+            Api::Anthropic => "/messages",
+            // Free.ai serves the chat completions format at /v1/chat/.
+            Api::FreeAi => "/chat/",
+            _ => "/chat/completions",
+        }
+    }
+}
+
+/// Whether native connections are on. `VEERIA_PROVIDERS_VIA_OPENCODE=1`
+/// sends these providers through OpenCode again.
+pub fn enabled() -> bool {
+    std::env::var("VEERIA_PROVIDERS_VIA_OPENCODE").map_or(true, |v| v.trim() != "1")
+}
+
+/// The provider ids OpenCode no longer handles while native connections are on.
+pub fn handles(provider: &str) -> bool {
+    enabled() && Api::from_id(provider).is_some()
+}
+
+fn http() -> reqwest::Client {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .build()
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+fn authed(api: Api, rb: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
+    match api.style() {
+        Style::Anthropic => rb
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01"),
+        Style::OpenAi => {
+            let rb = rb.bearer_auth(key);
+            if api == Api::OpenRouter {
+                rb.header("HTTP-Referer", "https://github.com/Pranshu640/Veeria")
+                    .header("X-Title", "veeria")
+            } else {
+                rb
+            }
+        }
+    }
+}
+
+/// The error text in a failed response's body.
+fn error_text(status: reqwest::StatusCode, body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let msg = v["error"]["message"]
+        .as_str()
+        .or_else(|| v["error"].as_str())
+        .or_else(|| v["message"].as_str())
+        .or_else(|| v["detail"].as_str())
+        .map(String::from)
+        .unwrap_or_else(|| body.chars().take(300).collect());
+    format!("{} ({})", msg.trim(), status.as_u16())
+}
+
+// ---------------------------------------------------------------- listing models
+
+/// One model a provider offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub free: bool,
+}
+
+/// The chat models a key can use, from the provider's own `/models`.
+pub async fn list_models(api: Api, key: &str) -> Result<Vec<Listed>> {
+    let url = match api.style() {
+        Style::Anthropic => format!("{}/models?limit=100", api.base_url()),
+        Style::OpenAi => format!("{}/models", api.base_url()),
+    };
+    let r = authed(api, http().get(url), key)
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await?;
+    let status = r.status();
+    let body = r.text().await?;
+    if !status.is_success() {
+        return Err(anyhow!("{}: {}", api.name(), error_text(status, &body)));
+    }
+    let v: Value = serde_json::from_str(&body)?;
+    Ok(parse_models(api, &v))
+}
+
+pub fn parse_models(api: Api, v: &Value) -> Vec<Listed> {
+    let items = v["data"]
+        .as_array()
+        .or_else(|| v["models"].as_array())
+        .or_else(|| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out: Vec<Listed> = items
+        .iter()
+        .filter_map(|m| {
+            let raw = m["id"].as_str().or_else(|| m["name"].as_str())?;
+            let id = raw.strip_prefix("models/").unwrap_or(raw).to_string();
+            if !is_chat_model(api, &id, m) {
+                return None;
+            }
+            let name = m["display_name"]
+                .as_str()
+                .or_else(|| m["name"].as_str().filter(|n| *n != raw))
+                .unwrap_or(&id)
+                .to_string();
+            let price_zero = |p: &Value| {
+                p.as_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .or_else(|| p.as_f64())
+                    == Some(0.0)
+            };
+            let free = match api {
+                Api::OpenRouter => {
+                    id.ends_with(":free")
+                        || (price_zero(&m["pricing"]["prompt"])
+                            && price_zero(&m["pricing"]["completion"]))
+                }
+                // Free.ai's own models (no vendor prefix) run on its free daily pool.
+                Api::FreeAi => {
+                    m["free"].as_bool().unwrap_or(false)
+                        || m["self_hosted"].as_bool().unwrap_or(false)
+                        || !id.contains('/')
+                }
+                // Groq's free tier covers every model (rate limited); Google
+                // AI Studio's covers the Flash and Gemma models.
+                Api::Groq => true,
+                Api::Google => id.contains("flash") || id.starts_with("gemma"),
+                _ => false,
+            };
+            Some(Listed { id, name, free })
+        })
+        .collect();
+    out.sort_by(|a, b| b.free.cmp(&a.free).then(a.id.cmp(&b.id)));
+    out.dedup_by(|a, b| a.id == b.id);
+    out
+}
+
+/// Free models worth adding to the free pool, best first, at most `n`.
+pub fn pool_picks(models: &[Listed], n: usize) -> Vec<String> {
+    const GOOD: [&str; 9] = [
+        "coder", "qwen3", "deepseek", "kimi", "glm", "gpt-oss", "llama-4", "flash", "qwen",
+    ];
+    let mut free: Vec<&Listed> = models.iter().filter(|m| m.free).collect();
+    let rank = |m: &Listed| {
+        GOOD.iter()
+            .position(|g| m.id.to_lowercase().contains(g))
+            .unwrap_or(GOOD.len())
+    };
+    free.sort_by_key(|m| rank(m));
+    free.into_iter().take(n).map(|m| m.id.clone()).collect()
+}
+
+/// Drops embeddings, speech, image and moderation models from the lists.
+fn is_chat_model(api: Api, id: &str, m: &Value) -> bool {
+    let l = id.to_lowercase();
+    const NOT_CHAT: [&str; 16] = [
+        "embed",
+        "whisper",
+        "tts",
+        "transcribe",
+        "audio",
+        "realtime",
+        "dall-e",
+        "image",
+        "imagen",
+        "moderation",
+        "guard",
+        "playai",
+        "veo",
+        "sdxl",
+        "kokoro",
+        "aqa",
+    ];
+    if NOT_CHAT.iter().any(|w| l.contains(w)) {
+        return false;
+    }
+    if let Some(t) = m["type"].as_str() {
+        if !matches!(t, "chat" | "text" | "llm" | "model" | "language") {
+            return false;
+        }
+    }
+    match api {
+        // veeria needs tool calls; OpenRouter says which models take them.
+        Api::OpenRouter => m["supported_parameters"]
+            .as_array()
+            .is_none_or(|p| p.iter().any(|x| x == "tools")),
+        Api::OpenAi => {
+            (l.starts_with("gpt-") || l.starts_with('o') || l.starts_with("codex"))
+                && !l.contains("instruct")
+                && !l.contains("search")
+        }
+        Api::Google => l.starts_with("gemini") || l.starts_with("gemma"),
+        _ => true,
+    }
+}
+
+// ---------------------------------------------------------------- the agent loop
+
+/// Steps (model calls) one turn may take before veeria stops it.
+const MAX_STEPS: usize = 60;
+/// Most characters a read-only tool hands back.
+const MAX_TOOL_OUTPUT: usize = 60_000;
+
+pub struct Native {
+    api: Api,
+    key: String,
+    start: Start,
+    /// The conversation so far, in the provider's own message format.
+    history: Arc<Mutex<Vec<Value>>>,
+    run: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl Native {
+    pub fn new(api: Api, s: Start) -> Result<Native> {
+        let key = s
+            .key
+            .clone()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| anyhow!("No {} key saved. Add one in the model picker.", api.name()))?;
+        Ok(Native {
+            api,
+            key,
+            start: s,
+            history: Arc::new(Mutex::new(vec![])),
+            run: Mutex::new(None),
+        })
+    }
+
+    pub fn api(&self) -> Api {
+        self.api
+    }
+
+    pub fn accepts(&self, f: &FilePart) -> bool {
+        match self.api {
+            Api::Anthropic => f.is_image() || f.is_pdf(),
+            Api::FreeAi | Api::Groq | Api::Gmi => false,
+            _ => f.is_image(),
+        }
+    }
+
+    pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
+        self.abort().await;
+        let turn = Turn {
+            api: self.api,
+            key: self.key.clone(),
+            model: model.to_string(),
+            session: self.start.session.clone(),
+            root: self.start.cwd.clone(),
+            instructions: self.start.instructions.clone(),
+            mcp_url: self.start.mcp_url.clone(),
+            events: self.start.events.clone(),
+            history: self.history.clone(),
+        };
+        self.history
+            .lock()
+            .unwrap()
+            .push(user_message(self.api.style(), text, files));
+        let _ = turn.events.send((turn.session.clone(), AgentEvent::Busy));
+        let task = tokio::spawn(async move {
+            if let Err(e) = turn.run().await {
+                let _ = turn
+                    .events
+                    .send((turn.session.clone(), AgentEvent::Error(e.to_string())));
+            }
+            let _ = turn.events.send((turn.session.clone(), AgentEvent::Idle));
+        });
+        *self.run.lock().unwrap() = Some(task.abort_handle());
+        Ok(())
+    }
+
+    pub async fn abort(&self) {
+        if let Some(h) = self.run.lock().unwrap().take() {
+            if !h.is_finished() {
+                h.abort();
+                let _ = self
+                    .start
+                    .events
+                    .send((self.start.session.clone(), AgentEvent::Idle));
+            }
+        }
+    }
+}
+
+/// The person's message: text, then images (and PDFs for Anthropic).
+pub fn user_message(style: Style, text: &str, files: &[FilePart]) -> Value {
+    if files.is_empty() {
+        return json!({"role": "user", "content": text});
+    }
+    let mut content = vec![json!({"type": "text", "text": text})];
+    for f in files {
+        content.push(match style {
+            Style::OpenAi => json!({"type": "image_url", "image_url": {"url": f.url}}),
+            Style::Anthropic => json!({
+                "type": if f.is_pdf() { "document" } else { "image" },
+                "source": {"type": "base64", "media_type": f.mime, "data": f.base64()},
+            }),
+        });
+    }
+    json!({"role": "user", "content": content})
+}
+
+/// Tool definitions: veeria's tools (answered by the bridge) and read-only file tools.
+pub fn tool_defs(style: Style) -> Vec<Value> {
+    let mut tools: Vec<(String, String, Value)> = local_tools();
+    let veeria: Value = serde_json::from_str(crate::bridge::MCP_TOOLS).unwrap_or(json!([]));
+    for t in veeria.as_array().cloned().unwrap_or_default() {
+        tools.push((
+            t["name"].as_str().unwrap_or("").to_string(),
+            t["description"].as_str().unwrap_or("").to_string(),
+            t["inputSchema"].clone(),
+        ));
+    }
+    tools
+        .into_iter()
+        .map(|(name, description, schema)| match style {
+            Style::OpenAi => json!({"type": "function", "function": {
+                "name": name, "description": description, "parameters": schema}}),
+            Style::Anthropic => {
+                json!({"name": name, "description": description, "input_schema": schema})
+            }
+        })
+        .collect()
+}
+
+fn local_tools() -> Vec<(String, String, Value)> {
+    vec![
+        (
+            "read".into(),
+            "Read a text file in the project. Lines come numbered. Use offset and limit for long files.".into(),
+            json!({"type": "object", "properties": {
+                "path": {"type": "string", "description": "Project-relative path"},
+                "offset": {"type": "integer", "description": "First line, 1-based"},
+                "limit": {"type": "integer", "description": "How many lines (default 400)"}
+            }, "required": ["path"]}),
+        ),
+        (
+            "list".into(),
+            "List the files and folders in a project folder (\".\" for the root).".into(),
+            json!({"type": "object", "properties": {
+                "path": {"type": "string", "description": "Project-relative folder"}
+            }}),
+        ),
+        (
+            "grep".into(),
+            "Search the project's files for a regular expression (case-insensitive). Returns path:line: text.".into(),
+            json!({"type": "object", "properties": {
+                "pattern": {"type": "string"},
+                "glob": {"type": "string", "description": "Only files matching this glob, e.g. *.ts"}
+            }, "required": ["pattern"]}),
+        ),
+    ]
+}
+
+/// A tool call the model asked for.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+    /// Provider extras to send back unchanged (Gemini's thought signatures).
+    pub extra: Option<Value>,
+}
+
+/// What one streamed model reply amounted to.
+#[derive(Debug, Default, PartialEq)]
+pub struct Reply {
+    pub text: String,
+    pub calls: Vec<Call>,
+    /// Anthropic thinking blocks, sent back as they came.
+    pub thinking: Vec<Value>,
+}
+
+/// Folds one streamed event (a parsed `data:` line) into the reply. Returns
+/// new visible text, if any; `Err` for an error the stream reported.
+pub fn fold(
+    style: Style,
+    r: &mut Reply,
+    ev: &Value,
+    thinking: &mut bool,
+) -> Result<Option<String>> {
+    if let Some(e) = ev.get("error").filter(|e| !e.is_null()) {
+        let m = e["message"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| e.to_string());
+        return Err(anyhow!(m));
+    }
+    match style {
+        Style::OpenAi => {
+            let d = &ev["choices"][0]["delta"];
+            if d.is_null() {
+                return Ok(None);
+            }
+            if d["reasoning"].as_str().is_some_and(|s| !s.is_empty())
+                || d["reasoning_content"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                *thinking = true;
+            }
+            for tc in d["tool_calls"].as_array().cloned().unwrap_or_default() {
+                let i = tc["index"]
+                    .as_u64()
+                    .unwrap_or(r.calls.len().saturating_sub(1) as u64)
+                    as usize;
+                while r.calls.len() <= i {
+                    r.calls.push(Call::default());
+                }
+                let c = &mut r.calls[i];
+                if let Some(id) = tc["id"].as_str().filter(|s| !s.is_empty()) {
+                    c.id = id.into();
+                }
+                if let Some(n) = tc["function"]["name"].as_str() {
+                    c.name.push_str(n);
+                }
+                if let Some(a) = tc["function"]["arguments"].as_str() {
+                    c.args.push_str(a);
+                }
+                if let Some(x) = tc.get("extra_content").filter(|x| !x.is_null()) {
+                    c.extra = Some(x.clone());
+                }
+            }
+            match d["content"].as_str().filter(|s| !s.is_empty()) {
+                Some(t) => {
+                    r.text.push_str(t);
+                    Ok(Some(t.to_string()))
+                }
+                None => Ok(None),
+            }
+        }
+        Style::Anthropic => match ev["type"].as_str().unwrap_or("") {
+            "content_block_start" => {
+                let b = &ev["content_block"];
+                match b["type"].as_str() {
+                    Some("tool_use") => r.calls.push(Call {
+                        id: b["id"].as_str().unwrap_or("").into(),
+                        name: b["name"].as_str().unwrap_or("").into(),
+                        ..Default::default()
+                    }),
+                    Some("thinking") | Some("redacted_thinking") => {
+                        *thinking = true;
+                        r.thinking.push(b.clone());
+                    }
+                    _ => {}
+                }
+                Ok(None)
+            }
+            "content_block_delta" => {
+                let d = &ev["delta"];
+                match d["type"].as_str() {
+                    Some("text_delta") => {
+                        let t = d["text"].as_str().unwrap_or("");
+                        r.text.push_str(t);
+                        Ok(Some(t.to_string()).filter(|t| !t.is_empty()))
+                    }
+                    Some("input_json_delta") => {
+                        if let Some(c) = r.calls.last_mut() {
+                            c.args.push_str(d["partial_json"].as_str().unwrap_or(""));
+                        }
+                        Ok(None)
+                    }
+                    Some("thinking_delta") | Some("signature_delta") => {
+                        *thinking = true;
+                        if let Some(b) = r.thinking.last_mut() {
+                            for k in ["thinking", "signature"] {
+                                if let Some(s) = d[k].as_str() {
+                                    let old = b[k].as_str().unwrap_or("").to_string();
+                                    b[k] = json!(old + s);
+                                }
+                            }
+                        }
+                        Ok(None)
+                    }
+                    _ => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        },
+    }
+}
+
+/// The assistant message and tool results to add to the history.
+pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec<Value> {
+    match style {
+        Style::OpenAi => {
+            let mut a = json!({"role": "assistant", "content": if r.text.is_empty() { Value::Null } else { json!(r.text) }});
+            if !r.calls.is_empty() {
+                a["tool_calls"] = r
+                    .calls
+                    .iter()
+                    .map(|c| {
+                        let mut v = json!({"id": c.id, "type": "function",
+                            "function": {"name": c.name, "arguments": if c.args.is_empty() { "{}" } else { &c.args }}});
+                        if let Some(x) = &c.extra {
+                            v["extra_content"] = x.clone();
+                        }
+                        v
+                    })
+                    .collect();
+            }
+            let mut out = vec![a];
+            for (c, text) in results {
+                out.push(json!({"role": "tool", "tool_call_id": c.id, "content": text}));
+            }
+            out
+        }
+        Style::Anthropic => {
+            let mut content: Vec<Value> = r.thinking.clone();
+            if !r.text.is_empty() {
+                content.push(json!({"type": "text", "text": r.text}));
+            }
+            for c in &r.calls {
+                let input: Value = serde_json::from_str(&c.args).unwrap_or(json!({}));
+                content
+                    .push(json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input}));
+            }
+            let mut out = vec![json!({"role": "assistant", "content": content})];
+            if !results.is_empty() {
+                out.push(json!({"role": "user", "content": results.iter().map(|(c, t)| json!({
+                    "type": "tool_result", "tool_use_id": c.id, "content": t})).collect::<Vec<_>>()}));
+            }
+            out
+        }
+    }
+}
+
+/// The request body for one model call.
+pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Value]) -> Value {
+    match style {
+        Style::OpenAi => {
+            let mut messages = vec![json!({"role": "system", "content": instructions})];
+            messages.extend(history.iter().cloned());
+            json!({"model": model, "messages": messages, "tools": tool_defs(style), "stream": true})
+        }
+        Style::Anthropic => json!({
+            "model": model,
+            "max_tokens": 16000,
+            "system": instructions,
+            "messages": history,
+            "tools": tool_defs(style),
+            "stream": true,
+        }),
+    }
+}
+
+struct Turn {
+    api: Api,
+    key: String,
+    model: String,
+    session: String,
+    root: PathBuf,
+    instructions: String,
+    mcp_url: String,
+    events: super::Events,
+    history: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Turn {
+    fn send(&self, ev: AgentEvent) {
+        let _ = self.events.send((self.session.clone(), ev));
+    }
+
+    async fn run(&self) -> Result<()> {
+        let style = self.api.style();
+        for _ in 0..MAX_STEPS {
+            let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
+            let reply = self.call_model(&message_id).await?;
+            if !reply.text.trim().is_empty() {
+                self.send(AgentEvent::MessageDone {
+                    message_id: message_id.clone(),
+                    model: self.model.clone(),
+                });
+            }
+            let mut calls = reply.calls.clone();
+            for (i, c) in calls.iter_mut().enumerate() {
+                if c.id.is_empty() {
+                    c.id = format!("call_{i}_{}", &message_id[4..]);
+                }
+            }
+            let reply = Reply {
+                calls: calls.clone(),
+                ..reply
+            };
+            if calls.is_empty() {
+                self.history
+                    .lock()
+                    .unwrap()
+                    .extend(step_messages(style, &reply, &[]));
+                return Ok(());
+            }
+            let mut results = vec![];
+            for c in calls {
+                let args: Value = serde_json::from_str(if c.args.trim().is_empty() {
+                    "{}"
+                } else {
+                    &c.args
+                })
+                .unwrap_or(json!({}));
+                let label = label(&c.name, &args);
+                self.send(AgentEvent::Tool {
+                    id: c.id.clone(),
+                    label: label.clone(),
+                    state: ToolState::Run,
+                });
+                let (out, ok) = match self.tool(&c.name, &args).await {
+                    Ok(o) => (o, true),
+                    Err(e) => (format!("error: {e}"), false),
+                };
+                self.send(AgentEvent::Tool {
+                    id: c.id.clone(),
+                    label,
+                    state: if ok {
+                        ToolState::Done
+                    } else {
+                        ToolState::Error
+                    },
+                });
+                results.push((c, out));
+            }
+            // A step goes into the history only once all its tools answered, so an
+            // aborted turn never leaves a call without its result.
+            self.history
+                .lock()
+                .unwrap()
+                .extend(step_messages(style, &reply, &results));
+        }
+        Err(anyhow!("stopped after {MAX_STEPS} steps without finishing"))
+    }
+
+    async fn call_model(&self, message_id: &str) -> Result<Reply> {
+        let style = self.api.style();
+        let body = {
+            let h = self.history.lock().unwrap();
+            request_body(style, &self.model, &self.instructions, &h)
+        };
+        let url = format!("{}{}", self.api.base_url(), self.api.chat_path());
+        let r = authed(self.api, http().post(url), &self.key)
+            .json(&body)
+            .send()
+            .await?;
+        let status = r.status();
+        if !status.is_success() {
+            let text = r.text().await.unwrap_or_default();
+            return Err(anyhow!("{}", error_text(status, &text)));
+        }
+        let is_sse = r
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.contains("event-stream"));
+        let mut reply = Reply::default();
+        let mut thinking = false;
+        if !is_sse {
+            // A provider that ignored "stream": one JSON answer.
+            let v: Value = r.json().await?;
+            fold_whole(style, &mut reply, &v)?;
+            if !reply.text.is_empty() {
+                self.send(AgentEvent::Delta {
+                    message_id: message_id.into(),
+                    text: reply.text.clone(),
+                });
+            }
+            return Ok(reply);
+        }
+        let mut stream = r.bytes_stream();
+        let mut buf = String::new();
+        while let Some(chunk) = stream.next().await {
+            buf.push_str(&String::from_utf8_lossy(&chunk?));
+            while let Some(nl) = buf.find('\n') {
+                let line = buf[..nl].trim_end_matches('\r').to_string();
+                buf.drain(..=nl);
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(ev) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                let before = thinking;
+                if let Some(t) = fold(style, &mut reply, &ev, &mut thinking)? {
+                    self.send(AgentEvent::Delta {
+                        message_id: message_id.into(),
+                        text: t,
+                    });
+                }
+                if thinking && !before {
+                    self.send(AgentEvent::Thinking);
+                }
+            }
+        }
+        Ok(reply)
+    }
+
+    async fn tool(&self, name: &str, args: &Value) -> Result<String> {
+        match name {
+            "read" => read_file(&self.root, args),
+            "list" => list_dir(&self.root, args),
+            "grep" => grep(&self.root, args),
+            n if n.starts_with("veeria_") => self.veeria_tool(n, args).await,
+            n => Err(anyhow!("unknown tool {n}")),
+        }
+    }
+
+    /// veeria's own tools go to the bridge, which waits for the person.
+    async fn veeria_tool(&self, name: &str, args: &Value) -> Result<String> {
+        let r: Value = http()
+            .post(&self.mcp_url)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": args}}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if let Some(e) = r.get("error") {
+            return Err(anyhow!(
+                "{}",
+                e["message"].as_str().unwrap_or("tool failed")
+            ));
+        }
+        Ok(r["result"]["content"]
+            .as_array()
+            .map(|c| {
+                c.iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default())
+    }
+}
+
+/// A whole (non-streamed) answer.
+fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
+    if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+        return Err(anyhow!(
+            "{}",
+            e["message"].as_str().unwrap_or("request failed")
+        ));
+    }
+    match style {
+        Style::OpenAi => {
+            let m = &v["choices"][0]["message"];
+            r.text = m["content"].as_str().unwrap_or("").to_string();
+            for c in m["tool_calls"].as_array().cloned().unwrap_or_default() {
+                r.calls.push(Call {
+                    id: c["id"].as_str().unwrap_or("").into(),
+                    name: c["function"]["name"].as_str().unwrap_or("").into(),
+                    args: match &c["function"]["arguments"] {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    },
+                    extra: c.get("extra_content").cloned(),
+                });
+            }
+        }
+        Style::Anthropic => {
+            for b in v["content"].as_array().cloned().unwrap_or_default() {
+                match b["type"].as_str() {
+                    Some("text") => r.text.push_str(b["text"].as_str().unwrap_or("")),
+                    Some("tool_use") => r.calls.push(Call {
+                        id: b["id"].as_str().unwrap_or("").into(),
+                        name: b["name"].as_str().unwrap_or("").into(),
+                        args: b["input"].to_string(),
+                        extra: None,
+                    }),
+                    Some("thinking") | Some("redacted_thinking") => r.thinking.push(b),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn label(name: &str, args: &Value) -> String {
+    let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    match name {
+        "read" => format!("read {}", s("path")),
+        "list" => format!(
+            "listed {}",
+            if s("path").is_empty() {
+                ".".into()
+            } else {
+                s("path")
+            }
+        ),
+        "grep" => format!("searched for {}", s("pattern")),
+        n => super::claude::veeria_tool_label(n),
+    }
+}
+
+// ---------------------------------------------------------------- read-only file tools
+
+/// A project-relative path, refused when it leaves the project.
+pub fn inside(root: &Path, rel: &str) -> Result<PathBuf> {
+    let rel = rel.trim().trim_start_matches("./");
+    let root = root.canonicalize()?;
+    let p = if rel.is_empty() || rel == "." {
+        root.clone()
+    } else {
+        root.join(rel)
+    };
+    let p = p
+        .canonicalize()
+        .map_err(|_| anyhow!("{rel} does not exist"))?;
+    if !p.starts_with(&root) {
+        return Err(anyhow!("{rel} is outside the project"));
+    }
+    if p.components().any(|c| c.as_os_str() == ".git") {
+        return Err(anyhow!("{rel} is inside .git"));
+    }
+    Ok(p)
+}
+
+fn cap(mut s: String) -> String {
+    if s.len() > MAX_TOOL_OUTPUT {
+        let mut cut = MAX_TOOL_OUTPUT;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s.truncate(cut);
+        s.push_str("\n[cut: output too long]");
+    }
+    s
+}
+
+pub fn read_file(root: &Path, args: &Value) -> Result<String> {
+    let p = inside(root, args["path"].as_str().unwrap_or(""))?;
+    let bytes = std::fs::read(&p)?;
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return Err(anyhow!("binary file"));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let offset = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
+    let limit = args["limit"].as_u64().unwrap_or(400).clamp(1, 2000) as usize;
+    let total = text.lines().count();
+    let mut out: String = text
+        .lines()
+        .enumerate()
+        .skip(offset - 1)
+        .take(limit)
+        .map(|(i, l)| format!("{:>5}  {l}\n", i + 1))
+        .collect();
+    if offset - 1 + limit < total {
+        out.push_str(&format!(
+            "[{total} lines in all; read on with offset {}]\n",
+            offset + limit
+        ));
+    }
+    Ok(cap(out))
+}
+
+pub fn list_dir(root: &Path, args: &Value) -> Result<String> {
+    let p = inside(root, args["path"].as_str().unwrap_or("."))?;
+    let mut names: Vec<String> = ignore::WalkBuilder::new(&p)
+        .max_depth(Some(1))
+        .hidden(false)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.depth() == 1)
+        .map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            if e.file_type().is_some_and(|t| t.is_dir()) {
+                n + "/"
+            } else {
+                n
+            }
+        })
+        .collect();
+    names.sort();
+    Ok(cap(names.join("\n")))
+}
+
+pub fn grep(root: &Path, args: &Value) -> Result<String> {
+    let pattern = args["pattern"].as_str().unwrap_or("");
+    let r = crate::search::run(root, pattern, true, false, args["glob"].as_str(), 200)?;
+    if r.hits.is_empty() {
+        return Ok("no matches".into());
+    }
+    let mut out: String = r
+        .hits
+        .iter()
+        .map(|h| format!("{}:{}: {}\n", h.path, h.line, h.text.trim()))
+        .collect();
+    if r.truncated {
+        out.push_str("[more matches not shown]\n");
+    }
+    Ok(cap(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_round_trip() {
+        for a in APIS {
+            assert_eq!(Api::from_id(a.id()), Some(a));
+        }
+        assert_eq!(Api::from_id("opencode"), None);
+        assert_eq!(Api::Gmi.base_url(), "https://api.gmi-serving.com/v1");
+    }
+
+    #[test]
+    fn model_lists_keep_chat_models_only() {
+        let v = json!({"data": [
+            {"id": "qwen/qwen3-coder:free", "name": "Qwen3 Coder (free)", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+            {"id": "x/no-tools", "supported_parameters": ["temperature"]},
+            {"id": "anthropic/claude-sonnet", "pricing": {"prompt": "0.000003", "completion": "0.000015"}, "supported_parameters": ["tools"]},
+        ]});
+        let m = parse_models(Api::OpenRouter, &v);
+        assert_eq!(m.len(), 2);
+        assert!(
+            m[0].free && m[0].id == "qwen/qwen3-coder:free" && m[0].name == "Qwen3 Coder (free)"
+        );
+        assert!(!m[1].free);
+
+        let v = json!({"data": [{"id": "gpt-6"}, {"id": "text-embedding-3"}, {"id": "whisper-1"}, {"id": "o5-mini"}]});
+        let ids: Vec<_> = parse_models(Api::OpenAi, &v)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["gpt-6", "o5-mini"]);
+
+        let v = json!({"data": [{"id": "models/gemini-3-pro"}, {"id": "models/imagen-4"}]});
+        assert_eq!(parse_models(Api::Google, &v)[0].id, "gemini-3-pro");
+
+        let v = json!({"data": [{"id": "qwen7b"}, {"id": "openai/gpt-4o"}, {"id": "sdxl"}]});
+        let m = parse_models(Api::FreeAi, &v);
+        assert_eq!(m.len(), 2);
+        assert!(m[0].free && m[0].id == "qwen7b" && !m[1].free);
+    }
+
+    #[test]
+    fn openai_stream_builds_text_and_tool_calls() {
+        let mut r = Reply::default();
+        let mut th = false;
+        let evs = [
+            json!({"choices": [{"delta": {"reasoning": "hmm"}}]}),
+            json!({"choices": [{"delta": {"content": "Looking"}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "read", "arguments": "{\"pa"}}]}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\":\"a.py\"}"}}]}}]}),
+        ];
+        let mut text = String::new();
+        for e in &evs {
+            if let Some(t) = fold(Style::OpenAi, &mut r, e, &mut th).unwrap() {
+                text += &t;
+            }
+        }
+        assert!(th);
+        assert_eq!(text, "Looking");
+        assert_eq!(
+            r.calls,
+            vec![Call {
+                id: "c1".into(),
+                name: "read".into(),
+                args: "{\"path\":\"a.py\"}".into(),
+                extra: None
+            }]
+        );
+        let msgs = step_messages(Style::OpenAi, &r, &[(r.calls[0].clone(), "1 x".into())]);
+        assert_eq!(msgs[0]["tool_calls"][0]["function"]["name"], "read");
+        assert_eq!(msgs[1]["role"], "tool");
+        assert_eq!(msgs[1]["tool_call_id"], "c1");
+        assert!(fold(
+            Style::OpenAi,
+            &mut r,
+            &json!({"error": {"message": "rate limited"}}),
+            &mut th
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn anthropic_stream_builds_text_and_tool_use() {
+        let mut r = Reply::default();
+        let mut th = false;
+        let evs = [
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Plan"}}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu1", "name": "veeria_plan"}}),
+            json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{\"summary\":"}}),
+            json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "\"x\"}"}}),
+        ];
+        for e in &evs {
+            fold(Style::Anthropic, &mut r, e, &mut th).unwrap();
+        }
+        assert_eq!(r.text, "Plan");
+        let msgs = step_messages(
+            Style::Anthropic,
+            &r,
+            &[(r.calls[0].clone(), "approved".into())],
+        );
+        assert_eq!(msgs[0]["content"][1]["input"]["summary"], "x");
+        assert_eq!(msgs[1]["content"][0]["tool_use_id"], "tu1");
+        let body = request_body(Style::Anthropic, "claude-x", "be careful", &msgs);
+        assert_eq!(body["system"], "be careful");
+        assert!(body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "veeria_propose"));
+    }
+
+    #[test]
+    fn file_tools_stay_in_the_project() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.py"), "one\ntwo\nthree\n").unwrap();
+        std::fs::create_dir(d.path().join("src")).unwrap();
+        let out = read_file(d.path(), &json!({"path": "a.py", "offset": 2, "limit": 1})).unwrap();
+        assert!(out.starts_with("    2  two\n") && out.contains("offset 3"));
+        assert_eq!(list_dir(d.path(), &json!({})).unwrap(), "a.py\nsrc/");
+        assert!(read_file(d.path(), &json!({"path": "../etc/passwd"})).is_err());
+        assert!(grep(d.path(), &json!({"pattern": "tw."}))
+            .unwrap()
+            .contains("a.py:2: two"));
+    }
+}
