@@ -159,6 +159,7 @@ export const COMMANDS: Command[] = [
   // Help
   { id: 'help.onboarding', title: 'Show onboarding', category: 'Help', menu: 'help', run: () => useOnboarding.setState({ open: true }) },
   { id: 'help.sample', title: 'Open the sample project', category: 'Help', icon: 'play', menu: 'help', when: () => st().core, run: () => void openSample() },
+  { id: 'help.sampleReset', title: 'Reset the sample project (keeps a backup)', category: 'Help', icon: 'play', when: () => st().core, run: () => void openSample(true) },
   { id: 'help.tips', title: 'Show veeria’s tips again', category: 'Help', menu: 'help', run: () => { localStorage.removeItem('veeria.tipsSeen'); usePrefs.getState().setPref('tips', true); } },
   { id: 'help.feedback', title: 'Send feedback or report a bug…', category: 'Help', icon: 'ask', menu: 'help', run: () => useFeedback.getState().show() },
   { id: 'help.about', title: 'About veeria', category: 'Help', menu: 'help', run: () => st().open(SETTINGS_TAB) },

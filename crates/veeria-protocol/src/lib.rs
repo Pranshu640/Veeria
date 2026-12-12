@@ -371,6 +371,13 @@ wire! {
         pub step_id: Id,
         pub passed: bool,
         pub notes: Vec<CoachNote>,
+        /// False when veeria could not check behaviour (no model answer, or an
+        /// unreadable one). Ungraded work is never counted as passed unless the
+        /// person explicitly applies it without a check.
+        pub behavior_checked: bool,
+        /// True when the file changed on disk while veeria was checking: nothing
+        /// was written and the person's version is kept.
+        pub stale: bool,
     }
 
     pub struct ProjectSettings {
@@ -1054,7 +1061,13 @@ pub mod calls {
         pub struct HunkRaise { pub hunk_id: Id }
         pub struct HunkViewed { pub hunk_id: Id }
         pub struct StepApply { pub step_id: Id }
-        pub struct CoachSubmit { pub step_id: Id, pub text: String }
+        pub struct CoachSubmit {
+            pub step_id: Id,
+            pub text: String,
+            /// The person chose to apply their version although veeria could not
+            /// check its behaviour.
+            pub apply_ungraded: Option<bool>,
+        }
         /// Coach mode: let the agent write this step after all (becomes a normal review).
         pub struct CoachHandoff { pub step_id: Id }
         /// Switch one step between review and coach mode.

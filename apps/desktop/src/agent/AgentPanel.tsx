@@ -135,9 +135,11 @@ function EmptyThread() {
   const send = useStore.getState().send;
   const core = useStore((s) => s.core);
   const sample = useStore((s) => isSample(s.project?.rootPath));
-  const ideas = core && !sample
-    ? ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point']
-    : ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests'];
+  const ideas = !core
+    ? ['Add login with email and password', 'Walk me through GET /tasks', 'Run the tests']
+    : sample
+      ? ['Make sign-ins last 30 days', 'Walk me through GET /tasks', 'Run the tests']
+      : ['Walk me through how this project starts', 'Find the riskiest function in this codebase', 'Add tests for the main entry point'];
   return (
     <div className="vx-empty">
       <div className="vx-empty-scene">
@@ -463,12 +465,21 @@ function StepCard({ stepId }: { stepId: string }) {
             </div>
           ))}
           {coach?.feedback ? (
-            coach.feedback.notes.map((n, i) => (
-              <div key={i} className="vx-unit auto">
-                <Icon name={coach.feedback!.passed ? 'check' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : 'var(--removed)'} />
-                <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
-              </div>
-            ))
+            <>
+              {coach.feedback.notes.map((n, i) => (
+                <div key={i} className="vx-unit auto">
+                  <Icon name={coach.feedback!.passed ? 'check' : n.severity === 'warning' ? 'ring' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
+                  <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
+                </div>
+              ))}
+              {!coach.feedback.passed && !coach.feedback.behaviorChecked && !coach.feedback.stale && coach.text != null
+                && !coach.feedback.notes.some((n) => n.severity === 'error') && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }} data-testid="coach-ungraded">
+                  <button className="btn sm" onClick={() => useStore.getState().coachSubmit(coach.text!)}>Check again</button>
+                  <button className="btn sm ghost" onClick={() => useStore.getState().coachSubmit(coach.text!, true)}>Apply without a check</button>
+                </div>
+              )}
+            </>
           ) : (
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; veeria checks it.</p>
           )}

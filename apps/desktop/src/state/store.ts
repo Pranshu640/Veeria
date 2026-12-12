@@ -37,6 +37,8 @@ export interface CoachState {
   wrong: number;
   revealed: boolean;
   feedback?: CoachFeedback;
+  /** The last version sent for checking, kept so an ungraded check can be retried. */
+  text?: string;
 }
 
 export interface OpenProject {
@@ -219,7 +221,7 @@ export interface State {
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
   coachReveal(): void;
-  coachSubmit(text: string): void;
+  coachSubmit(text: string, applyUngraded?: boolean): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
 }
@@ -1050,11 +1052,11 @@ export const useStore = create<State>((set, get) => ({
     if (!c || c.revealed) return;
     set({ coach: { ...c, revealed: true } });
   },
-  coachSubmit(text) {
+  coachSubmit(text, applyUngraded) {
     const c = get().coach;
     if (!c) return;
-    set({ coach: { ...c, index: c.hints.length } });
-    void safeCall('coach_submit', { stepId: c.stepId, text });
+    set({ coach: { ...c, index: c.hints.length, text, feedback: undefined } });
+    void safeCall('coach_submit', { stepId: c.stepId, text, applyUngraded: applyUngraded ?? null });
   },
   coachHandoff() {
     const c = get().coach;

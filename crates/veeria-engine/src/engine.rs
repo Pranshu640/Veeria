@@ -2683,7 +2683,8 @@ impl Engine {
         .ok();
         let applied = g.lock().unwrap().apply(step_id);
         let text = match applied {
-            Ok(t) => t,
+            Ok(Some(t)) => t,
+            Ok(None) => return self.step_unchanged(&g, step_id),
             Err(GateError::Refused(m)) if m.contains("changed on disk") => {
                 // Stale: tell the agent to re-propose against the new file.
                 let hunks = g
@@ -2709,6 +2710,36 @@ impl Engine {
         };
         self.after_write(&pid, &g, step_id, &text, before, None)
             .await
+    }
+
+    /// Every hunk was rejected, so the file is untouched and the step is Skipped.
+    /// Tells the agent so it does not assume the code exists.
+    fn step_unchanged(&self, g: &Arc<Mutex<Gate>>, step_id: &str) -> Result<()> {
+        let (plan, file) = {
+            let gg = g.lock().unwrap();
+            let plan = gg.plan_of_step(step_id).map_err(gate_err)?.clone();
+            let file = gg.step(step_id).map_err(gate_err)?.file;
+            (plan, file)
+        };
+        self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
+        let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
+        let mut report = format!(
+            "The person rejected every change in this step, so {file} was not written and the step is marked skipped. Do not assume any of that code exists."
+        );
+        report.push_str(&match next {
+            Some(s) => format!("\n\nNext: read {} and call veeria_propose for step {} (stepId {}), adjusting for what was rejected.", s.file, s.order, s.id),
+            None => "\n\nNo steps are left. Write a short wrap-up through the call path that says what was rejected.".into(),
+        });
+        if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
+            self.0.bridge.resolve(&call, report);
+        } else if let Some(t) = self.0.st.lock().unwrap().threads.get_mut(&plan.thread_id) {
+            let n = t.note.get_or_insert_with(String::new);
+            if !n.is_empty() {
+                n.push_str("\n\n");
+            }
+            n.push_str(&report);
+        }
+        Ok(())
     }
 
     /// Shared tail of applying a step (agent-written or coach-written).
@@ -2953,7 +2984,12 @@ impl Engine {
     }
 
     /// The person submits their own version of a coach-mode step.
-    pub async fn coach_submit(&self, step_id: &str, text: &str) -> Result<CoachFeedback> {
+    pub async fn coach_submit(
+        &self,
+        step_id: &str,
+        text: &str,
+        apply_ungraded: bool,
+    ) -> Result<CoachFeedback> {
         let (pid, g) = self.gate_for_step(step_id)?;
         let (step, target, before) = {
             let gg = g.lock().unwrap();
@@ -2999,14 +3035,22 @@ impl Engine {
                 }
             }
         }
-        // 3. veeria reviews behaviour against the agent's version (skipped if the model is unavailable).
+        // 3. veeria reviews behaviour against the agent's version. A missing or
+        // unreadable answer is "ungraded", never "passed" (audit #18).
+        let mut behavior_checked = false;
         if notes.iter().all(|n| n.severity != Severity::Error) {
             let prompt = format!(
                 "A developer wrote this step themselves in coach mode. Step: {} ({}).\n\nReference version from the agent:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nDoes their version do what the step needs? Small style differences are fine. Reply with JSON only: {{\"passed\": true|false, \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}",
                 step.intent, step.file, target, text
             );
-            if let Ok(ans) = self.oneshot(&pid, &prompt).await {
-                if let Some(v) = extract_json(&ans) {
+            let ans = self.oneshot(&pid, &prompt).await.ok();
+            if let Some(v) = ans
+                .as_deref()
+                .and_then(extract_json)
+                .filter(|v| v["passed"].is_boolean())
+            {
+                behavior_checked = true;
+                {
                     for n in v["notes"].as_array().cloned().unwrap_or_default() {
                         let severity = match n["severity"].as_str() {
                             Some("error") => Severity::Error,
@@ -3031,11 +3075,45 @@ impl Engine {
                 }
             }
         }
-        let passed = !notes.iter().any(|n| n.severity == Severity::Error);
+        let clean = !notes.iter().any(|n| n.severity == Severity::Error);
+        if clean && !behavior_checked {
+            notes.push(CoachNote {
+                line: 1,
+                text: if apply_ungraded {
+                    "Applied without a behaviour check, as you asked. veeria only checked the syntax.".into()
+                } else {
+                    "veeria could not check what this code does (the model gave no usable answer), so nothing was applied. Your version is kept. Check again, or apply it without a behaviour check.".into()
+                },
+                severity: Severity::Warning,
+            });
+        }
+        let mut passed = clean && (behavior_checked || apply_ungraded);
+        let text = if text.ends_with('\n') {
+            text.to_string()
+        } else {
+            format!("{text}\n")
+        };
+        // Same version-checked write as a reviewed step (audit #10): nothing is
+        // written if the file changed on disk while veeria was checking.
+        let mut stale = false;
+        if passed && g.lock().unwrap().check_stale(step_id).map_err(gate_err)? {
+            stale = true;
+            passed = false;
+            notes.push(CoachNote {
+                line: 1,
+                text: format!(
+                    "{} changed on disk while veeria was checking, so nothing was written. Your version is kept here; compare it with the file on disk, then hand the step back or start it again.",
+                    step.file
+                ),
+                severity: Severity::Error,
+            });
+        }
         let fb = CoachFeedback {
             step_id: step_id.into(),
             passed,
             notes,
+            behavior_checked,
+            stale,
         };
         self.emit(ServerEvent::CoachFeedback {
             feedback: fb.clone(),
@@ -3049,16 +3127,23 @@ impl Engine {
             )
             .await
             .ok();
-            let text = if text.ends_with('\n') {
-                text.to_string()
-            } else {
-                format!("{text}\n")
-            };
-            {
-                let mut gg = g.lock().unwrap();
-                gg.write_file(&step.file, &text).map_err(gate_err)?;
-                gg.finish_step(step_id, StepStatus::Applied)
-                    .map_err(gate_err)?;
+            if let Err(e) = g.lock().unwrap().apply_coached(step_id, &text) {
+                // Changed on disk between the check above and the write.
+                let mut fb = fb.clone();
+                fb.passed = false;
+                fb.stale = true;
+                fb.notes.push(CoachNote {
+                    line: 1,
+                    text: format!(
+                        "Nothing was written: {}. Your version is kept.",
+                        gate_err(e)
+                    ),
+                    severity: Severity::Error,
+                });
+                self.emit(ServerEvent::CoachFeedback {
+                    feedback: fb.clone(),
+                });
+                return Ok(fb);
             }
             let note = format!(
                 "The person wrote step {} ({}) themselves in coach mode (attempt {attempt}). Their version is now on disk:\n```\n{}\n```\nTreat it as the source of truth; it may differ from yours.",
