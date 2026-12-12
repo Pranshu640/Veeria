@@ -593,6 +593,7 @@ mod tests {
             instructions: "be careful".into(),
             mcp_url: "http://127.0.0.1:1/mcp/t/cli_1".into(),
             events: tx,
+            key: None,
         };
         let s = Arc::new(super::super::Session::Acp(
             Acp::start(Kind::Antigravity, &bin, start).await.unwrap(),
@@ -646,6 +647,7 @@ mod tests {
             "fake-pro",
             "http://127.0.0.1:1/mcp/t/cli_2".into(),
             "cli_2".into(),
+            None,
             "grade this",
             std::time::Duration::from_secs(20),
         )

@@ -2,18 +2,33 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentCli, ModelInfo } from '@veeria/contracts';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../state/store';
+import { usePrefs, type Prefs } from '../state/prefs';
 import { Icon } from '../shell/Icon';
 
-/** Providers that take an API key. id is OpenCode's provider id. */
-export const KEY_PROVIDERS: { id: string; name: string; where: string; note?: string }[] = [
-  { id: 'openrouter', name: 'OpenRouter', where: 'openrouter.ai/keys', note: 'has free models' },
-  { id: 'groq', name: 'Groq', where: 'console.groq.com/keys', note: 'has a free tier' },
-  { id: 'anthropic', name: 'Anthropic', where: 'console.anthropic.com' },
-  { id: 'openai', name: 'OpenAI', where: 'platform.openai.com/api-keys' },
-  { id: 'google', name: 'Google Gemini', where: 'aistudio.google.com/apikey', note: 'has a free tier' },
-  { id: 'deepseek', name: 'DeepSeek', where: 'platform.deepseek.com' },
-  { id: 'mistral', name: 'Mistral', where: 'console.mistral.ai' },
-  { id: 'xai', name: 'xAI', where: 'console.x.ai' },
+export type Mode = Prefs['modelMode'];
+
+/** The three ways to power veeria (VEE-092). */
+export const MODES: { id: Mode; name: string; line: string }[] = [
+  { id: 'free', name: 'Free', line: 'A pool of free compute. When one model hits its limit, veeria moves to the next.' },
+  { id: 'premium', name: 'Premium', line: 'Your own API keys. veeria calls the provider directly.' },
+  { id: 'sub', name: 'Sub', line: 'Your coding plan, through Codex, Claude Code or the Gemini CLIs.' },
+];
+
+/**
+ * Providers that take an API key. id is the provider part of a model id.
+ * native: veeria calls the API itself; the rest go through OpenCode.
+ */
+export const KEY_PROVIDERS: { id: string; name: string; where: string; note?: string; modes: Mode[]; native?: boolean }[] = [
+  { id: 'freeai', name: 'Free.ai', where: 'free.ai/api', note: '30,000 free tokens a day', modes: ['free'], native: true },
+  { id: 'openrouter', name: 'OpenRouter', where: 'openrouter.ai/keys', note: 'free models with any key', modes: ['free', 'premium'], native: true },
+  { id: 'groq', name: 'Groq', where: 'console.groq.com/keys', note: 'free tier', modes: ['free', 'premium'], native: true },
+  { id: 'google', name: 'Google Gemini', where: 'aistudio.google.com/apikey', note: 'billed by your Google project', modes: ['premium'], native: true },
+  { id: 'openai', name: 'OpenAI', where: 'platform.openai.com/api-keys', modes: ['premium'], native: true },
+  { id: 'anthropic', name: 'Anthropic', where: 'console.anthropic.com', modes: ['premium'], native: true },
+  { id: 'gmi', name: 'GMI Cloud', where: 'console.gmicloud.ai', modes: ['premium'], native: true },
+  { id: 'deepseek', name: 'DeepSeek', where: 'platform.deepseek.com', note: 'through OpenCode', modes: ['premium'] },
+  { id: 'mistral', name: 'Mistral', where: 'console.mistral.ai', note: 'through OpenCode', modes: ['premium'] },
+  { id: 'xai', name: 'xAI', where: 'console.x.ai', note: 'through OpenCode', modes: ['premium'] },
 ];
 
 /** Agent CLIs that run on the person's own plan. id is the provider part of a model id. */
@@ -30,6 +45,23 @@ export const shortModel = (model: string) => model.split('/').pop()!.replace(/[-
 export function splitFull(full: string) {
   const i = full.indexOf('/');
   return i < 0 ? { provider: 'opencode', model: full } : { provider: full.slice(0, i), model: full.slice(i + 1) };
+}
+
+/** Which mode a model belongs to. */
+export function modeOf(m: Pick<ModelInfo, 'provider' | 'free'>): Mode {
+  if (m.provider in AGENT_PROVIDERS) return 'sub';
+  if (m.free) return 'free';
+  return 'premium';
+}
+
+/** Providers listed in a mode's rail. */
+function railFor(mode: Mode, agents: AgentCli[]): { id: string; name: string }[] {
+  if (mode === 'sub') {
+    const known = agents.length ? agents.map((a) => ({ id: a.id, name: a.name })) : Object.entries(AGENT_PROVIDERS).map(([id, name]) => ({ id, name }));
+    return known;
+  }
+  const keyed = KEY_PROVIDERS.filter((p) => p.modes.includes(mode)).map((p) => ({ id: p.id, name: p.name }));
+  return mode === 'free' ? [{ id: 'opencode', name: 'OpenCode' }, ...keyed] : keyed;
 }
 
 /** The chip in the title bar and status bar: provider · model, opens the picker. */
@@ -72,10 +104,17 @@ export function ModelPicker() {
   );
 }
 
-/** Provider and model list with key entry. Used in the popover and the Models side panel. */
+/**
+ * The model picker: mode tabs on top (Free, Premium, Sub), a provider rail on the
+ * left, the models on the right. A provider that isn't connected yet shows how to
+ * connect it in place of its models. Used in the popover and the Models side panel.
+ */
 export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPicked?: () => void }) {
-  const { models, agents, modelsState, modelsError, settings, project, core } = useStore(useShallow((s) => ({ models: s.models, agents: s.agents, modelsState: s.modelsState, modelsError: s.modelsError, settings: s.settings, project: s.project, core: s.core })));
+  const { models, agents, keyed, modelsState, modelsError, settings, project, core } = useStore(useShallow((s) => ({ models: s.models, agents: s.agents, keyed: s.keyed, modelsState: s.modelsState, modelsError: s.modelsError, settings: s.settings, project: s.project, core: s.core })));
+  const mode = usePrefs((s) => s.modelMode);
+  const setMode = (m: Mode) => { usePrefs.getState().setPref('modelMode', m); setProv(null); };
   const [role, setRole] = useState<'strong' | 'fast'>(() => useStore.getState().pickerRole);
+  const [prov, setProv] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -87,22 +126,29 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
   useEffect(() => { if (autoFocus) input.current?.focus(); }, [autoFocus]);
 
   const current = role === 'strong' ? settings?.model : settings?.fastModel;
+  const currentInfo = models.find((m) => `${m.provider}/${m.model}` === current);
+  const rail = useMemo(() => railFor(mode, agents), [mode, agents]);
+  const connected = (id: string) =>
+    id === 'opencode' || models.some((m) => m.provider === id) || keyed.includes(id) || agents.some((a) => a.id === id && a.state === 'ready');
+
+  const inMode = useMemo(() => models.filter((m) => modeOf(m) === mode || (mode === 'premium' && m.free && m.provider !== 'opencode' && !(m.provider in AGENT_PROVIDERS))), [models, mode]);
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return models.filter((m) => {
+    return inMode.filter((m) => {
+      if (prov && m.provider !== prov) return false;
       const hay = `${m.provider} ${providerName(m.provider)} ${m.model} ${m.name} ${m.free ? 'free' : ''}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [models, q]);
+  }, [inMode, q, prov]);
   const groups = useMemo(() => {
     const g = new Map<string, ModelInfo[]>();
     for (const m of shown) g.set(m.provider, [...(g.get(m.provider) ?? []), m]);
-    // OpenCode's free models first, then the person's own plans, then the order the engine gave.
-    const rank = (p: string) => (p === 'opencode' ? 0 : p in AGENT_PROVIDERS ? 1 : 2);
-    return [...g.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
-  }, [shown]);
+    const order = rail.map((r) => r.id);
+    const at = (p: string) => { const i = order.indexOf(p); return i < 0 ? order.length : i; };
+    return [...g.entries()].sort((a, b) => at(a[0]) - at(b[0]));
+  }, [shown, rail]);
   const flat = groups.flatMap(([, ms]) => ms);
-  useEffect(() => setCursor(0), [q, role]);
+  useEffect(() => setCursor(0), [q, role, mode, prov]);
   useEffect(() => {
     listRef.current?.querySelector('.vx-mrow.cur')?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
@@ -112,90 +158,212 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
     onPicked?.();
   };
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest('.vx-key-form')) return;
     if (e.key === 'Escape') { e.preventDefault(); useStore.getState().setPicker(false); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(flat.length - 1, c + 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); }
     else if (e.key === 'Enter' && flat[cursor]) { e.preventDefault(); pick(flat[cursor]); }
+    else if (e.key === 'Tab' && e.ctrlKey) {
+      e.preventDefault();
+      const i = MODES.findIndex((x) => x.id === mode);
+      setMode(MODES[(i + (e.shiftKey ? MODES.length - 1 : 1)) % MODES.length].id);
+    }
   };
-  const connected = new Set(models.map((m) => m.provider));
+  const selected = prov ? rail.find((r) => r.id === prov) : null;
+  const showConnect = selected && !connected(selected.id);
+  const disabled = core && !project;
 
   return (
     <div className="vx-mlist" onKeyDown={onKey}>
-      <div className="vx-mlist-head">
-        <div className="vx-seg" role="radiogroup" aria-label="Which model to set">
-          <button className={role === 'strong' ? 'on' : ''} onClick={() => setRole('strong')}>Writes code</button>
-          <button className={role === 'fast' ? 'on' : ''} onClick={() => setRole('fast')}>Explains and grades</button>
+      <div className="vx-mlist-top">
+        <div className="vx-modes" role="tablist" aria-label="How veeria gets its models">
+          {MODES.map((m) => (
+            <button key={m.id} role="tab" aria-selected={mode === m.id} className={mode === m.id ? 'on' : ''} onClick={() => setMode(m.id)}>
+              {m.name}
+            </button>
+          ))}
         </div>
-        <span className="muted vx-mlist-hint">
-          {role === 'strong' ? 'Plans the change and proposes each file.' : 'Answers your questions on cards and grades Coach mode. Auto follows the service that writes code.'}
-        </span>
+        <div className="vx-seg vx-role" role="radiogroup" aria-label="Which model to set">
+          <button role="radio" aria-checked={role === 'strong'} className={role === 'strong' ? 'on' : ''} onClick={() => setRole('strong')} title="Plans the change and proposes each file">Writes code</button>
+          <button role="radio" aria-checked={role === 'fast'} className={role === 'fast' ? 'on' : ''} onClick={() => setRole('fast')} title="Answers your questions on cards and grades Coach mode">Explains</button>
+        </div>
       </div>
+      <div className="vx-mlist-line muted">{MODES.find((m) => m.id === mode)!.line}</div>
       <div className="vx-mlist-search">
         <Icon name="search" size={14} color="var(--text-4)" />
-        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models, or type free" spellCheck={false} />
-      </div>
-      <div className="vx-mlist-body" ref={listRef}>
-        {role === 'fast' && !q && (
-          <div className="vx-mgroup">
-            <button
-              className={`vx-mrow ${current === 'auto' ? 'on' : ''}`}
-              onClick={() => { void useStore.getState().setModel('fast', 'auto'); onPicked?.(); }}
-              title="Explains and grades with the service that writes code, and falls back to any other service that is signed in"
-            >
-              <span className="vx-mrow-check">{current === 'auto' && <Icon name="check" size={13} stroke={2.2} />}</span>
-              <span className="vx-mrow-name">Same service as Writes code</span>
-              <span style={{ flex: 1 }} />
-              <span className="muted vx-mrow-tag">auto</span>
-            </button>
-          </div>
-        )}
-        {modelsState === 'loading' && models.length === 0 && <div className="vx-mlist-empty muted">Asking OpenCode for models…</div>}
-        {modelsState === 'error' && <div className="vx-mlist-empty" style={{ color: 'var(--removed)' }}>Couldn't load models. {modelsError}</div>}
-        {modelsState === 'ready' && flat.length === 0 && <div className="vx-mlist-empty muted">No model matches "{q}".</div>}
-        {groups.map(([prov, ms]) => (
-          <div key={prov} className="vx-mgroup">
-            <div className="vx-mgroup-head">
-              <span>{providerName(prov)}</span>
-              <span className="muted">{groupNote(prov, ms.length, agents)}</span>
-            </div>
-            {ms.map((m) => {
-              const full = `${m.provider}/${m.model}`;
-              const i = flat.indexOf(m);
-              return (
-                <button
-                  key={full}
-                  className={`vx-mrow ${i === cursor ? 'cur' : ''} ${full === current ? 'on' : ''}`}
-                  onMouseMove={() => setCursor(i)}
-                  onClick={() => pick(m)}
-                  title={full}
-                >
-                  <span className="vx-mrow-check">{full === current && <Icon name="check" size={13} stroke={2.2} />}</span>
-                  <span className="vx-mrow-name">{m.name}</span>
-                  <span className="mono muted vx-mrow-id">{m.model}</span>
-                  <span style={{ flex: 1 }} />
-                  {m.privacy !== 'private' && !(m.provider in AGENT_PROVIDERS) && <span className="vx-mrow-warn" title={m.privacy === 'may-train' ? 'The provider may train on your code' : 'The provider keeps prompts for a while'}>{m.privacy === 'may-train' ? 'may train' : 'keeps logs'}</span>}
-                  {m.role === 'fast' && <span className="muted vx-mrow-tag">fast</span>}
-                  {m.free ? <span className="vx-free">free</span> : m.provider in AGENT_PROVIDERS ? <span className="muted vx-mrow-tag">your plan</span> : <span className="muted vx-mrow-tag">paid</span>}
-                </button>
-              );
-            })}
-          </div>
-        ))}
-        {settings && current && current !== 'auto' && !models.some((m) => `${m.provider}/${m.model}` === current) && modelsState === 'ready' && !q && (
-          <div className="vx-mlist-empty muted">Current: <span className="mono">{current}</span> (its provider isn't connected)</div>
+        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${MODES.find((m) => m.id === mode)!.name.toLowerCase()} models`} spellCheck={false} aria-label="Search models" />
+        {current && current !== 'auto' && (
+          <span className="vx-mlist-cur mono muted" title={`Current: ${current}`}>{shortModel(splitFull(current).model)}</span>
         )}
       </div>
-      <Subscriptions agents={agents} />
-      <Keys connected={connected} disabled={core && !project} />
+      <div className="vx-mlist-split">
+        <nav className="vx-mrail" aria-label="Providers">
+          <button className={`vx-mrail-item ${prov === null ? 'on' : ''}`} onClick={() => setProv(null)}>
+            <span className="vx-mrail-dot" style={{ visibility: 'hidden' }} />
+            <span className="vx-mrail-name">All</span>
+            <span className="vx-mrail-count muted">{inMode.length}</span>
+          </button>
+          {rail.map((r) => {
+            const on = connected(r.id);
+            const n = inMode.filter((m) => m.provider === r.id).length;
+            return (
+              <button key={r.id} className={`vx-mrail-item ${prov === r.id ? 'on' : ''}`} onClick={() => setProv(prov === r.id ? null : r.id)} title={on ? `${r.name}: connected` : `${r.name}: not connected`}>
+                <span className={`vx-mrail-dot ${on ? 'ok' : ''}`} />
+                <span className="vx-mrail-name">{r.name}</span>
+                {on ? <span className="vx-mrail-count muted">{n || ''}</span> : <Icon name="plus" size={11} color="var(--text-4)" />}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="vx-mlist-body" ref={listRef}>
+          {showConnect ? (
+            mode === 'sub' ? <Subscription agent={agents.find((a) => a.id === selected!.id)} name={selected!.name} /> : <KeyForm key={selected!.id} id={selected!.id} disabled={!!disabled} />
+          ) : (
+            <>
+              {role === 'fast' && !q && !prov && (
+                <div className="vx-mgroup">
+                  <button
+                    className={`vx-mrow ${current === 'auto' ? 'on' : ''}`}
+                    onClick={() => { void useStore.getState().setModel('fast', 'auto'); onPicked?.(); }}
+                    title="Explains and grades with the service that writes code, and falls back to any other service that is signed in"
+                  >
+                    <span className="vx-mrow-check">{current === 'auto' && <Icon name="check" size={13} stroke={2.2} />}</span>
+                    <span className="vx-mrow-name">Same service as Writes code</span>
+                    <span style={{ flex: 1 }} />
+                    <span className="muted vx-mrow-tag">auto</span>
+                  </button>
+                </div>
+              )}
+              {modelsState === 'loading' && models.length === 0 && <div className="vx-mlist-empty muted">Loading models…</div>}
+              {modelsState === 'error' && <div className="vx-mlist-empty" style={{ color: 'var(--removed)' }}>Couldn't load models. {modelsError}</div>}
+              {modelsState === 'ready' && flat.length === 0 && (
+                <div className="vx-mlist-empty muted">{q ? `No model matches "${q}".` : <EmptyMode mode={mode} onConnect={(id) => setProv(id)} />}</div>
+              )}
+              {groups.map(([p, ms]) => (
+                <div key={p} className="vx-mgroup">
+                  {!prov && (
+                    <div className="vx-mgroup-head">
+                      <span>{providerName(p)}</span>
+                      <span className="muted">{groupNote(p, mode, agents)}</span>
+                    </div>
+                  )}
+                  {ms.map((m) => {
+                    const full = `${m.provider}/${m.model}`;
+                    const i = flat.indexOf(m);
+                    return (
+                      <button
+                        key={full}
+                        className={`vx-mrow ${i === cursor ? 'cur' : ''} ${full === current ? 'on' : ''}`}
+                        onMouseMove={() => setCursor(i)}
+                        onClick={() => pick(m)}
+                        title={full}
+                      >
+                        <span className="vx-mrow-check">{full === current && <Icon name="check" size={13} stroke={2.2} />}</span>
+                        <span className="vx-mrow-name">{m.name}</span>
+                        <span className="mono muted vx-mrow-id">{m.model}</span>
+                        <span style={{ flex: 1 }} />
+                        {m.privacy !== 'private' && !(m.provider in AGENT_PROVIDERS) && <span className="vx-mrow-warn" title={m.privacy === 'may-train' ? 'The provider may train on your code' : 'The provider keeps prompts for a while'}>{m.privacy === 'may-train' ? 'may train' : 'keeps logs'}</span>}
+                        {m.role === 'fast' && <span className="muted vx-mrow-tag">fast</span>}
+                        {mode === 'premium' && m.free && <span className="vx-free">free</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {prov && prov !== 'opencode' && mode !== 'sub' && <KeyFoot key={prov} id={prov} empty={flat.length === 0} />}
+              {current && current !== 'auto' && !currentInfo && modelsState === 'ready' && !q && !prov && (
+                <div className="vx-mlist-empty muted">Current: <span className="mono">{current}</span> (its provider isn't connected)</div>
+              )}
+              {currentInfo && modeOf(currentInfo) !== mode && !q && !prov && (
+                <div className="vx-mlist-empty muted">You're on {currentInfo.name} from {MODES.find((x) => x.id === modeOf(currentInfo))!.name}. Pick a model here to switch.</div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
-function groupNote(prov: string, count: number, agents: AgentCli[]) {
-  if (prov === 'opencode') return 'free, no key needed';
-  const a = agents.find((x) => x.id === prov);
+function groupNote(p: string, mode: Mode, agents: AgentCli[]) {
+  if (p === 'opencode') return 'no key needed';
+  const a = agents.find((x) => x.id === p);
   if (a) return `your ${a.plan}${a.detail && a.detail !== a.plan ? ` (${a.detail})` : ''}`;
-  return `${count} models`;
+  const k = KEY_PROVIDERS.find((x) => x.id === p);
+  if (mode === 'free') return k?.note ?? 'free';
+  return k?.native === false ? 'through OpenCode' : 'your key';
+}
+
+/** What to do when a mode has no models yet. */
+function EmptyMode({ mode, onConnect }: { mode: Mode; onConnect: (id: string) => void }) {
+  if (mode === 'sub') return <span>No coding plan is signed in. Pick Codex or Claude Code on the left to see how to connect it.</span>;
+  const first = mode === 'free' ? 'openrouter' : 'anthropic';
+  return (
+    <span>
+      No {mode} models yet. Add a key on the left, for example{' '}
+      <button className="vx-link" onClick={() => onConnect(first)}>{providerName(first)}</button>.
+    </span>
+  );
+}
+
+/** Paste a key for a provider that isn't connected. */
+function KeyForm({ id, disabled }: { id: string; disabled: boolean }) {
+  const p = KEY_PROVIDERS.find((x) => x.id === id)!;
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    if (!key.trim()) return;
+    setBusy(true); setErr(null);
+    try {
+      await useStore.getState().setKey(id, key.trim());
+      setKey('');
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="vx-key-form vx-connect">
+      <div className="vx-connect-title">Connect {p.name}</div>
+      <div className="muted">
+        Get a key at <span className="mono">{p.where}</span>{p.note ? `, ${p.note}` : ''}. {p.native === false ? 'veeria hands it to OpenCode for this provider.' : 'veeria calls the provider directly.'} The key goes in your keychain, never in the project.
+      </div>
+      <div className="vx-key-row">
+        <input
+          type="password"
+          autoFocus
+          value={key}
+          disabled={disabled}
+          onChange={(e) => setKey(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); void save(); } if (e.key === 'Escape') e.stopPropagation(); }}
+          placeholder={`${p.name} API key`}
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={`${p.name} API key`}
+        />
+        <button className="btn primary sm" disabled={disabled || busy || !key.trim()} onClick={() => void save()}>{busy ? 'Saving…' : 'Save key'}</button>
+      </div>
+      {disabled && <div className="muted">Open a project first.</div>}
+      {err && <div style={{ color: 'var(--removed)' }}>{err}</div>}
+    </div>
+  );
+}
+
+/** Under a connected provider's models: replace or remove its key. */
+function KeyFoot({ id, empty }: { id: string; empty: boolean }) {
+  const [replacing, setReplacing] = useState(false);
+  const keyed = useStore((s) => s.keyed.includes(id));
+  if (!keyed) return null;
+  if (replacing) return <KeyForm id={id} disabled={false} />;
+  return (
+    <div className="vx-key-foot">
+      <span className="muted">{empty ? `No models came back for this key. Check it, or replace it. Details are in the Output panel.` : 'Key saved in your keychain.'}</span>
+      <button className="vx-link" onClick={() => setReplacing(true)}>Replace</button>
+      <button className="vx-link" onClick={() => void useStore.getState().removeKey(id)}>Remove</button>
+    </div>
+  );
 }
 
 const STATE_LINE: Record<string, string> = {
@@ -204,95 +372,21 @@ const STATE_LINE: Record<string, string> = {
   error: "couldn't check",
 };
 
-/** The person's own plans through their agent CLIs: what is missing and the command that fixes it. */
-function Subscriptions({ agents }: { agents: AgentCli[] }) {
+/** A coding plan's CLI that isn't ready: what is missing and the command that fixes it. */
+function Subscription({ agent, name }: { agent?: AgentCli; name: string }) {
   const [busy, setBusy] = useState(false);
-  const notReady = agents.filter((a) => a.state !== 'ready');
-  if (agents.length === 0) return null;
   const recheck = async () => {
     setBusy(true);
     try { await useStore.getState().loadModels(true); } finally { setBusy(false); }
   };
   return (
-    <div className="vx-keys vx-subs">
-      <div className="vx-mgroup-head">
-        <span>Your subscriptions</span>
-        <span className="muted">Each app signs in with its own login.</span>
+    <div className="vx-key-form vx-connect">
+      <div className="vx-connect-title">Connect {name}</div>
+      <div className="muted">
+        {agent ? `${agent.plan}, ${STATE_LINE[agent.state] ?? agent.state}.` : 'Not checked yet.'} veeria starts the app you already use, and it signs in with its own login. veeria never sees your password or token.
       </div>
-      {notReady.map((a) => (
-        <div key={a.id} className="vx-sub-row" title={a.detail ?? undefined}>
-          <div className="vx-sub-line">
-            <span className="vx-sub-name">{a.name}</span>
-            <span className="muted">{a.plan}, {STATE_LINE[a.state] ?? a.state}</span>
-          </div>
-          {a.fix && <div className="mono vx-sub-fix">{a.fix}</div>}
-        </div>
-      ))}
-      <div className="vx-sub-foot">
-        <span className="muted">{notReady.length === 0 ? 'All four are ready. Their models are listed above.' : 'Run the command in a terminal, then check again.'}</span>
-        <button className="btn sm" disabled={busy} onClick={() => void recheck()}>{busy ? 'Checking…' : 'Check again'}</button>
-      </div>
-    </div>
-  );
-}
-
-function Keys({ connected, disabled }: { connected: Set<string>; disabled: boolean }) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [key, setKey] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const save = async (id: string) => {
-    if (!key.trim()) return;
-    setBusy(true); setErr(null);
-    try {
-      await useStore.getState().setKey(id, key.trim());
-      setDone(id); setOpenId(null); setKey('');
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="vx-keys">
-      <div className="vx-mgroup-head"><span>Providers</span><span className="muted">Keys stay on this computer, in OpenCode's auth store.</span></div>
-      <div className="vx-keys-grid">
-        {KEY_PROVIDERS.map((p) => {
-          const on = connected.has(p.id);
-          return (
-            <button key={p.id} className={`vx-key-chip ${openId === p.id ? 'open' : ''}`} disabled={disabled} onClick={() => { setOpenId(openId === p.id ? null : p.id); setErr(null); setKey(''); }}>
-              {on ? <Icon name="check" size={12} stroke={2.2} color="var(--added)" /> : <Icon name="plus" size={12} color="var(--text-4)" />}
-              <span>{p.name}</span>
-            </button>
-          );
-        })}
-      </div>
-      {openId && (() => {
-        const p = KEY_PROVIDERS.find((x) => x.id === openId)!;
-        return (
-          <div className="vx-key-form">
-            <div className="muted">
-              {connected.has(p.id) ? `Replace the ${p.name} key.` : `Paste a ${p.name} key.`} Get one at <span className="mono">{p.where}</span>{p.note ? `, ${p.note}` : ''}.
-            </div>
-            <div className="vx-key-row">
-              <input
-                type="password"
-                autoFocus
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); void save(p.id); } }}
-                placeholder={`${p.name} API key`}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button className="btn primary sm" disabled={busy || !key.trim()} onClick={() => void save(p.id)}>{busy ? 'Saving…' : 'Save key'}</button>
-            </div>
-            {err && <div style={{ color: 'var(--removed)' }}>{err}</div>}
-          </div>
-        );
-      })()}
-      {done && !openId && <div className="muted vx-key-done">{providerName(done)} key saved. {connected.has(done) ? 'Its models are listed above.' : 'If its models do not show yet, reopen the project.'}</div>}
+      {agent?.fix && <div className="mono vx-sub-fix" title="Run this in a terminal">{agent.fix}</div>}
+      <div><button className="btn sm" disabled={busy} onClick={() => void recheck()}>{busy ? 'Checking…' : 'Check again'}</button></div>
     </div>
   );
 }

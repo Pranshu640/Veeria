@@ -38,11 +38,16 @@ await step('output panel shows the core log', async () => {
   await ev(() => { const s = window.__store.getState(); s.setTerm(true); s.setBottom('output'); });
   await page.locator('.vx-output-line').first().waitFor({ timeout: 5000 });
 });
-await step('model picker lists the person\'s own plans (Codex, Claude Code) and what is missing', async () => {
+await step('model picker: Free, Premium and Sub modes, and the person\'s own plans with what is missing', async () => {
   await ev(() => window.__store.getState().setPicker(true));
+  await page.getByRole('tab', { name: 'Premium' }).click({ timeout: 5000 });
+  await page.locator('.vx-mrail-item', { hasText: 'GMI Cloud' }).click();
+  await page.getByText('Connect GMI Cloud').waitFor({ timeout: 5000 });
+  await page.getByRole('tab', { name: 'Sub' }).click();
   await page.locator('.vx-mgroup-head', { hasText: 'Claude Code' }).first().waitFor({ timeout: 5000 });
-  await page.getByText('Your subscriptions').waitFor({ timeout: 5000 });
+  await page.locator('.vx-mrail-item', { hasText: 'Gemini CLI' }).click();
   const fix = await page.locator('.vx-sub-fix').first().textContent();
+  await page.getByRole('tab', { name: 'Free' }).click();
   await ev(() => window.__store.getState().setPicker(false));
   return fix?.includes('gemini');
 });

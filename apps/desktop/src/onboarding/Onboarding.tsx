@@ -6,7 +6,7 @@ import { Icon } from '../shell/Icon';
 import { openFolder, recentProjects } from '../state/workspace';
 import { openSample } from './sample';
 
-const STEPS = ['how you review', 'how it looks', 'models', 'first project'] as const;
+const STEPS = ['how you review', 'how it looks', 'how it runs', 'first project'] as const;
 
 /** First run: review style, theme, models, then the sample project or a folder. Skippable at every step. */
 export function Onboarding({ onDone }: { onDone: () => void }) {
@@ -22,7 +22,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON') return;
       if (e.key === 'Enter' && i < STEPS.length - 1) { e.preventDefault(); next(); }
       if (e.key === 'Escape' && i > 0) setI(i - 1);
     };
@@ -100,11 +100,17 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
         {i === 2 && (
           <>
-            <h1 className="display">Free models work right away</h1>
+            <h1 className="display">How do you want to power veeria?</h1>
+            <div className="vx-onb-opts" role="radiogroup">
+              <Opt on={prefs.modelMode === 'free'} onPick={() => prefs.setPref('modelMode', 'free')} title="Free" tag="Works right away"
+                text="OpenCode's free models need no key. Add free keys (OpenRouter, Groq, Free.ai) and veeria pools them, moving on when one hits its limit." />
+              <Opt on={prefs.modelMode === 'premium'} onPick={() => prefs.setPref('modelMode', 'premium')} title="Premium"
+                text="Your own API keys for OpenAI, Anthropic, Google, Groq, OpenRouter or GMI Cloud. veeria calls them directly." />
+              <Opt on={prefs.modelMode === 'sub'} onPick={() => prefs.setPref('modelMode', 'sub')} title="Sub"
+                text="Your coding plan: veeria drives Codex, Claude Code or Gemini CLI with their own login." />
+            </div>
             <div className="vx-onb-models">
-              <div className="vx-onb-model"><Icon name="check" size={14} color="var(--added)" /> <span>OpenCode’s free models need no key and no account. veeria starts with one that writes code and a faster one that explains.</span></div>
-              <div className="vx-onb-model"><Icon name="lock" size={14} /> <span>Each model shows whether its provider may keep or train on your code, in the picker and the status bar.</span></div>
-              <div className="vx-onb-model"><Icon name="models" size={14} /> <span>Have an OpenRouter, Anthropic, OpenAI or other key? Add it later in Settings, Models. Keys stay on this computer.</span></div>
+              <div className="vx-onb-model"><Icon name="lock" size={14} /> <span>Keys stay in your keychain. Each model shows whether its provider may keep or train on your code. Switch any time from the model picker.</span></div>
             </div>
           </>
         )}

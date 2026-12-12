@@ -285,7 +285,7 @@
 .vx-free { color: var(--added); }
 .vx-fell { width: 6px; height: 6px; border-radius: 3px; background: var(--lamp); flex-shrink: 0; }
 .vx-picker-scrim { position: fixed; inset: 0; z-index: 60; }
-.vx-picker { position: absolute; top: 40px; right: 56px; width: 520px; max-height: min(640px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); }
+.vx-picker { position: absolute; top: 40px; right: 56px; width: 640px; max-height: min(640px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); }
 .vx-mlist { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: 12.5px; }
 .vx-mlist-head { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; }
 .vx-mlist-hint { font-size: 12px; }
@@ -322,6 +322,32 @@
 .vx-models-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .vx-models-panel .vx-mrow-id { display: none; }
 .vx-mlist-head .vx-seg { align-self: flex-start; }
+/* VEE-092: mode tabs, provider rail, connect panes */
+.vx-mlist-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 4px; }
+.vx-modes { display: inline-flex; gap: 4px; padding: 2px; border-radius: var(--r-2); background: var(--panel); }
+.vx-modes button { border: 0; background: none; height: 26px; padding: 0 12px; border-radius: calc(var(--r-2) - 2px); font: inherit; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
+.vx-modes button:hover { color: var(--text); }
+.vx-modes button.on { background: var(--card); color: var(--text); font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong); }
+.vx-mlist-line { padding: 4px 12px 8px; font-size: 12px; }
+.vx-mlist-cur { font-size: 11px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-mlist-split { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.vx-mlist-split .vx-mlist-body { border-top: 0; min-height: 240px; }
+.vx-mrail { width: 160px; flex-shrink: 0; overflow: auto; padding: 4px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.vx-mrail-item { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-2); background: none; font: inherit; font-size: 12.5px; color: var(--text-2); text-align: left; cursor: pointer; }
+.vx-mrail-item:hover { background: var(--panel); color: var(--text); }
+.vx-mrail-item.on { background: var(--panel); color: var(--text); font-weight: 500; }
+.vx-mrail-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-mrail-count { font-size: 11px; font-weight: 400; }
+.vx-mrail-dot { width: 6px; height: 6px; border-radius: 3px; flex-shrink: 0; background: var(--line-strong); }
+.vx-mrail-dot.ok { background: var(--added); }
+.vx-connect { padding: 12px; gap: 8px; }
+.vx-connect-title { font-size: 13px; font-weight: 500; color: var(--text); }
+.vx-key-foot { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 12px; }
+.vx-models-panel .vx-mlist-top { flex-direction: column; align-items: stretch; }
+.vx-models-panel .vx-mlist-split { flex-direction: column; }
+.vx-models-panel .vx-mrail { width: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
+.vx-models-panel .vx-mrail-item { height: 24px; }
+.vx-models-panel .vx-mlist-cur { display: none; }
 
 /* ---------- Terminal ---------- */
 .vx-center { flex: 1; min-height: 0; display: flex; flex-direction: column; }

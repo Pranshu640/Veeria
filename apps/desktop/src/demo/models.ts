@@ -10,10 +10,17 @@ export const DEMO_MODELS: ModelInfo[] = [
   m('opencode', 'mimo-v2.6-flash-free', 'MiMo V2.6 Flash', true, 'fast'),
   m('openrouter', 'qwen/qwen3-coder:free', 'Qwen3 Coder (free)', true),
   m('openrouter', 'anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5', false),
+  m('groq', 'openai/gpt-oss-120b', 'GPT OSS 120B', true),
+  m('freeai', 'qwen7b', 'Qwen 7B', true, 'fast'),
+  m('gmi', 'deepseek-ai/DeepSeek-V3.2', 'DeepSeek V3.2', false),
+  m('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', false),
   m('codex', 'gpt-6.2-sol', 'GPT-6.2-Sol', false),
   m('claude-code', 'sonnet', 'Claude Sonnet (latest)', false),
   m('claude-code', 'opus', 'Claude Opus (latest)', false),
 ];
+
+/** Key providers whose demo models show only once a key is "saved". */
+export const DEMO_KEYED = ['openrouter', 'groq', 'freeai', 'gmi', 'anthropic'];
 
 /** The demo computer has Codex and Claude Code signed in, Gemini CLI signed out. */
 export const DEMO_AGENTS: AgentCli[] = [

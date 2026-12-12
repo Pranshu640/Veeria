@@ -16,6 +16,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod native;
 pub mod rpc;
 
 use crate::attach::FilePart;
@@ -33,8 +34,11 @@ pub enum Kind {
     ClaudeCode,
     Gemini,
     Antigravity,
+    /// A provider veeria calls directly with an API key (VEE-092).
+    Api(native::Api),
 }
 
+/// The agent CLIs (native providers are not probed for).
 pub const ALL: [Kind; 4] = [
     Kind::Codex,
     Kind::ClaudeCode,
@@ -49,11 +53,21 @@ impl Kind {
             Kind::ClaudeCode => "claude-code",
             Kind::Gemini => "gemini-cli",
             Kind::Antigravity => "antigravity",
+            Kind::Api(a) => a.id(),
         }
     }
 
+    /// The CLI, or the native provider (while native connections are on).
     pub fn from_provider(p: &str) -> Option<Kind> {
-        ALL.into_iter().find(|k| k.id() == p)
+        ALL.into_iter().find(|k| k.id() == p).or_else(|| {
+            native::Api::from_id(p)
+                .filter(|_| native::enabled())
+                .map(Kind::Api)
+        })
+    }
+
+    pub fn is_cli(self) -> bool {
+        !matches!(self, Kind::Api(_))
     }
 
     pub fn name(self) -> &'static str {
@@ -62,6 +76,7 @@ impl Kind {
             Kind::ClaudeCode => "Claude Code",
             Kind::Gemini => "Gemini CLI",
             Kind::Antigravity => "Antigravity",
+            Kind::Api(a) => a.name(),
         }
     }
 
@@ -71,6 +86,7 @@ impl Kind {
             Kind::Codex => "ChatGPT plan",
             Kind::ClaudeCode => "Claude plan",
             Kind::Gemini | Kind::Antigravity => "Google account",
+            Kind::Api(_) => "API key",
         }
     }
 
@@ -80,6 +96,7 @@ impl Kind {
             Kind::ClaudeCode => "claude",
             Kind::Gemini => "gemini",
             Kind::Antigravity => "agy",
+            Kind::Api(_) => "",
         }
     }
 
@@ -90,6 +107,7 @@ impl Kind {
             Kind::ClaudeCode => "VEERIA_CLAUDE_BIN",
             Kind::Gemini => "VEERIA_GEMINI_BIN",
             Kind::Antigravity => "VEERIA_AGY_BIN",
+            Kind::Api(_) => "",
         }
     }
 
@@ -99,6 +117,7 @@ impl Kind {
             Kind::ClaudeCode => "npm install -g @anthropic-ai/claude-code",
             Kind::Gemini => "npm install -g @google/gemini-cli",
             Kind::Antigravity => "Install Antigravity CLI: antigravity.google/docs/cli",
+            Kind::Api(_) => "",
         }
     }
 
@@ -108,6 +127,7 @@ impl Kind {
             Kind::ClaudeCode => "claude auth login",
             Kind::Gemini => "gemini (then choose Log in with Google)",
             Kind::Antigravity => "agy acp --login",
+            Kind::Api(_) => "add a key in the model picker",
         }
     }
 }
@@ -160,6 +180,8 @@ pub struct Start {
     pub instructions: String,
     pub mcp_url: String,
     pub events: Events,
+    /// The API key, for a native provider (never stored by the session's owner).
+    pub key: Option<String>,
 }
 
 /// One live CLI conversation for a thread.
@@ -167,10 +189,14 @@ pub enum Session {
     Codex(codex::Codex),
     Claude(claude::Claude),
     Acp(acp::Acp),
+    Native(native::Native),
 }
 
 impl Session {
     pub async fn start(kind: Kind, s: Start) -> Result<Arc<Session>> {
+        if let Kind::Api(a) = kind {
+            return Ok(Arc::new(Session::Native(native::Native::new(a, s)?)));
+        }
         let bin = find_bin_async(kind).await.ok_or_else(|| {
             anyhow::anyhow!(
                 "{} is not installed. Install it with: {}",
@@ -182,6 +208,7 @@ impl Session {
             Kind::Codex => Session::Codex(codex::Codex::start(&bin, s).await?),
             Kind::ClaudeCode => Session::Claude(claude::Claude::new(bin, s)),
             Kind::Gemini | Kind::Antigravity => Session::Acp(acp::Acp::start(kind, &bin, s).await?),
+            Kind::Api(_) => unreachable!("handled above"),
         }))
     }
 
@@ -190,6 +217,15 @@ impl Session {
             Session::Codex(_) => Kind::Codex,
             Session::Claude(_) => Kind::ClaudeCode,
             Session::Acp(a) => a.kind(),
+            Session::Native(n) => Kind::Api(n.api()),
+        }
+    }
+
+    /// False for a native session whose key was replaced or removed since it started.
+    pub fn uses_key(&self, key: Option<&str>) -> bool {
+        match self {
+            Session::Native(n) => n.uses_key(key),
+            _ => true,
         }
     }
 
@@ -201,6 +237,7 @@ impl Session {
             Session::Codex(_) => f.is_image(),
             Session::Claude(_) => f.is_image() || f.is_pdf(),
             Session::Acp(a) => a.accepts(f),
+            Session::Native(n) => n.accepts(f),
         }
     }
 
@@ -215,6 +252,7 @@ impl Session {
         match &**self {
             Session::Codex(c) => c.prompt(model, text, files).await,
             Session::Claude(c) => c.prompt(model, text, files).await,
+            Session::Native(n) => n.prompt(model, text, files).await,
             Session::Acp(a) => {
                 a.begin();
                 // An ACP prompt answers only when the turn ends: run it in the background.
@@ -235,6 +273,7 @@ impl Session {
             Session::Codex(c) => c.abort().await,
             Session::Claude(c) => c.abort().await,
             Session::Acp(a) => a.abort().await,
+            Session::Native(n) => n.abort().await,
         }
     }
 }
@@ -266,12 +305,14 @@ veeria's tools: the answer you write is all that is used.";
 /// Asks a CLI one question in a fresh session and returns its last message
 /// (VEE-066): explanations, card answers and Coach grading on the person's own
 /// plan. The session is closed afterwards.
+#[allow(clippy::too_many_arguments)]
 pub async fn ask_once(
     kind: Kind,
     cwd: PathBuf,
     model: &str,
     mcp_url: String,
     session: String,
+    key: Option<String>,
     prompt: &str,
     limit: Duration,
 ) -> Result<String> {
@@ -285,6 +326,7 @@ pub async fn ask_once(
             instructions: ASK_INSTRUCTIONS.to_string(),
             mcp_url,
             events: tx,
+            key,
         },
     )
     .await?;
@@ -315,6 +357,8 @@ pub async fn ask_once(
             .find(|t| !t.is_empty())
             .map(String::from);
         match (answer, error) {
+            // A native turn that failed after some text is a failure, so the caller falls back.
+            (Some(_), Some(e)) if !kind.is_cli() => Err(anyhow::anyhow!(e)),
             (Some(a), _) => Ok(a),
             (None, Some(e)) => Err(anyhow::anyhow!(e)),
             (None, None) => Err(anyhow::anyhow!("{} returned nothing", kind.name())),
@@ -424,6 +468,9 @@ pub async fn find_bin_async(kind: Kind) -> Option<PathBuf> {
 }
 
 pub fn find_bin(kind: Kind) -> Option<PathBuf> {
+    if !kind.is_cli() {
+        return None;
+    }
     if let Some(p) = std::env::var_os(kind.env_var()).map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
@@ -526,6 +573,7 @@ pub async fn probe(kind: Kind) -> Probe {
             Kind::Codex => codex::probe(&bin).await,
             Kind::ClaudeCode => claude::probe(&bin).await,
             Kind::Gemini | Kind::Antigravity => acp::probe(kind, &bin).await,
+            Kind::Api(_) => Ok((AgentCliState::NotInstalled, None, vec![])),
         }
     })
     .await;
@@ -562,7 +610,10 @@ mod tests {
             assert_eq!(Kind::from_provider(k.id()), Some(k));
         }
         assert_eq!(Kind::from_provider("opencode"), None);
-        assert_eq!(Kind::from_provider("openrouter"), None);
+        // VEERIA_PROVIDERS_VIA_OPENCODE=1 hands these back to OpenCode.
+        let expect = native::enabled().then_some(Kind::Api(native::Api::OpenRouter));
+        assert_eq!(Kind::from_provider("openrouter"), expect);
+        assert!(!Kind::Api(native::Api::Gmi).is_cli());
         assert!(is_cli_session("cli_123"));
         assert!(!is_cli_session("ses_123"));
     }

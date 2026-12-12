@@ -25,6 +25,8 @@ export interface Prefs {
   explanationDepth: 'brief' | 'detailed';
   /** Show veeria's first-task tips in the agent panel. */
   tips: boolean;
+  /** Which models veeria offers (VEE-092): free compute, your API keys, or your coding plan. */
+  modelMode: 'free' | 'premium' | 'sub';
 }
 
 const KEY = 'veeria.prefs';
@@ -42,6 +44,7 @@ export const DEFAULT_PREFS: Prefs = {
   reviewStyle: 'balanced',
   explanationDepth: 'brief',
   tips: true,
+  modelMode: 'free',
 };
 
 function load(): Prefs {
