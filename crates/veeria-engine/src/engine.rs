@@ -2693,7 +2693,19 @@ impl Engine {
                 bail!("{pending} change(s) still need a decision");
             }
         }
-        let before = Some(self.checkpoint_before(&g, step_id).await?);
+        // A step whose hunks were all rejected writes nothing, so it needs no checkpoint.
+        let writes = {
+            let gg = g.lock().unwrap();
+            match (gg.result_text(step_id), gg.proposal(step_id)) {
+                (Ok(t), Ok(p)) => t != p.before,
+                _ => true,
+            }
+        };
+        let before = if writes {
+            Some(self.checkpoint_before(&g, step_id).await?)
+        } else {
+            None
+        };
         let applied = g.lock().unwrap().apply(step_id);
         let text = match applied {
             Ok(Some(t)) => t,
@@ -3180,6 +3192,21 @@ impl Engine {
                 severity: Severity::Error,
             });
         }
+        // Checkpoint before announcing a pass: without one nothing is written (audit #13).
+        let mut before_ref = None;
+        if passed {
+            match self.checkpoint_before(&g, step_id).await {
+                Ok(r) => before_ref = Some(r),
+                Err(e) => {
+                    passed = false;
+                    notes.push(CoachNote {
+                        line: 1,
+                        text: format!("{e:#} Your version is kept; check again to retry."),
+                        severity: Severity::Error,
+                    });
+                }
+            }
+        }
         let fb = CoachFeedback {
             step_id: step_id.into(),
             passed,
@@ -3191,7 +3218,6 @@ impl Engine {
             feedback: fb.clone(),
         });
         if passed {
-            let before_ref = Some(self.checkpoint_before(&g, step_id).await?);
             if let Err(e) = g.lock().unwrap().apply_coached(step_id, &text) {
                 // Changed on disk between the check above and the write.
                 let mut fb = fb.clone();
@@ -3358,7 +3384,10 @@ impl Engine {
         let mut out = vec![];
         for f in files {
             let mut sources = vec![first.clone()];
-            if let Some(s) = plan.steps[pos..].iter().find(|s| &s.file == f) {
+            if let Some(s) = plan.steps[pos..]
+                .iter()
+                .find(|s| &s.file == f && s.status == StepStatus::Applied)
+            {
                 if let Some((b, _)) = self.0.store.checkpoint(&s.id)? {
                     if !sources.contains(&b) {
                         sources.push(b);
@@ -3393,21 +3422,33 @@ impl Engine {
         )
         .await?;
         let rewind_id = new_id("rw");
-        self.0.store.save_rewind(&crate::store::Rewind {
-            id: rewind_id.clone(),
-            project_id: pid,
-            step_id: step_id.into(),
-            snapshot_ref: snapshot,
-            after_ref: None,
-            files: scope_files.clone(),
-            plan: plan.clone(),
-            at,
-        })?;
-        let (files, steps) = g
-            .lock()
-            .unwrap()
-            .rewind_targets(step_id)
-            .map_err(gate_err)?;
+        // From here to the write there is no await. A second rewind that started
+        // while this one awaited (a double click) finds the steps already undone and
+        // writes nothing.
+        let (files, steps, plan) = {
+            let mut gg = g.lock().unwrap();
+            let now = gg.plan_of_step(step_id).map_err(gate_err)?.clone();
+            let still = now
+                .steps
+                .iter()
+                .any(|s| s.id == step_id && s.status == StepStatus::Applied);
+            let (now_files, _) = gg.rewind_scope(step_id).map_err(gate_err)?;
+            if !still || now_files != scope_files {
+                bail!("This step was rewound or changed meanwhile, so veeria changed nothing. Open History again.");
+            }
+            self.0.store.save_rewind(&crate::store::Rewind {
+                id: rewind_id.clone(),
+                project_id: pid.clone(),
+                step_id: step_id.into(),
+                snapshot_ref: snapshot,
+                after_ref: None,
+                files: scope_files.clone(),
+                plan: now.clone(),
+                at,
+            })?;
+            let (files, steps) = gg.rewind_targets(step_id).map_err(gate_err)?;
+            (files, steps, now)
+        };
         checks::apply_restore(&root, &restore)?;
         // What the rewind left, so undoing it can tell later edits apart (audit #14).
         match checks::snapshot(
@@ -3418,8 +3459,36 @@ impl Engine {
         )
         .await
         {
-            Ok(r) => self.0.store.set_rewind_after(&rewind_id, &r)?,
-            Err(e) => tracing::warn!("snapshot after rewind: {e:#}"),
+            Ok(r) => {
+                // Only a snapshot that holds exactly what the restore wrote is a
+                // trustworthy baseline; an editor may have saved in between. Without
+                // one, undo treats every file as changed and asks.
+                let mut exact = true;
+                for (f, bytes) in &restore.ops {
+                    let ok = match (checks::entry_at(&root, &r, f).await, bytes) {
+                        (checks::Entry::Present(b), Some(w)) => &b == w,
+                        (checks::Entry::Absent, None) => true,
+                        _ => false,
+                    };
+                    exact &= ok;
+                }
+                if exact {
+                    if let Err(e) = self.0.store.set_rewind_after(&rewind_id, &r) {
+                        self.log(
+                            Some(&pid),
+                            LogSource::Engine,
+                            LogLevel::Warn,
+                            format!("recording the rewind's result: {e:#}"),
+                        );
+                    }
+                }
+            }
+            Err(e) => self.log(
+                Some(&pid),
+                LogSource::Engine,
+                LogLevel::Warn,
+                format!("snapshot after rewind: {e:#}"),
+            ),
         }
         g.lock().unwrap().index.refresh();
         let plan = g.lock().unwrap().plan(&plan.id).map_err(gate_err)?.clone();
@@ -3552,6 +3621,14 @@ impl Engine {
             .iter()
             .map(|f| (f.clone(), vec![rw.snapshot_ref.clone()]))
             .collect();
+        // What each file to be written holds now; every write is bound to it.
+        let mut seen = vec![];
+        for f in &files {
+            match checks::disk_state(&root, f) {
+                Ok(b) => seen.push((f.clone(), b)),
+                Err(e) => bail!("{f} is no longer a plain file ({e}). Keep it to undo the rest."),
+            }
+        }
         let restore = checks::prepare_restore(&root, &spec).await?;
         let replaced: Vec<String> = changed
             .iter()
@@ -3561,14 +3638,33 @@ impl Engine {
         let mut backup = None;
         if !replaced.is_empty() {
             let name = format!("undo-rewind-{step_id}-{}", now_ms());
-            checks::snapshot(
+            let r = checks::snapshot(
                 &root,
                 &name,
                 "veeria: edits replaced by undoing a rewind",
                 &replaced,
             )
             .await?;
+            for f in &replaced {
+                let want = seen
+                    .iter()
+                    .find(|(p, _)| p == f)
+                    .and_then(|(_, b)| b.clone());
+                let ok = match (checks::entry_at(&root, &r, f).await, &want) {
+                    (checks::Entry::Present(b), Some(w)) => &b == w,
+                    (checks::Entry::Absent, None) => true,
+                    _ => false,
+                };
+                if !ok {
+                    bail!("{f} changed while veeria was backing it up, so nothing was changed. Try again.");
+                }
+            }
             backup = Some(name);
+        }
+        for (f, was) in &seen {
+            if checks::disk_state(&root, f).ok().as_ref() != Some(was) {
+                bail!("{f} changed while veeria was preparing the undo, so nothing was changed. Try again.");
+            }
         }
         checks::apply_restore(&root, &restore)?;
         {
