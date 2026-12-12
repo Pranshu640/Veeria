@@ -47,6 +47,8 @@ export interface ClientCalls {
   models_list: ModelsList;
   models_set_key: ModelsSetKey;
   agents_status: AgentsStatus;
+  models_keys: Record<string, never>;
+  models_remove_key: { provider: string };
   fs_create: FsCreate;
   fs_rename: FsRename;
   fs_delete: FsDelete;

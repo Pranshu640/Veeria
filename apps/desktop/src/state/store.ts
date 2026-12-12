@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import type {
   CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
-  ModelInfo, AgentCli, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
+  ModelInfo, AgentCli, ProviderKey, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
   ThreadFeed, ThreadSummary, Walkthrough, CommandRun, EditorContext,
 } from '@veeria/contracts';
 import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
-import { DEMO_MODELS, DEMO_SETTINGS, DEMO_AGENTS } from '../demo/models';
+import { DEMO_MODELS, DEMO_SETTINGS, DEMO_AGENTS, DEMO_KEYED } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
 import { isImage, absPath } from '../preview/kinds';
 
@@ -121,6 +121,8 @@ export interface State {
   models: ModelInfo[];
   /** Agent CLIs that bring the person's own plan (Codex, Claude Code, Gemini CLI, Antigravity). */
   agents: AgentCli[];
+  /** Providers that have a saved key (never the key). */
+  keyed: string[];
   modelsState: 'idle' | 'loading' | 'ready' | 'error';
   modelsError: string | null;
   pickerOpen: boolean;
@@ -171,6 +173,7 @@ export interface State {
   /** role "strong" plans and writes code; "fast" explains and grades. Value is "provider/model". */
   setModel(role: 'strong' | 'fast', full: string): Promise<void>;
   setKey(provider: string, key: string): Promise<void>;
+  removeKey(provider: string): Promise<void>;
   /** Set the text as it is on disk (read, applied or saved). */
   setDisk(path: string, text: string): void;
   /** Saves one file. Refuses a file with an unresolved disk conflict, and one that changed on
@@ -403,6 +406,7 @@ export const useStore = create<State>((set, get) => ({
   settings: isDemo ? { ...DEMO_SETTINGS } : null,
   models: [],
   agents: [],
+  keyed: [],
   modelsState: 'idle',
   modelsError: null,
   pickerOpen: false,
@@ -717,14 +721,15 @@ export const useStore = create<State>((set, get) => ({
   },
   async loadModels(refreshAgents = false) {
     const { project, core } = get();
-    if (!core) { set({ models: DEMO_MODELS, agents: DEMO_AGENTS, modelsState: 'ready' }); return; }
+    if (!core) { set((s) => ({ models: DEMO_MODELS.filter((m) => !DEMO_KEYED.includes(m.provider) || s.keyed.includes(m.provider) || (s.keyed.length === 0 && m.provider === 'openrouter')), agents: DEMO_AGENTS, keyed: s.keyed.length ? s.keyed : ['openrouter'], modelsState: 'ready' })); return; }
     if (!project) return;
     set({ modelsState: 'loading', modelsError: null });
     try {
       // The CLI check first: models_list reuses it for the CLIs' models.
       const agents = (await call('agents_status', { refresh: refreshAgents }).catch(() => [])) as AgentCli[];
       const models = (await call('models_list', { projectId: project.id })) as ModelInfo[];
-      set({ models, agents, modelsState: 'ready' });
+      const keyed = ((await call('models_keys', {}).catch(() => [])) as ProviderKey[]).map((k) => k.provider);
+      set({ models, agents, keyed, modelsState: 'ready' });
     } catch (err) {
       set({ modelsState: 'error', modelsError: String(err) });
     }
@@ -746,6 +751,12 @@ export const useStore = create<State>((set, get) => ({
   async setKey(provider, key) {
     const { project, core } = get();
     if (core && project) await call('models_set_key', { projectId: project.id, provider, key });
+    else set((s) => ({ keyed: [...new Set([...s.keyed, provider])] }));
+    await get().loadModels();
+  },
+  async removeKey(provider) {
+    if (get().core) await call('models_remove_key', { provider });
+    set((s) => ({ keyed: s.keyed.filter((p) => p !== provider) }));
     await get().loadModels();
   },
   setDisk(path, text) {
