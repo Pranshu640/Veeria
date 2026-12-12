@@ -5707,7 +5707,7 @@ mod tests {
         let pid = opened.project.id.clone();
         // The editor side works without the agent.
         let full = std::fs::canonicalize(&root).unwrap().join("a.txt");
-        assert_eq!(e.fs_read(&full.to_string_lossy()).unwrap(), "hello");
+        assert_eq!(e.fs_read(&pid, &full.to_string_lossy()).unwrap(), "hello");
         assert!(e.settings_get(Some(&pid)).unwrap().project.is_some());
         // Retrying still fails cleanly, and the project stays open.
         assert!(e.agent_start(&pid).await.is_err());
