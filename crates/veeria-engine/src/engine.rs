@@ -3462,21 +3462,20 @@ impl Engine {
                 r
             }
             GraphScope::Symbol => {
-                // id: "<projectId>:<file>::<qualified>" or "<file>::<qualified>" when one project is open.
+                // id: "<projectId>:<file>::<qualified>" or "<file>::<qualified>" when only one
+                // project is open; with more open the project must be named (VEE-074).
                 let (pid, rest) = match id.split_once(':').filter(|(p, _)| p.starts_with("proj_")) {
                     Some((p, r)) => (p.to_string(), r.to_string()),
-                    None => (
-                        self.0
-                            .st
-                            .lock()
-                            .unwrap()
-                            .projects
-                            .keys()
-                            .next()
-                            .cloned()
-                            .ok_or_else(|| anyhow!("no project open"))?,
-                        id.to_string(),
-                    ),
+                    None => {
+                        let st = self.0.st.lock().unwrap();
+                        let mut ids = st.projects.keys();
+                        let pid = match (ids.next(), ids.next()) {
+                            (Some(p), None) => p.clone(),
+                            (None, _) => bail!("no project open"),
+                            _ => bail!("several projects are open; prefix the symbol id with its project id"),
+                        };
+                        (pid, id.to_string())
+                    }
                 };
                 let (file, q) = rest
                     .split_once("::")
@@ -3489,45 +3488,48 @@ impl Engine {
         }
     }
 
-    /// Resolves a path inside an open project (absolute, or relative to the only open project).
-    fn project_path(&self, path: &str) -> Result<PathBuf> {
-        let st = self.0.st.lock().unwrap();
+    /// Resolves a path inside one open project: relative to its root, or absolute under it.
+    /// Every file operation names its project, so two open projects with the same file
+    /// names never read or write each other's files (VEE-074).
+    fn project_path(&self, project_id: &str, path: &str) -> Result<PathBuf> {
+        let root = self.project_root(project_id)?;
         let p = Path::new(path);
-        let roots: Vec<PathBuf> = st
-            .projects
-            .values()
-            .map(|p| PathBuf::from(&p.project.root_path))
-            .collect();
         let full = if p.is_absolute() {
             p.to_path_buf()
         } else {
-            roots
-                .first()
-                .ok_or_else(|| anyhow!("no project open"))?
-                .join(p)
+            root.join(p)
         };
         let canon = std::fs::canonicalize(&full).unwrap_or(full);
-        if !roots.iter().any(|r| canon.starts_with(r)) {
-            bail!("{path} is outside the open projects");
+        if !canon.starts_with(&root) {
+            bail!("{path} is outside this project");
         }
         Ok(canon)
     }
 
-    pub fn fs_read(&self, path: &str) -> Result<String> {
-        Ok(std::fs::read_to_string(self.project_path(path)?)?)
+    fn project_root(&self, project_id: &str) -> Result<PathBuf> {
+        let st = self.0.st.lock().unwrap();
+        let p = st
+            .projects
+            .get(project_id)
+            .ok_or_else(|| anyhow!("project {project_id} is not open"))?;
+        Ok(PathBuf::from(&p.project.root_path))
+    }
+
+    pub fn fs_read(&self, project_id: &str, path: &str) -> Result<String> {
+        Ok(std::fs::read_to_string(
+            self.project_path(project_id, path)?,
+        )?)
     }
 
     /// Saves the person's own edit between steps. Refused while a step for that file is
     /// in review or coaching, so a proposal never goes stale under the person's hands.
-    pub fn fs_write(&self, path: &str, text: &str) -> Result<()> {
-        let full = self.project_path_for_write(path)?;
-        let (_, g) = self
-            .gate_for(|g| full.starts_with(&g.root))
-            .map_err(|_| anyhow!("{path} is outside the open projects"))?;
+    pub fn fs_write(&self, project_id: &str, path: &str, text: &str) -> Result<()> {
+        let full = self.project_path_for_write(project_id, path)?;
+        let g = self.gate(project_id)?;
         let mut gg = g.lock().unwrap();
         let rel = full
             .strip_prefix(&gg.root)
-            .unwrap()
+            .map_err(|_| anyhow!("{path} is outside this project"))?
             .to_string_lossy()
             .replace('\\', "/");
         if let Some(step) = gg.file_in_review(&rel) {
@@ -3541,7 +3543,7 @@ impl Engine {
     }
 
     /// Like project_path, but the file may not exist yet.
-    fn project_path_for_write(&self, path: &str) -> Result<PathBuf> {
+    fn project_path_for_write(&self, project_id: &str, path: &str) -> Result<PathBuf> {
         let p = Path::new(path);
         let dir = p.parent().ok_or_else(|| anyhow!("bad path"))?;
         let dir = if dir.as_os_str().is_empty() {
@@ -3549,7 +3551,7 @@ impl Engine {
         } else {
             dir
         };
-        let parent = self.project_path(&dir.to_string_lossy())?;
+        let parent = self.project_path(project_id, &dir.to_string_lossy())?;
         let name = p.file_name().ok_or_else(|| anyhow!("bad path"))?;
         if name == ".git" {
             bail!("veeria does not edit .git");
@@ -3559,11 +3561,14 @@ impl Engine {
 
     /// The project gate and project-relative path for a path the person is
     /// changing; refused while a step touching it is under review.
-    fn gated_path(&self, path: &str, verb: &str) -> Result<(Arc<Mutex<Gate>>, PathBuf, String)> {
-        let full = self.project_path_for_write(path)?;
-        let (_, g) = self
-            .gate_for(|g| full.starts_with(&g.root))
-            .map_err(|_| anyhow!("{path} is outside the open projects"))?;
+    fn gated_path(
+        &self,
+        project_id: &str,
+        path: &str,
+        verb: &str,
+    ) -> Result<(Arc<Mutex<Gate>>, PathBuf, String)> {
+        let full = self.project_path_for_write(project_id, path)?;
+        let g = self.gate(project_id)?;
         let rel = {
             let gg = g.lock().unwrap();
             if full == gg.root {
@@ -3571,7 +3576,7 @@ impl Engine {
             }
             let rel = full
                 .strip_prefix(&gg.root)
-                .unwrap()
+                .map_err(|_| anyhow!("{path} is outside this project"))?
                 .to_string_lossy()
                 .replace('\\', "/");
             if let Some(step) = gg.path_in_review(&rel) {
@@ -3587,8 +3592,8 @@ impl Engine {
     }
 
     /// Creates an empty file or a folder. Refuses to replace anything.
-    pub fn fs_create(&self, path: &str, dir: bool) -> Result<()> {
-        let (g, full, rel) = self.gated_path(path, "create")?;
+    pub fn fs_create(&self, project_id: &str, path: &str, dir: bool) -> Result<()> {
+        let (g, full, rel) = self.gated_path(project_id, path, "create")?;
         if full.exists() {
             bail!("{rel} already exists");
         }
@@ -3608,12 +3613,9 @@ impl Engine {
     }
 
     /// Renames or moves a file or folder inside the project.
-    pub fn fs_rename(&self, from: &str, to: &str) -> Result<()> {
-        let (g, src, _) = self.gated_path(from, "rename")?;
-        let (g2, dst, rel_to) = self.gated_path(to, "rename")?;
-        if !Arc::ptr_eq(&g, &g2) {
-            bail!("moving between projects is not supported");
-        }
+    pub fn fs_rename(&self, project_id: &str, from: &str, to: &str) -> Result<()> {
+        let (g, src, _) = self.gated_path(project_id, from, "rename")?;
+        let (_, dst, rel_to) = self.gated_path(project_id, to, "rename")?;
         if !src.exists() {
             bail!("{from} does not exist");
         }
@@ -3630,8 +3632,8 @@ impl Engine {
 
     /// Deletes a file or folder. Files tracked by git stay recoverable from the
     /// last commit or a veeria checkpoint.
-    pub fn fs_delete(&self, path: &str, permanent: bool) -> Result<()> {
-        let (g, full, rel) = self.gated_path(path, "delete")?;
+    pub fn fs_delete(&self, project_id: &str, path: &str, permanent: bool) -> Result<()> {
+        let (g, full, rel) = self.gated_path(project_id, path, "delete")?;
         let meta =
             std::fs::symlink_metadata(&full).with_context(|| format!("{rel} does not exist"))?;
         if permanent {
@@ -3652,9 +3654,9 @@ impl Engine {
     }
 
     /// Copies a file or folder inside the project (Duplicate). Refuses to replace anything.
-    pub fn fs_copy(&self, from: &str, to: &str) -> Result<()> {
-        let src = self.project_path(from)?;
-        let (g, dst, rel_to) = self.gated_path(to, "copy to")?;
+    pub fn fs_copy(&self, project_id: &str, from: &str, to: &str) -> Result<()> {
+        let src = self.project_path(project_id, from)?;
+        let (g, dst, rel_to) = self.gated_path(project_id, to, "copy to")?;
         if dst.exists() {
             bail!("{rel_to} already exists");
         }
@@ -3669,11 +3671,11 @@ impl Engine {
     /// Copies files or folders from outside (or inside) the project into `dir` (relative to
     /// the project, "" for its root). A name that is taken gets " 2", " 3"... like Finder;
     /// nothing is replaced. Returns the created paths, relative to the project.
-    pub fn fs_import(&self, paths: &[String], dir: &str) -> Result<Vec<String>> {
+    pub fn fs_import(&self, project_id: &str, paths: &[String], dir: &str) -> Result<Vec<String>> {
         let dir = dir.trim_matches('/');
-        let full_dir = self.project_path(if dir.is_empty() { "." } else { dir })?;
+        let full_dir = self.project_path(project_id, if dir.is_empty() { "." } else { dir })?;
         import_paths(&full_dir, dir, paths, |rel| {
-            let (g, dst, rel) = self.gated_path(rel, "import into")?;
+            let (g, dst, rel) = self.gated_path(project_id, rel, "import into")?;
             Ok((dst, rel, move || g.lock().unwrap().index.refresh()))
         })
     }
@@ -3915,8 +3917,8 @@ impl Engine {
         })
     }
 
-    pub fn fs_list(&self, path: &str) -> Result<Vec<FsEntry>> {
-        let dir = self.project_path(path)?;
+    pub fn fs_list(&self, project_id: &str, path: &str) -> Result<Vec<FsEntry>> {
+        let dir = self.project_path(project_id, path)?;
         let mut out: Vec<FsEntry> = std::fs::read_dir(&dir)?
             .flatten()
             .filter(|e| {
@@ -5705,7 +5707,7 @@ mod tests {
         let pid = opened.project.id.clone();
         // The editor side works without the agent.
         let full = std::fs::canonicalize(&root).unwrap().join("a.txt");
-        assert_eq!(e.fs_read(&full.to_string_lossy()).unwrap(), "hello");
+        assert_eq!(e.fs_read(&pid, &full.to_string_lossy()).unwrap(), "hello");
         assert!(e.settings_get(Some(&pid)).unwrap().project.is_some());
         // Retrying still fails cleanly, and the project stays open.
         assert!(e.agent_start(&pid).await.is_err());
@@ -5948,6 +5950,78 @@ mod tests {
         assert!(e.projects_forget("proj_nope").is_err());
         e.open_project(root.to_str().unwrap()).await.unwrap();
         assert_eq!(e.projects_recent().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn file_operations_stay_in_the_named_project() {
+        // VEE-074: two open projects with the same file names. Every operation names its
+        // project, and nothing falls back to whichever project was opened first.
+        let d = tempfile::tempdir().unwrap();
+        let (ra, rb) = (d.path().join("a"), d.path().join("b"));
+        for (r, t) in [(&ra, "a"), (&rb, "b")] {
+            std::fs::create_dir_all(r.join("src")).unwrap();
+            std::fs::write(r.join("index.js"), format!("// {t}\n")).unwrap();
+        }
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let a = e
+            .open_project(ra.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let b = e
+            .open_project(rb.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        for _ in 0..10 {
+            assert_eq!(e.fs_read(&a, "index.js").unwrap(), "// a\n");
+            assert_eq!(e.fs_read(&b, "index.js").unwrap(), "// b\n");
+        }
+        e.fs_write(&b, "index.js", "// b2\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(ra.join("index.js")).unwrap(),
+            "// a\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rb.join("index.js")).unwrap(),
+            "// b2\n"
+        );
+        e.fs_create(&b, "src/new.js", false).unwrap();
+        assert!(rb.join("src/new.js").exists() && !ra.join("src/new.js").exists());
+        e.fs_rename(&b, "src/new.js", "src/moved.js").unwrap();
+        assert!(rb.join("src/moved.js").exists() && !ra.join("src/moved.js").exists());
+        e.fs_copy(&b, "index.js", "copy.js").unwrap();
+        assert!(rb.join("copy.js").exists() && !ra.join("copy.js").exists());
+        e.fs_delete(&b, "copy.js", true).unwrap();
+        assert!(!rb.join("copy.js").exists());
+        let names: Vec<String> = e
+            .fs_list(&a, "")
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert!(
+            names.contains(&"index.js".to_string()) && !names.contains(&"moved.js".to_string())
+        );
+        // An absolute path in the other project is refused, not quietly used.
+        let other = std::fs::canonicalize(&ra).unwrap().join("index.js");
+        assert!(e.fs_read(&b, other.to_str().unwrap()).is_err());
+        assert!(e.fs_write(&b, other.to_str().unwrap(), "x").is_err());
+        assert_eq!(
+            std::fs::read_to_string(ra.join("index.js")).unwrap(),
+            "// a\n"
+        );
+        assert!(e.fs_read(&b, "../a/index.js").is_err());
+        // An unknown project is an error, never the first open one.
+        assert!(e.fs_read("proj_nope", "index.js").is_err());
+        assert!(e.fs_write("proj_nope", "index.js", "x").is_err());
     }
 
     #[tokio::test]

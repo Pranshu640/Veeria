@@ -28,7 +28,7 @@ const steps = [
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
   // The onboarding sample must work on a machine with only Node (VEE-081).
   { name: 'test sample', cmd: 'node --test', cwd: join(desktop, 'sample/taskly') },
-  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs', 'e2e/editor-context.mjs', 'e2e/feedback.mjs'], slow: true },
+  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs', 'e2e/editor-context.mjs', 'e2e/feedback.mjs', 'e2e/unsaved.mjs'], slow: true },
 ];
 
 function run(cmd, cwd, env = {}) {

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
 import { SHORTCUTS_TAB } from '../commands/registry';
 import type { ProjectSettings } from '@veeria/contracts';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { providerName, shortModel, splitFull } from '../models/ModelPicker';
@@ -335,7 +335,7 @@ function SettingsFileRow() {
     setError(null);
     if (!useStore.getState().core) return useStore.getState().open(SETTINGS_FILE);
     try {
-      await call('fs_read', { path: SETTINGS_FILE });
+      await call('fs_read', { projectId: projectId(), path: SETTINGS_FILE });
       setMissing(false);
       useStore.getState().open(SETTINGS_FILE);
     } catch (err) {
@@ -350,8 +350,8 @@ function SettingsFileRow() {
       ? { riskyPaths: settings.riskyPaths, reviewEverything: settings.reviewEverything, autoApplyMechanical: settings.autoApplyMechanical, answersRequired: settings.answersRequired }
       : {};
     try {
-      await call('fs_create', { path: '.veeria', dir: true }).catch(() => { /* already there */ });
-      await call('fs_write', { path: SETTINGS_FILE, text: `${JSON.stringify(shared, null, 2)}\n` });
+      await call('fs_create', { projectId: projectId(), path: '.veeria', dir: true }).catch(() => { /* already there */ });
+      await call('fs_write', { projectId: projectId(), path: SETTINGS_FILE, text: `${JSON.stringify(shared, null, 2)}\n` });
       setMissing(false);
       useStore.getState().open(SETTINGS_FILE);
     } catch (err) {

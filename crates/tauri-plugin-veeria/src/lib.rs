@@ -221,45 +221,77 @@ async fn graph_get(engine: State<'_, Engine>, scope: GraphScope, id: String) -> 
 }
 
 #[tauri::command]
-async fn fs_read(engine: State<'_, Engine>, path: String) -> Res<String> {
-    engine.fs_read(&path).map_err(e)
+async fn fs_read(engine: State<'_, Engine>, project_id: String, path: String) -> Res<String> {
+    engine.fs_read(&project_id, &path).map_err(e)
 }
 
 #[tauri::command]
-async fn fs_list(engine: State<'_, Engine>, path: String) -> Res<Vec<FsEntry>> {
-    engine.fs_list(&path).map_err(e)
+async fn fs_list(engine: State<'_, Engine>, project_id: String, path: String) -> Res<Vec<FsEntry>> {
+    engine.fs_list(&project_id, &path).map_err(e)
 }
 
 #[tauri::command]
-async fn fs_write(engine: State<'_, Engine>, path: String, text: String) -> Res<()> {
-    engine.fs_write(&path, &text).map_err(e)
+async fn fs_write(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    text: String,
+) -> Res<()> {
+    engine.fs_write(&project_id, &path, &text).map_err(e)
 }
 
 #[tauri::command]
-async fn fs_create(engine: State<'_, Engine>, path: String, dir: Option<bool>) -> Res<()> {
-    engine.fs_create(&path, dir.unwrap_or(false)).map_err(e)
-}
-
-#[tauri::command]
-async fn fs_rename(engine: State<'_, Engine>, from: String, to: String) -> Res<()> {
-    engine.fs_rename(&from, &to).map_err(e)
-}
-
-#[tauri::command]
-async fn fs_delete(engine: State<'_, Engine>, path: String, permanent: Option<bool>) -> Res<()> {
+async fn fs_create(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    dir: Option<bool>,
+) -> Res<()> {
     engine
-        .fs_delete(&path, permanent.unwrap_or(false))
+        .fs_create(&project_id, &path, dir.unwrap_or(false))
         .map_err(e)
 }
 
 #[tauri::command]
-async fn fs_copy(engine: State<'_, Engine>, from: String, to: String) -> Res<()> {
-    engine.fs_copy(&from, &to).map_err(e)
+async fn fs_rename(
+    engine: State<'_, Engine>,
+    project_id: String,
+    from: String,
+    to: String,
+) -> Res<()> {
+    engine.fs_rename(&project_id, &from, &to).map_err(e)
 }
 
 #[tauri::command]
-async fn fs_import(engine: State<'_, Engine>, paths: Vec<String>, dir: String) -> Res<Vec<String>> {
-    engine.fs_import(&paths, &dir).map_err(e)
+async fn fs_delete(
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+    permanent: Option<bool>,
+) -> Res<()> {
+    engine
+        .fs_delete(&project_id, &path, permanent.unwrap_or(false))
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn fs_copy(
+    engine: State<'_, Engine>,
+    project_id: String,
+    from: String,
+    to: String,
+) -> Res<()> {
+    engine.fs_copy(&project_id, &from, &to).map_err(e)
+}
+
+#[tauri::command]
+async fn fs_import(
+    engine: State<'_, Engine>,
+    project_id: String,
+    paths: Vec<String>,
+    dir: String,
+) -> Res<Vec<String>> {
+    engine.fs_import(&project_id, &paths, &dir).map_err(e)
 }
 
 #[tauri::command]

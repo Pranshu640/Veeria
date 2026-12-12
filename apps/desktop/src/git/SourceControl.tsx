@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useStore, stepHunks } from '../state/store';
+import { useStore, stepHunks, projectId, dirtyPaths } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
@@ -47,7 +47,7 @@ export function SourceControl() {
     for (const p of paths) {
       const st = useStore.getState();
       if (st.saved[p] == null || !st.core) continue;
-      try { st.setDisk(p, (await call('fs_read', { path: p })) as string); } catch (e) { if (/os error 2\b|not found|no such file/i.test(String(e))) gone.push(p); }
+      try { st.setDisk(p, (await call('fs_read', { projectId: projectId(), path: p })) as string); } catch (e) { if (/os error 2\b|not found|no such file/i.test(String(e))) gone.push(p); }
     }
     if (gone.length) useStore.getState().forgetPaths(gone);
     await useStore.getState().loadTree();
@@ -59,9 +59,14 @@ export function SourceControl() {
     if (all && unstaged.length === 0) return;
     setBusy(true); setOpErr(null);
     try {
-      // veeria and the editor read from disk, so save first.
+      // Git reads from disk, so save first. A file with a disk conflict, or a save that fails,
+      // stops the commit: the message and every draft stay as they are (VEE-074).
       const st = useStore.getState();
-      await Promise.all(Object.keys(st.files).filter((p) => st.saved[p] != null && st.files[p] !== st.saved[p]).map((p) => st.saveFile(p)));
+      const dirty = dirtyPaths(st);
+      const conflicted = dirty.filter((p) => st.conflicts[p] != null);
+      if (conflicted.length) throw new Error(`Nothing was committed. ${conflicted.map((p) => p.split('/').pop()).join(', ')} changed on disk while you had unsaved edits: load the disk version or keep yours first.`);
+      const bad = (await Promise.all(dirty.map((p) => st.saveFile(p)))).filter((r) => !r.ok);
+      if (bad.length) throw new Error(`Nothing was committed. ${bad.map((r) => (r.ok ? '' : r.message)).join(' ')}`);
       const hash = await git.commit(msg.trim(), all);
       setMsg('');
       setNote(`Committed ${hash}`);

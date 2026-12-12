@@ -1,5 +1,5 @@
 import type { editor as MonacoEditor } from 'monaco-editor';
-import { useStore, isViewTab, type EditorGroup, type Panel } from './store';
+import { useStore, isViewTab, dirtyPaths, type EditorGroup, type Panel } from './store';
 import { call } from '../core/bridge';
 import type { ProjectSummary } from '@veeria/contracts';
 
@@ -167,8 +167,9 @@ export function wireWorkspace() {
   if (prev.project && prev.tree.length) restoreWorkspace();
 }
 
-/** Opens a project folder, asking for one when no path is given. Saves the current workspace first. */
-export async function openFolder(path?: string | null) {
+/** Opens a project folder, asking for one when no path is given. Saves the current workspace first.
+ *  With unsaved files it asks first (leaveAsk): save, discard or cancel (VEE-074). */
+export async function openFolder(path?: string | null, force = false) {
   let root = path;
   if (!root) {
     if (!useStore.getState().core) return;
@@ -177,6 +178,11 @@ export async function openFolder(path?: string | null) {
     root = typeof picked === 'string' ? picked : null;
   }
   if (!root) return;
+  const dirty = dirtyPaths(useStore.getState());
+  if (!force && dirty.length) {
+    useStore.setState({ leaveAsk: { target: root, files: dirty } });
+    return;
+  }
   saveWorkspace();
   try {
     await useStore.getState().openProject(root);
@@ -184,3 +190,34 @@ export async function openFolder(path?: string | null) {
     // shown from the store
   }
 }
+
+/** Answers the unsaved-files question before a project switch. "save" stops if any file has a
+ *  disk conflict or fails to save; "discard" switches and the drafts go with the old project
+ *  (only once the new one has opened, so a failed switch loses nothing). */
+export async function answerLeave(choice: 'save' | 'discard' | 'cancel') {
+  const ask = useStore.getState().leaveAsk;
+  if (!ask || ask.busy) return;
+  if (choice === 'cancel') { useStore.setState({ leaveAsk: null }); return; }
+  if (choice === 'save') {
+    const st = useStore.getState();
+    const dirty = dirtyPaths(st);
+    const conflicted = dirty.filter((p) => st.conflicts[p] != null);
+    if (conflicted.length) {
+      const names = conflicted.map((p) => p.split('/').pop()).join(', ');
+      useStore.setState({ leaveAsk: { ...ask, files: dirty, error: `${names} changed on disk while you had unsaved edits. Choose a version in the editor first, or discard.` } });
+      return;
+    }
+    useStore.setState({ leaveAsk: { ...ask, busy: true, error: undefined } });
+    const results = await Promise.all(dirty.map((p) => st.saveFile(p)));
+    const bad = results.flatMap((r) => (r.ok ? [] : [r.message]));
+    if (bad.length) {
+      useStore.setState({ leaveAsk: { ...ask, files: dirtyPaths(useStore.getState()), busy: false, error: bad.join(' ') } });
+      return;
+    }
+  }
+  useStore.setState({ leaveAsk: null });
+  await openFolder(ask.target, true);
+}
+
+// Test hook for UI tests (VEE-074): switch projects the way the palette and Welcome do.
+(window as unknown as { __openFolder: typeof openFolder }).__openFolder = openFolder;
