@@ -30,6 +30,7 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 - Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
 - Try a different risk level, follow the sign-in map, show a Coach hint, then open **Walk through Taskly**. The walkthrough follows a separate sample request that loads a task list.
 - Tap Lumi throughout the page. Fish with Lumi at the lake, switch the sky at the campfire, roll the yarn in Coach or wake the sleeping cat after the walkthrough.
+- Toggle the hanging lanterns and amber vein with a click or the keyboard. Scroll through the cave to reveal Veeria above the lake. Reduced motion keeps a single framed view.
 
 ## How the demo ships
 
@@ -37,7 +38,7 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 
 The sign-in map and Coach card use HTML controls. When updating the desktop captures, verify the zoom targets in `components/tour.tsx`. The 16-pixel desktop icon is separate from the landing page artwork.
 
-From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The waterfall ends at the lake just after the free AI guide. The same command renders the slate wall, crystal ledge and cave arches in `tooling/cave.mjs`. Toggle the hanging lanterns and the crystal seam with a click or the keyboard. The local fonts include their licenses.
+From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the original SVG pixel runs into four transparent 32-frame PNG strips. Run `node tooling/print.mjs` with librsvg and cwebp to regenerate the hero, social preview, cliff and independent lake layers. The waterfall ends at the lake just after the free AI guide. The same command renders the shoreline, slate wall, amber veins, cave arches and pine silhouettes in `tooling/cave.mjs`. The local fonts include their licenses.
 
 ## Hosting
 

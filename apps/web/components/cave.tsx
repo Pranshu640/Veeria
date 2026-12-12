@@ -1,8 +1,14 @@
 "use client";
 import { useRef, useState } from "react";
-import { motion, useScroll, useTransform } from "framer-motion";
+import {
+  motion,
+  useScroll,
+  useTransform,
+  useReducedMotion,
+  useMotionValueEvent,
+} from "framer-motion";
 
-export function Lantern({
+function Lantern({
   name = "cliff",
   on = true,
 }: {
@@ -56,46 +62,50 @@ export function Lantern({
   );
 }
 
-export function CrystalSeam() {
+function Motes() {
+  return (
+    <div className="motes" aria-hidden="true">
+      {Array.from({ length: 19 }, (_, i) => (
+        <i
+          key={i}
+          style={{
+            left: 8 + ((i * 21) % 83) + "%",
+            bottom: 9 + ((i * 7) % 46) + "%",
+            animationDelay: -i * 1.7 + "s",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function Cliff() {
+  return (
+    <>
+      <div className="bedrock" aria-hidden="true" />
+      <div className="deposits" aria-hidden="true">
+        <i className="ore" />
+        <i className="ore" />
+        <i className="ore" />
+        <i className="ore" />
+      </div>
+      <Lantern />
+    </>
+  );
+}
+
+export function OreSeam() {
   const [active, setActive] = useState(false);
   return (
     <div className="seam">
       <button
         type="button"
         aria-pressed={active}
-        aria-label="Illuminate the crystal seam"
-        title="Touch the crystals"
+        aria-label="Illuminate the amber vein"
+        title={active ? "Dim the amber" : "Light the amber"}
         onClick={() => setActive(!active)}
       >
-        <svg viewBox="0 0 200 110" aria-hidden="true">
-          {[
-            [94, 0, 1.05],
-            [70, -29, 0.75],
-            [124, 30, 0.9],
-            [47, -54, 0.54],
-            [143, 57, 0.51],
-            [115, 12, 0.54],
-            [80, -12, 0.46],
-          ].map(([x, angle, k]) => (
-            <g
-              key={x}
-              transform={`translate(${x} 98) rotate(${angle}) scale(${k})`}
-            >
-              <path
-                d="M-13 0L-15 -65L-2 -88L14 -66L12 0Z"
-                fill="#307b89"
-                stroke="#122830"
-              />
-              <path d="M-2 -88L-4 -61L-15 -65Z" fill="#c5fafa" />
-              <path d="M-2 -88L14 -66L-4 -61Z" fill="#7feada" />
-              <path d="M-4 -61L14 -66L12 0L0 -1Z" fill="#4bc6bc" />
-              <path d="M-4 -61L0 -9M-12 -67L-2 -86" stroke="#ebfffd" />
-            </g>
-          ))}
-        </svg>
-        <i />
-        <i />
-        <i />
+        <Motes />
       </button>
     </div>
   );
@@ -103,36 +113,69 @@ export function CrystalSeam() {
 
 export function Cave() {
   const cave = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({
+  const reduced = useReducedMotion();
+  const { scrollYProgress: travel } = useScroll({
     target: cave,
-    offset: ["start end", "end end"],
+    offset: ["start start", "end end"],
   });
-  const outside = useTransform(scrollYProgress, [0, 1], ["-9%", "3%"]);
-  const rim = useTransform(scrollYProgress, [0, 1], ["8%", "0%"]);
+  // Perspective projection. The nearer lip passes the camera first.
+  const near = useTransform(travel, (t) => 1 / Math.max(0.25, 1 - 1.32 * t));
+  const far = useTransform(travel, (t) => 1 / Math.max(0.22, 1 - 0.91 * t));
+  const nearLight = useTransform(travel, [0.44, 0.57], [1, 0]);
+  const farLight = useTransform(travel, [0.73, 0.86], [1, 0]);
+  const mountain = useTransform(travel, [0, 1], ["0%", "32%"]);
+  const distance = useTransform(travel, [0, 1], [1, 1.16]);
+  const shore = useTransform(travel, [0, 1], [1, 1.46]);
+  const sun = useTransform(travel, [0, 1], ["0svh", "18svh"]);
+  const nameSize = useTransform(travel, [0, 0.55, 1], [0.28, 0.58, 1]);
+  const nameHeight = useTransform(travel, [0, 1], ["0svh", "-3svh"]);
+  const reveal = useTransform(travel, [0.43, 0.74], [0, 1]);
+  // Once the hanging lantern has left the frame it must also leave tab order.
+  const [passed, setPassed] = useState(false);
+  useMotionValueEvent(travel, "change", (t) => setPassed(t > 0.39));
+
   return (
-    <div ref={cave} className="cavern">
-      <div className="opening" aria-hidden="true">
-        <motion.div className="beyond" style={{ y: outside }}>
-          <div className="evening" />
-          <div className="peaks" />
-          <div className="lake" />
-          <div className="reflection" />
+    <div ref={cave} id="cave" className="cavern">
+      <div className="cave-view">
+        <div className="outside" aria-hidden="true">
+          <motion.div className="horizon-sun" style={{ y: sun }} />
+          <motion.div
+            className="sky-name"
+            style={{ y: nameHeight, scale: nameSize, opacity: reveal }}
+          >
+            Veeria
+          </motion.div>
+          <motion.div
+            className="distant"
+            style={{ y: mountain, scale: distance }}
+          >
+            <div className="peaks" />
+            <div className="lake" />
+            <div className="reflection" />
+          </motion.div>
+          <motion.div className="pines" style={{ scale: shore }} />
+          <motion.svg
+            className="flock"
+            style={{ opacity: reveal }}
+            viewBox="0 0 120 65"
+          >
+            <path d="M6 22q12-4 19 5 1-8 14-11M67 15q7-1 12 5 3-7 11-7M50 48q6-3 10 1 1-6 10-7M99 33q5-1 7 2 2-4 7-4" />
+          </motion.svg>
+        </div>
+        <motion.div
+          className="arch"
+          aria-hidden="true"
+          style={{ scale: far, opacity: farLight }}
+        />
+        <motion.div
+          className="rim"
+          style={{ scale: near, opacity: nearLight }}
+          inert={passed && !reduced}
+        >
+          <i className="ore" aria-hidden="true" />
+          <Lantern name="cave" />
+          <Motes />
         </motion.div>
-        <div className="arch" />
-        <motion.div className="rim" style={{ y: rim }} />
-      </div>
-      <Lantern name="cave" />
-      <div className="motes" aria-hidden="true">
-        {Array.from({ length: 19 }, (_, i) => (
-          <i
-            key={i}
-            style={{
-              left: 8 + ((i * 21) % 83) + "%",
-              bottom: 9 + ((i * 7) % 46) + "%",
-              animationDelay: -i * 1.7 + "s",
-            }}
-          />
-        ))}
       </div>
     </div>
   );

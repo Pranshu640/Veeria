@@ -1,5 +1,5 @@
 // Print the cliff face and the two independently moving edges of the cave.
-export function cave({ r, edge, trace, path, plate, append }) {
+export function cave({ r, edge, trace, path, plate, append, ridge }) {
   const line = (a, b, c, opacity, width = 1) =>
     path(trace([a, b]), c, opacity, width);
   const mix = (p, q, t) => p.map((value, i) => value + (q[i] - value) * t);
@@ -55,7 +55,7 @@ export function cave({ r, edge, trace, path, plate, append }) {
   }
   plate("slate", 1600, 3200, 1600);
 
-  // A jagged joint between rock beds. The crystal cluster grows from the ledge.
+  // A jagged joint between rock beds. The ore follows this same contour.
   const shelf = edge(
     [
       [-10, 50],
@@ -204,4 +204,163 @@ export function cave({ r, edge, trace, path, plate, append }) {
     }
     plate(near ? "cave" : "arch", 1600, 600, 2080);
   }
+  // The bank straddles the join at y=72. Keep the lip above that point
+  // even at the deepest notch, then let the strata fade into the wall.
+  const bank = edge(
+    [
+      [-10, 8],
+      [225, 22],
+      [380, 43],
+      [632, 61],
+      [790, 40],
+      [935, 31],
+      [1076, 48],
+      [1390, 22],
+      [1610, 11],
+    ],
+    0.42,
+  ).map(([x, y]) => [x, Math.min(y, 64)]);
+  path(trace(bank) + "V260H-10Z", "#1b2429");
+  for (let i = 0; i < 170; i++) {
+    const [x, y] = bank[Math.floor(r() * bank.length)];
+    const w = 36 + 155 * r();
+    facet(x - w * 0.45, y + 12 + r() * 67, w, 36 + r() * 150, r() > 0.94);
+  }
+  for (const [x, y] of bank) {
+    const h = 8 + r() ** 2 * 69;
+    line(
+      [x, y],
+      [x - h * 0.4, y + h],
+      r() > 0.8 ? "#dd8b50" : "#0f151a",
+      r() * 0.45,
+    );
+    if (r() < 0.052)
+      facet(x - 11, y - 3, 7 + r() * 30, 6 + r() * 27, r() > 0.76);
+  }
+  plate("bank", 1600, 250, 2000);
+
+  // Strands of honey-coloured ore, fractured along the bedding planes.
+  function vein(points, weight) {
+    path(trace(points), "#090f15", 0.83, 9 * weight);
+    path(trace(points), "#e25b23", 0.6, 2.5 * weight);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      for (let j = 0; j < Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.45; j++) {
+        const [x, y] = mix(a, b, r());
+        const d = (1.2 + r() ** 3 * 10) * weight;
+        const off = (r() - 0.5) * (r() > 0.7 ? 62 : 14) * weight;
+        append(
+          `<g transform="translate(${x} ${y + off}) rotate(${r() * 105 - 60}) scale(${d})">`,
+        );
+        path("M-1 .2L-.6 -.5L.4 -.8L1 -.1L.3 .7L-.6 .85Z", "#ac4823");
+        path("M-1 .2L-.6 -.5L.4 -.8L.1 .1L-.6 .85Z", "#ff9c32");
+        path("M-.6 -.5L.4 -.8L1 -.1L.1 .1Z", "#fff3ac");
+        append("</g>");
+      }
+    }
+  }
+  vein(
+    [
+      [1, 84],
+      [72, 68],
+      [109, 96],
+      [187, 103],
+      [224, 128],
+      [318, 124],
+      [355, 152],
+      [439, 162],
+      [491, 144],
+      [540, 169],
+      [643, 173],
+      [718, 156],
+      [747, 169],
+      [816, 139],
+      [870, 163],
+      [952, 172],
+      [1068, 136],
+      [1140, 143],
+      [1209, 114],
+      [1267, 111],
+      [1314, 132],
+      [1420, 121],
+      [1523, 94],
+      [1600, 101],
+    ],
+    1,
+  );
+  vein(
+    [
+      [625, 210],
+      [712, 175],
+      [736, 189],
+      [816, 139],
+      [845, 147],
+      [883, 126],
+      [943, 139],
+    ],
+    0.69,
+  );
+  plate("amber", 1600, 215, 2000);
+  vein(
+    [
+      [0, 273],
+      [29, 214],
+      [49, 209],
+      [57, 183],
+      [100, 165],
+      [94, 129],
+      [136, 83],
+      [179, 71],
+      [195, 42],
+      [227, 36],
+    ],
+    1.28,
+  );
+  vein(
+    [
+      [6, 56],
+      [34, 108],
+      [64, 111],
+      [94, 129],
+      [140, 114],
+      [170, 132],
+    ],
+    0.7,
+  );
+  vein(
+    [
+      [57, 183],
+      [123, 191],
+      [141, 210],
+      [166, 206],
+      [182, 228],
+    ],
+    0.54,
+  );
+  plate("ore", 240, 290, 480);
+  // Pine silhouettes frame the lower edge of the open sky.
+  ridge(
+    [
+      [-10, 54],
+      [106, 128],
+      [256, 150],
+      [420, 228],
+      [611, 239],
+      [843, 278],
+      [1150, 239],
+      [1245, 194],
+      [1388, 175],
+      [1610, 66],
+    ],
+    0.32,
+    "#0b1017",
+    "#131620",
+    0,
+    0,
+    0,
+    94,
+    true,
+  );
+  plate("firs", 1600, 325, 2100);
 }

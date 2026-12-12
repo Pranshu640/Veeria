@@ -40,6 +40,7 @@ html {
   padding-top: max(62px, calc(72 * var(--unit)));
 }
 .valley .basin {
+  isolation: isolate;
   grid-area: 2/1;
 }
 .valley .wrap {
@@ -250,8 +251,7 @@ html {
   animation-duration: 0.45s;
 }
 .fire:is(:hover, :focus-visible) {
-  scale: 1.18;
-  transform-origin: bottom;
+  filter: drop-shadow(0 0 16px #ffb435);
 }
 @keyframes blaze {
   0% {

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
-import { Cave, Lantern, CrystalSeam } from "@/components/cave";
+import { Cave, Cliff, OreSeam } from "@/components/cave";
 import { Campsite, Waterfall } from "@/components/campsite";
 import { Landscape } from "@/components/landscape";
 import { Lumi } from "@/components/lumi";
@@ -101,11 +101,11 @@ export default function Home() {
         <Campsite />
       </div>
       <div className="underground">
-        <Lantern />
+        <Cliff />
         <Risk />
         <Flow />
         <Coach />
-        <CrystalSeam />
+        <OreSeam />
         <Explore />
         <section className="capture-section" id="desktop-tour">
           <div className="wrap capture-intro">
@@ -207,8 +207,8 @@ export default function Home() {
             </div>
           </div>
         </section>
-        <Cave />
       </div>
+      <Cave />
     </main>
   );
 }

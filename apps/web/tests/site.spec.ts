@@ -168,7 +168,7 @@ test("one waterfall feeds the lake above the lanterns and the cave", async ({
   expect(await alignment()).toBeLessThan(1);
   for (const [name, initial] of [
     ["Light the cliff lantern", true],
-    ["Illuminate the crystal seam", false],
+    ["Illuminate the amber vein", false],
     ["Light the cave lantern", true],
   ] as const) {
     const control = page.getByRole("button", { name });
@@ -178,4 +178,68 @@ test("one waterfall feeds the lake above the lanterns and the cave", async ({
   }
   await page.getByRole("link", { name: /Back to top/ }).click();
   await expect(page.locator("h1")).toBeInViewport();
+});
+
+test("the rock bank spans the shoreline and the cave opens onto Veeria", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  const bank = page.locator(".bedrock");
+  expect(
+    await bank.evaluate((el) => {
+      const shore = document
+        .querySelector("#lake")!
+        .getBoundingClientRect().bottom;
+      const { top, bottom } = el.getBoundingClientRect();
+      return top < shore && bottom > shore;
+    }),
+  ).toBe(true);
+
+  const cave = page.locator("#cave");
+  const sky = cave.locator(".sky-name");
+  const rim = cave.locator(".rim");
+  const reduced = await page.evaluate(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const travel = (fraction: number) =>
+    cave.evaluate((el, t) => {
+      const top = el.getBoundingClientRect().top + scrollY;
+      scrollTo({
+        top: top + t * (el.clientHeight - innerHeight),
+        behavior: "instant",
+      });
+    }, fraction);
+  await travel(0);
+  await expect(sky).toHaveText("Veeria");
+  if (reduced) {
+    await expect(rim).toHaveCSS("transform", "none");
+    await expect(sky).toHaveCSS("opacity", "1");
+    expect(await cave.evaluate((el) => el.clientHeight <= innerHeight)).toBe(
+      true,
+    );
+  } else {
+    await expect(sky).toHaveCSS("opacity", "0");
+    await travel(0.33);
+    await expect
+      .poll(() =>
+        cave.evaluate((el) => {
+          const width = (s: string) =>
+            el.querySelector(s)!.getBoundingClientRect().width;
+          return width(".rim") / width(".arch");
+        }),
+      )
+      .toBeGreaterThan(1.1);
+    await travel(1);
+    await expect(rim).toHaveCSS("opacity", "0");
+    await expect(sky).toHaveCSS("opacity", "1");
+    await expect(sky).toBeInViewport({ ratio: 0.99 });
+    await expect(rim).toHaveAttribute("inert", "");
+    await travel(0);
+    await expect(sky).toHaveCSS("opacity", "0");
+    await expect(rim).not.toHaveAttribute("inert", "");
+    await expect(
+      page.getByRole("button", { name: "Light the cave lantern" }),
+    ).toBeInViewport();
+  }
 });

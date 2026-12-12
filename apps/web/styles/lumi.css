@@ -30,10 +30,10 @@
 .kitten .cat {
   position: relative;
   transform-origin: center bottom;
-  transition: transform 0.25s ease;
+  transition: filter 0.25s ease;
 }
 .kitten:is(:hover, :focus-visible) .cat {
-  transform: translateY(-4px) rotate(4deg);
+  filter: drop-shadow(0 0 5px #ffb65d88);
 }
 .petted .cat,
 .play.petted .cat {

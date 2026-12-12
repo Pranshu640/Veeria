@@ -103,6 +103,7 @@ export function Campsite() {
   const bank = useTransform(scrollYProgress, [0, 1], ["5%", "0%"]);
   return (
     <div
+      id="lake"
       className="basin"
       data-visible={visible}
       ref={scene}

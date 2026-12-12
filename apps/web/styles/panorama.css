@@ -146,9 +146,6 @@ em svg {
 .orb .craters {
   opacity: calc(1 - var(--orbit));
 }
-.sun-track:is(:hover, :focus-visible) .orb {
-  scale: 1.06;
-}
 .sun-track:is(:hover, :focus-visible) svg {
   filter: drop-shadow(0 0 13px #ffb9698a);
 }
