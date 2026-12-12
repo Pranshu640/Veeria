@@ -52,6 +52,47 @@ const live = page.locator('.vx-msg-agent .vx-chat-md').last();
 check('streaming: open fence becomes code', (await live.locator('pre').innerText()).includes('let x'));
 check('streaming: unclosed bold stays literal', (await live.innerText()).includes('**it'));
 check('streaming: caret shown', (await page.locator('.vx-msg-agent').last().locator('.vx-caret').count()) === 1);
+// GFM tables (issue 58): alignment, code and escaped pipes in cells, short rows, streaming.
+const table = [
+  'Each one gets through:',
+  '',
+  '| Command | Why it isn\'t refused | Line |',
+  '|---|:---|---:|',
+  '| `nice -n 10 rm -rf src` | `program()` skips **one** value | `:235` |',
+  '| `echo x >\\| ~/.zshrc` | the redirect is a\\|b |',
+  '| `bash -ec \'rm\'` | flags are combined | `:384` |',
+  '',
+  'After the table.',
+].join('\n');
+await page.evaluate((text) => {
+  const s = window.__store;
+  s.setState({ feed: [...s.getState().feed, { kind: 'agent', id: 'md-table', text, done: true }] });
+}, table);
+const tb = page.locator('.vx-msg-agent .vx-chat-md').last();
+check('table: renders a table', (await tb.locator('table').count()) === 1);
+check('table: header has three cells', (await tb.locator('th').count()) === 3);
+check('table: three body rows', (await tb.locator('tbody tr').count()) === 3);
+check('table: no raw pipe rows', !(await tb.innerText()).includes('|---|'));
+check('table: code in a cell', (await tb.locator('td .vx-chat-md-code', { hasText: 'nice -n 10' }).count()) === 1);
+check('table: bold in a cell', (await tb.locator('td strong').innerText()) === 'one');
+check('table: escaped pipe stays text', (await tb.locator('tbody tr').nth(1).locator('td').nth(1).innerText()) === 'the redirect is a|b');
+check('table: short row gets an empty cell', (await tb.locator('tbody tr').nth(1).locator('td').count()) === 3);
+check('table: right alignment', (await tb.locator('th').nth(2).evaluate((e) => e.style.textAlign)) === 'right');
+check('table: text after it is a paragraph', (await tb.locator(':scope > p').last().innerText()) === 'After the table.');
+await page.evaluate(() => {
+  const s = window.__store;
+  s.setState({ feed: [...s.getState().feed, { kind: 'agent', id: 'md-table-live', text: '| A | B |\n|---|---|\n| 1 | tw', done: false }] });
+});
+const lt = page.locator('.vx-msg-agent .vx-chat-md').last();
+check('table: streaming row shows', (await lt.locator('tbody td').nth(1).innerText()) === 'tw');
+await page.evaluate(() => {
+  const s = window.__store;
+  s.setState({ feed: [...s.getState().feed, { kind: 'agent', id: 'md-table-edge', text: '| A | B |\n|---|---|\n| ` | keep |\nonly-one-cell', done: true }] });
+});
+const et = page.locator('.vx-msg-agent .vx-chat-md').last();
+check('table: lone backtick keeps cells apart', (await et.locator('tbody tr').first().locator('td').nth(1).innerText()) === 'keep');
+check('table: a row with one cell and no pipe', (await et.locator('tbody tr').count()) === 2);
+await tb.screenshot({ path: '/tmp/agent-table.png' }).catch(() => {});
 await page.locator('.vx-msg-agent').nth(-2).screenshot({ path: process.env.SHOT ?? '/tmp/agent-markdown.png' }).catch(() => {});
 check('no page errors', errs.length === 0);
 await browser.close();
