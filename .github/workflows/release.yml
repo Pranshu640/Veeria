@@ -55,6 +55,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # linuxdeploy runs ldd on every ELF file in the AppImage and aborts on musl-only native
+      # modules (msgpackr-extract ships one). glibc systems load the glibc build next to it.
+      - name: Drop musl-only native modules
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          node ../../scripts/fetch-opencode.mjs
+          find src-tauri/resources/opencode-deps -name '*musl*.node' -print -delete
+
       # Same as `pnpm --filter @veeria/desktop bundle`: pinned OpenCode and native TypeScript, then `tauri build`.
       - name: Bundle
         working-directory: apps/desktop
