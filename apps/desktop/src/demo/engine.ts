@@ -3,6 +3,7 @@ import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
 import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
+import { DEMO_SETTINGS } from './models';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
 
@@ -229,8 +230,24 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     return { questionId: id, correct: ok, feedback: ok ? 'Right. listTasks has no LIMIT; the handler slices the full result.' : 'Not this one. listTasks has no LIMIT, so the slice happens in the handler after all rows came back.' };
   }
 
+  // Test hook for UI tests (VEE-074): every call is recorded, and a call named in `fail` throws.
+  const hook = { calls: [] as { name: string; args: unknown }[], fail: {} as Record<string, string>, files };
+  (globalThis as unknown as { __demo: typeof hook }).__demo = hook;
+
   async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {
+    hook.calls.push({ name, args: structuredClone(args) });
+    if (hook.fail[name]) throw new Error(hook.fail[name]);
     switch (name) {
+      case 'fs_write': {
+        const { path, text } = args as ClientCalls['fs_write'];
+        files[path] = text;
+        return;
+      }
+      case 'project_open': {
+        const { rootPath } = args as ClientCalls['project_open'];
+        const name = rootPath.split('/').filter(Boolean).pop() ?? 'project';
+        return { project: { id: `proj_${name}`, name, rootPath, languages: ['typescript'], branch: 'main' }, settings: structuredClone(DEMO_SETTINGS), gitInitialised: false };
+      }
       case 'questions_answer': {
         const { answers, setId } = args as ClientCalls['questions_answer'];
         await sleep(900);

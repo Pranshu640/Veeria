@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CheckpointInfo, RewindPreview } from '@veeria/contracts';
-import { useStore, isDirty } from '../state/store';
+import { useStore, isDirty, projectId } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { ago } from './HistoryPanel';
@@ -10,7 +10,7 @@ import { lineDiff } from './lineDiff';
 async function reload(paths: string[]) {
   const st = useStore.getState();
   for (const p of paths) {
-    try { st.setDisk(p, (await call('fs_read', { path: p })) as string); } catch { /* deleted by the rewind */ }
+    try { st.setDisk(p, (await call('fs_read', { projectId: projectId(), path: p })) as string); } catch { /* deleted by the rewind */ }
   }
   await st.loadTree();
 }

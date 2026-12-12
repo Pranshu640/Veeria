@@ -2,7 +2,7 @@ import type { LspCodeAction, LspCompletion, LspCompletionKind, LspCompletionList
 import { monaco } from './monaco';
 import { call, onEvent } from '../core/bridge';
 import { log } from '../state/log';
-import { useStore, setBeforeSave } from '../state/store';
+import { useStore, setBeforeSave, projectId as openProjectId } from '../state/store';
 import { usePrefs } from '../state/prefs';
 import { create } from 'zustand';
 
@@ -185,7 +185,7 @@ async function applyElsewhere(res: { files: LspFileEdit[]; skipped?: number }, h
     // Read state fresh after every await: the person may have typed in another file meanwhile.
     let text = useStore.getState().files[f.path];
     if (text == null) {
-      try { text = (await call('fs_read', { path: f.path })) as string; } catch { continue; }
+      try { text = (await call('fs_read', { projectId: openProjectId(), path: f.path })) as string; } catch { continue; }
       if (useStore.getState().files[f.path] == null) useStore.getState().setDisk(f.path, text);
       text = useStore.getState().files[f.path] ?? text;
     }

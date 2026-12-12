@@ -26,6 +26,7 @@ import { useTrail } from './editor/lsp';
 import { useOnboarding } from './onboarding/sample';
 
 import { FeedbackDialog, CrashNotice } from './feedback/FeedbackDialog';
+import { LeaveDialog } from './shell/Unsaved';
 export function App() {
   const theme = useStore((s) => s.theme);
   const agentOpen = useStore((s) => s.agentOpen);
@@ -67,6 +68,7 @@ export function App() {
       <CommandPalette />
       <ModelPicker />
       <FeedbackDialog />
+      <LeaveDialog />
       <CrashNotice />
     </div>
   );

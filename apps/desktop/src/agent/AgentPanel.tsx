@@ -1,3 +1,4 @@
+import { SendAskCard } from '../shell/Unsaved';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
@@ -517,7 +518,9 @@ function StepCard({ stepId }: { stepId: string }) {
 }
 
 function Composer() {
-  const [text, setText] = useState('');
+  // The draft lives in the store, so a send that stops (unsaved files, a failed save) keeps it.
+  const text = useStore((s) => s.draft);
+  const setText = (draft: string) => useStore.setState({ draft });
   const mode = useStore((s) => s.thread.mode);
   const status = useStore((s) => s.thread.status);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -540,8 +543,7 @@ function Composer() {
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
-    send(text);
-    setText('');
+    void send(text);
   };
   return (
     <div className="vx-composer">
@@ -550,6 +552,7 @@ function Composer() {
           <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
         </div>
       )}
+      <SendAskCard />
       <div className="vx-composer-box">
         {(atts.length > 0 || ctxLabel) && (
           <div className="vx-attach">

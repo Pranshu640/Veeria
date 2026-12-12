@@ -1,5 +1,5 @@
 import { call, isDemo } from '../core/bridge';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { demoUploads } from '../demo/engine';
 
 /**
@@ -14,7 +14,7 @@ export const importTarget = { dir: '' };
 /** Copies absolute paths into `dir` (project-relative, "" = root). Returns the new paths. */
 export async function importInto(paths: string[], dir: string): Promise<string[]> {
   if (!paths.length) return [];
-  const made = (await call('fs_import', { paths, dir })) as string[];
+  const made = (await call('fs_import', { projectId: projectId(), paths, dir })) as string[];
   let st = useStore.getState();
   if (st.core) await st.loadTree();
   else {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { monaco, modelFor } from './monaco';
-import { useStore } from '../state/store';
+import { useStore, projectId } from '../state/store';
 import { call } from '../core/bridge';
 
 /**
@@ -66,7 +66,7 @@ async function readText(path: string): Promise<string | null> {
   if (st.files[path] != null) return st.files[path];
   if (!st.core) return null;
   try {
-    const t = await call('fs_read', { path });
+    const t = await call('fs_read', { projectId: projectId(), path });
     return typeof t === 'string' && t.length <= MAX_BYTES ? t : null;
   } catch {
     return null;
