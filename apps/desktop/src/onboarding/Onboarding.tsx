@@ -22,7 +22,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON') return;
       if (e.key === 'Enter' && i < STEPS.length - 1) { e.preventDefault(); next(); }
       if (e.key === 'Escape' && i > 0) setI(i - 1);
     };
@@ -103,7 +103,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <h1 className="display">How do you want to power veeria?</h1>
             <div className="vx-onb-opts" role="radiogroup">
               <Opt on={prefs.modelMode === 'free'} onPick={() => prefs.setPref('modelMode', 'free')} title="Free" tag="Works right away"
-                text="OpenCode's free models need no key. Add free keys (OpenRouter, Groq, Google, Free.ai) and veeria pools them, moving on when one hits its limit." />
+                text="OpenCode's free models need no key. Add free keys (OpenRouter, Groq, Free.ai) and veeria pools them, moving on when one hits its limit." />
               <Opt on={prefs.modelMode === 'premium'} onPick={() => prefs.setPref('modelMode', 'premium')} title="Premium"
                 text="Your own API keys for OpenAI, Anthropic, Google, Groq, OpenRouter or GMI Cloud. veeria calls them directly." />
               <Opt on={prefs.modelMode === 'sub'} onPick={() => prefs.setPref('modelMode', 'sub')} title="Sub"

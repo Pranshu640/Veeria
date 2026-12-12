@@ -22,7 +22,7 @@ export const KEY_PROVIDERS: { id: string; name: string; where: string; note?: st
   { id: 'freeai', name: 'Free.ai', where: 'free.ai/api', note: '30,000 free tokens a day', modes: ['free'], native: true },
   { id: 'openrouter', name: 'OpenRouter', where: 'openrouter.ai/keys', note: 'free models with any key', modes: ['free', 'premium'], native: true },
   { id: 'groq', name: 'Groq', where: 'console.groq.com/keys', note: 'free tier', modes: ['free', 'premium'], native: true },
-  { id: 'google', name: 'Google Gemini', where: 'aistudio.google.com/apikey', note: 'free tier on Flash', modes: ['free', 'premium'], native: true },
+  { id: 'google', name: 'Google Gemini', where: 'aistudio.google.com/apikey', note: 'billed by your Google project', modes: ['premium'], native: true },
   { id: 'openai', name: 'OpenAI', where: 'platform.openai.com/api-keys', modes: ['premium'], native: true },
   { id: 'anthropic', name: 'Anthropic', where: 'console.anthropic.com', modes: ['premium'], native: true },
   { id: 'gmi', name: 'GMI Cloud', where: 'console.gmicloud.ai', modes: ['premium'], native: true },
@@ -217,7 +217,7 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
         </nav>
         <div className="vx-mlist-body" ref={listRef}>
           {showConnect ? (
-            mode === 'sub' ? <Subscription agent={agents.find((a) => a.id === selected!.id)} name={selected!.name} /> : <KeyForm id={selected!.id} disabled={!!disabled} />
+            mode === 'sub' ? <Subscription agent={agents.find((a) => a.id === selected!.id)} name={selected!.name} /> : <KeyForm key={selected!.id} id={selected!.id} disabled={!!disabled} />
           ) : (
             <>
               {role === 'fast' && !q && !prov && (
@@ -268,9 +268,9 @@ export function ModelList({ autoFocus, onPicked }: { autoFocus?: boolean; onPick
                       </button>
                     );
                   })}
-                  {prov && prov !== 'opencode' && mode !== 'sub' && <KeyFoot id={prov} />}
                 </div>
               ))}
+              {prov && prov !== 'opencode' && mode !== 'sub' && <KeyFoot key={prov} id={prov} empty={flat.length === 0} />}
               {current && current !== 'auto' && !currentInfo && modelsState === 'ready' && !q && !prov && (
                 <div className="vx-mlist-empty muted">Current: <span className="mono">{current}</span> (its provider isn't connected)</div>
               )}
@@ -352,14 +352,14 @@ function KeyForm({ id, disabled }: { id: string; disabled: boolean }) {
 }
 
 /** Under a connected provider's models: replace or remove its key. */
-function KeyFoot({ id }: { id: string }) {
+function KeyFoot({ id, empty }: { id: string; empty: boolean }) {
   const [replacing, setReplacing] = useState(false);
   const keyed = useStore((s) => s.keyed.includes(id));
   if (!keyed) return null;
   if (replacing) return <KeyForm id={id} disabled={false} />;
   return (
     <div className="vx-key-foot">
-      <span className="muted">Key saved in your keychain.</span>
+      <span className="muted">{empty ? `No models came back for this key. Check it, or replace it. Details are in the Output panel.` : 'Key saved in your keychain.'}</span>
       <button className="vx-link" onClick={() => setReplacing(true)}>Replace</button>
       <button className="vx-link" onClick={() => void useStore.getState().removeKey(id)}>Remove</button>
     </div>
