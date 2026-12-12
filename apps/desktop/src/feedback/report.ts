@@ -1,6 +1,7 @@
 // Crash reports and feedback for testers (VEE-067). Errors are kept on this computer:
 // the shell writes them under its log folder, and the feedback dialog shows the person
 // exactly what a report holds before they open it as a GitHub issue or copy it.
+import { buildLabel } from '../buildInfo';
 import { create } from 'zustand';
 
 const isTauri = '__TAURI_INTERNALS__' in window;
@@ -88,7 +89,7 @@ export async function buildReport(kind: FeedbackKind, text: string, includeDiagn
   const parts = [text.trim() || '(no description)'];
   if (includeDiagnostics) {
     const d = await invoke<Diagnostics>('diagnostics');
-    const env = d ? `veeria ${d.version} · ${d.os} ${d.arch}` : `veeria (browser demo) · ${navigator.userAgent}`;
+    const env = d ? `veeria ${d.version} · ${buildLabel()} · ${d.os} ${d.arch}` : `veeria (browser demo) · ${navigator.userAgent}`;
     parts.push(`### Diagnostics\n${env}`);
     const recent = useFeedback.getState().recent;
     if (recent.length) parts.push(`### Errors this session\n${recent.map((r) => `- ${r}`).join('\n')}`);

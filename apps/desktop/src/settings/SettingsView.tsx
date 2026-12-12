@@ -1,3 +1,4 @@
+import { BUILD_INFO, buildLabel } from '../buildInfo';
 import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
@@ -173,8 +174,11 @@ export function SettingsView() {
             </Section>
 
             <Section title="About">
-              <Row label="Version" keys="build">
-                <span className="mono muted">veeria 0.1.0</span>
+              <Row label="Version" hint={`Built ${BUILD_INFO.date}. Include this line when you report a problem.`} keys="build revision commit">
+                <span className="mono muted vx-set-build">
+                  veeria {buildLabel()}
+                  <button className="btn ghost xs" onClick={() => void navigator.clipboard.writeText(`veeria ${buildLabel()}`)}>Copy</button>
+                </span>
               </Row>
               <Row label="Engine" hint="Inference runs through OpenCode (MIT licence). Thank you to its authors." keys="opencode licence credits">
                 <span className="mono muted">OpenCode</span>
