@@ -113,7 +113,18 @@ export type ClarifyAnswer = { threadId: string, answers: { [key in string]: stri
 
 export type ClarifyQuestion = { id: string, question: string, suggestions: Array<string>, };
 
-export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, };
+export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, 
+/**
+ * False when veeria could not check behaviour (no model answer, or an
+ * unreadable one). Ungraded work is never counted as passed unless the
+ * person explicitly applies it without a check.
+ */
+behaviorChecked: boolean, 
+/**
+ * True when the file changed on disk while veeria was checking: nothing
+ * was written and the person's version is kept.
+ */
+stale: boolean, };
 
 /**
  * Coach mode: let the agent write this step after all (becomes a normal review).
@@ -139,7 +150,12 @@ ghost: string, symbol: string, };
 
 export type CoachNote = { line: number, text: string, severity: Severity, };
 
-export type CoachSubmit = { stepId: string, text: string, };
+export type CoachSubmit = { stepId: string, text: string, 
+/**
+ * The person chose to apply their version although veeria could not
+ * check its behaviour.
+ */
+applyUngraded: boolean | null, };
 
 /**
  * Python files only for now. Send the whole text on open and on each change.
