@@ -1049,13 +1049,14 @@ pub mod calls {
         pub struct QuestionsAnswer { pub set_id: Id, pub answers: BTreeMap<Id, String> }
         pub struct CheckpointRewind { pub step_id: Id }
         pub struct GraphGet { pub scope: GraphScope, pub id: Id }
-        pub struct FsRead { pub path: String }
-        pub struct FsList { pub path: String }
+        /// Every file operation names its project (VEE-074); paths are relative to it or absolute under it.
+        pub struct FsRead { pub project_id: Id, pub path: String }
+        pub struct FsList { pub project_id: Id, pub path: String }
         /// Save the person's own edit between steps (refused while that file has a step in review).
-        pub struct FsWrite { pub path: String, pub text: String }
-        pub struct FsCreate { pub path: String, pub dir: bool }
-        pub struct FsRename { pub from: String, pub to: String }
-        pub struct FsDelete { pub path: String }
+        pub struct FsWrite { pub project_id: Id, pub path: String, pub text: String }
+        pub struct FsCreate { pub project_id: Id, pub path: String, pub dir: bool }
+        pub struct FsRename { pub project_id: Id, pub from: String, pub to: String }
+        pub struct FsDelete { pub project_id: Id, pub path: String }
         pub struct SearchText {
             pub project_id: Id,
             pub query: String,
@@ -1071,12 +1072,12 @@ pub mod calls {
         pub struct UsageSummary { pub days: Option<u32> }
         pub struct SettingsGet { pub project_id: Option<Id> }
         /// Moves to the OS Trash unless `permanent` is true.
-        pub struct FsDeleteArgs { pub path: String, pub permanent: Option<bool> }
-        pub struct FsCopy { pub from: String, pub to: String }
+        pub struct FsDeleteArgs { pub project_id: Id, pub path: String, pub permanent: Option<bool> }
+        pub struct FsCopy { pub project_id: Id, pub from: String, pub to: String }
         /// Copies files or folders from anywhere on disk (absolute `paths`) into a project folder
         /// (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
         /// Returns the created paths, relative to the project.
-        pub struct FsImport { pub paths: Vec<String>, pub dir: String }
+        pub struct FsImport { pub project_id: Id, pub paths: Vec<String>, pub dir: String }
         /// The last lines kept in memory (up to 1000), oldest first.
         pub struct LogRecent { pub project_id: Option<Id> }
         /// Builds a tour from a function/route name, a node id or a file path.

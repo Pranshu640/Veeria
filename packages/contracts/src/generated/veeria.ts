@@ -224,16 +224,16 @@ score: number, level: OwnLevel,
  */
 at: number, };
 
-export type FsCopy = { from: string, to: string, };
+export type FsCopy = { projectId: string, from: string, to: string, };
 
-export type FsCreate = { path: string, dir: boolean, };
+export type FsCreate = { projectId: string, path: string, dir: boolean, };
 
-export type FsDelete = { path: string, };
+export type FsDelete = { projectId: string, path: string, };
 
 /**
  * Moves to the OS Trash unless `permanent` is true.
  */
-export type FsDeleteArgs = { path: string, permanent: boolean | null, };
+export type FsDeleteArgs = { projectId: string, path: string, permanent: boolean | null, };
 
 export type FsEntry = { name: string, path: string, dir: boolean, };
 
@@ -242,18 +242,21 @@ export type FsEntry = { name: string, path: string, dir: boolean, };
  * (`dir`, relative; "" for the root). A taken name gets " 2", " 3"... Never replaces.
  * Returns the created paths, relative to the project.
  */
-export type FsImport = { paths: Array<string>, dir: string, };
+export type FsImport = { projectId: string, paths: Array<string>, dir: string, };
 
-export type FsList = { path: string, };
+export type FsList = { projectId: string, path: string, };
 
-export type FsRead = { path: string, };
+/**
+ * Every file operation names its project (VEE-074); paths are relative to it or absolute under it.
+ */
+export type FsRead = { projectId: string, path: string, };
 
-export type FsRename = { from: string, to: string, };
+export type FsRename = { projectId: string, from: string, to: string, };
 
 /**
  * Save the person's own edit between steps (refused while that file has a step in review).
  */
-export type FsWrite = { path: string, text: string, };
+export type FsWrite = { projectId: string, path: string, text: string, };
 
 export type GraphDelta = { scope: GraphScope, rootId: string, nodes: Array<GraphNode>, edges: Array<GraphEdge>, };
 
