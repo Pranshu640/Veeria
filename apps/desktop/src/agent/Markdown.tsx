@@ -3,7 +3,8 @@ import { isWebLink, openExternal } from '../core/external';
 
 /**
  * Renders the agent's replies as Markdown (VEE-060): paragraphs, headings, lists (nested by
- * indent), fenced code, quotes, rules, and inline code, bold, italic, strikethrough and links.
+ * indent), fenced code, quotes, rules, GFM tables, and inline code, bold, italic, strikethrough
+ * and links.
  * Built as React elements, never as HTML, so nothing the model writes can inject markup.
  * Tolerates half-streamed text: an open code fence runs to the end, an unclosed ** stays literal.
  * Web links open in the browser; other link targets show as text with the address on hover.
@@ -21,13 +22,56 @@ type Block =
   | { t: 'code'; lang: string; text: string }
   | { t: 'quote'; blocks: Block[] }
   | { t: 'hr' }
-  | { t: 'list'; ordered: boolean; start: number; items: ListItem[] };
+  | { t: 'list'; ordered: boolean; start: number; items: ListItem[] }
+  | { t: 'table'; align: Align[]; head: string[]; rows: string[][] };
+
+type Align = 'left' | 'center' | 'right' | null;
 
 const FENCE = /^\s*(```|~~~)\s*([\w+-]*)\s*$/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
+
+/** `|---|:--:|` and friends: the row under a table's header. */
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/**
+ * A table row's cells. Pipes inside code spans or escaped as `\|` stay in the cell; the
+ * leading and trailing pipes are optional.
+ */
+export function splitRow(line: string): string[] {
+  const cells: string[] = [];
+  let cur = '';
+  let tick = 0;
+  const t = line.trim();
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '\\' && t[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (c === '`') {
+      let n = 1;
+      while (t[i + n] === '`') n++;
+      if (!tick) tick = n; else if (tick === n) tick = 0;
+      cur += t.slice(i, i + n);
+      i += n - 1;
+      continue;
+    }
+    if (c === '|' && !tick) { cells.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  cells.push(cur.trim());
+  if (t.startsWith('|')) cells.shift();
+  if (t.endsWith('|') && !t.endsWith('\\|') && cells.length && cells[cells.length - 1] === '') cells.pop();
+  return cells;
+}
+
+/** Whether lines[i] opens a table: a row with a pipe, then a rule row with as many columns. */
+function tableAt(lines: string[], i: number): boolean {
+  const head = lines[i];
+  const rule = lines[i + 1];
+  if (!head?.includes('|') || rule === undefined || !rule.includes('-') || !TABLE_RULE.test(rule)) return false;
+  return splitRow(rule).length === splitRow(head).length;
+}
 
 const indentOf = (s: string) => s.replace(/\t/g, '    ').length;
 
@@ -57,8 +101,24 @@ function parseBlocks(src: string): Block[] {
       continue;
     }
     if (ITEM.test(line)) { i = parseList(lines, i, out); continue; }
+    if (tableAt(lines, i)) {
+      const head = splitRow(line);
+      const align: Align[] = splitRow(lines[i + 1]).map((c) => {
+        const l = c.startsWith(':'), r = c.endsWith(':');
+        return l && r ? 'center' : r ? 'right' : l ? 'left' : null;
+      });
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        // GFM: missing cells are empty, extra cells are dropped.
+        const cells = splitRow(lines[i++]);
+        rows.push(head.map((_, c) => cells[c] ?? ''));
+      }
+      out.push({ t: 'table', align, head, rows });
+      continue;
+    }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !QUOTE.test(lines[i]) && !HR.test(lines[i])) para.push(lines[i++].trim());
+    while (i < lines.length && lines[i].trim() && !tableAt(lines, i) && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !QUOTE.test(lines[i]) && !HR.test(lines[i])) para.push(lines[i++].trim());
     out.push({ t: 'p', text: para.join('\n') });
   }
   return out;
@@ -124,6 +184,20 @@ function renderBlock(b: Block, key: number, tail?: ReactNode): ReactNode {
     case 'code': return <Fragment key={key}><pre className="vx-chat-md-pre"><code>{b.text}</code></pre>{tail}</Fragment>;
     case 'quote': return <blockquote key={key}>{b.blocks.map((x, i) => renderBlock(x, i, i === b.blocks.length - 1 ? tail : undefined))}</blockquote>;
     case 'hr': return <Fragment key={key}><hr />{tail}</Fragment>;
+    case 'table': {
+      const style = (c: number) => (b.align[c] ? { textAlign: b.align[c]! } : undefined);
+      return (
+        <Fragment key={key}>
+          <div className="vx-chat-md-table" tabIndex={0} role="region" aria-label="Table">
+            <table>
+              <thead><tr>{b.head.map((h, c) => <th key={c} style={style(c)}>{inline(h)}</th>)}</tr></thead>
+              <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((cell, c) => <td key={c} style={style(c)}>{inline(cell)}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          {tail}
+        </Fragment>
+      );
+    }
     case 'list': {
       const items = b.items.map((it, i) => {
         const last = i === b.items.length - 1;
