@@ -1,0 +1,11 @@
+.next/
+out/
+node_modules/
+*.tsbuildinfo
+next-env.d.ts
+playwright-report/
+test-results/
+.env*
+!.env.example
+.vercel/
+/public/taskly/

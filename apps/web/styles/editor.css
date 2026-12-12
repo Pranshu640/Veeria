@@ -1,0 +1,448 @@
+.product-view {
+  width: min(78%, 1110px);
+  margin: auto;
+  position: relative;
+  scroll-margin-top: 58px;
+}
+.capture {
+  position: relative;
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 1px #09080935,
+    0 0 0 7px #fff7ea66,
+    0 2px 5px #3d241f36,
+    0 20px 55px -18px #33201461;
+}
+.camera {
+  border-radius: inherit;
+  overflow: hidden;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.6;
+  cursor: zoom-in;
+  background: #f7f1e5;
+}
+.camera:active:not(:disabled) {
+  transform: none;
+}
+.camera[aria-label="Show full app"] {
+  cursor: zoom-out;
+}
+.photo,
+.photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.enlarge,
+#zoom .close {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  background: var(--paper);
+  border: 1px solid var(--thin);
+  color: var(--ink);
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  box-shadow: 0 2px 9px #2915011f;
+}
+.enlarge {
+  top: auto;
+  bottom: 12px;
+}
+.tour-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 36px;
+  margin: 39px auto 0;
+}
+.tour-switch,
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 5px;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.tour-switch button,
+.choice button {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  min-height: 40px;
+  padding: 0 16px;
+  position: relative;
+  isolation: isolate;
+  border-radius: 10px;
+  font-weight: 520;
+}
+.tour-switch .autoplay {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 38px;
+  color: var(--accent);
+}
+.tour-switch .autoplay svg {
+  width: 16px;
+}
+.selection,
+.choice [aria-pressed="true"] {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #2b201312;
+}
+.selection {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+}
+.tour-switch [aria-pressed="true"],
+.choice [aria-pressed="true"] {
+  color: var(--accent);
+}
+.tour-controls p {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  margin: 0;
+  width: min(465px, 100%);
+  min-height: 2.9em;
+}
+#zoom,
+.desktop {
+  width: 96%;
+  max-width: 1500px;
+  max-height: 94dvh;
+  padding: 0;
+  border-radius: 16px;
+}
+#zoom img {
+  width: 100%;
+  height: auto;
+  max-height: 80dvh;
+  object-fit: contain;
+}
+#zoom .row {
+  justify-content: space-between;
+  padding: 14px 22px;
+}
+.desktop[open] {
+  display: flex;
+  flex-direction: column;
+  width: 97vw;
+  max-width: none;
+  height: 94dvh;
+  background: var(--paper);
+  overflow: hidden;
+  container-type: inline-size;
+}
+.demo-bar,
+.demo-help {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 18px;
+  font-size: 14px;
+}
+.demo-bar strong {
+  font-size: 16px;
+}
+.demo-bar span,
+.demo-help {
+  color: var(--muted);
+}
+.demo-bar button {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+.demo-bar button:first-of-type {
+  margin-left: auto;
+}
+.demo-panes {
+  display: none;
+}
+.desktop-scroll {
+  border-block: 1px solid var(--thin);
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+/* The inline demo forwards wheel input until focused. Keep it clickable
+   while Lenis is settling, including when a visitor opens a dialog. */
+.lenis.lenis-smooth .desktop iframe:not(:has(+ .demo-wait)) {
+  pointer-events: auto;
+}
+.desktop iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 1060px;
+  min-height: 645px;
+  border: 0;
+}
+.demo-wait {
+  position: absolute;
+  inset: 0;
+  background: var(--page);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.demo-wait a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.demo-help {
+  display: block;
+  text-align: center;
+}
+@container (width < 1060px) {
+  .demo-panes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 12px 8px;
+  }
+  .demo-panes button {
+    min-height: 34px;
+    padding: 4px 14px;
+    border-radius: 7px;
+    background: var(--soft);
+    font-size: 14px;
+  }
+  .demo-panes button:is(:hover, :focus-visible) {
+    color: var(--accent);
+  }
+  .demo-panes button:disabled {
+    opacity: 0.5;
+  }
+}
+@media (max-width: 1120px) {
+  .tour-controls {
+    gap: 20px;
+  }
+  .tour-switch button {
+    padding-inline: 11px;
+  }
+  .product-view {
+    width: 85%;
+  }
+}
+@media (max-width: 900px) {
+  .product-view {
+    width: 89%;
+  }
+  .tour-controls {
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 30px;
+  }
+  .tour-controls p {
+    text-align: center;
+    text-wrap: balance;
+    min-height: 3em;
+  }
+}
+@media (max-width: 740px) {
+  .demo-bar {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .demo-bar span {
+    font-size: 0;
+  }
+  .demo-bar span:after {
+    content: "Scripted demo";
+    font-size: 12px;
+  }
+  .demo-help {
+    font-size: 13px;
+  }
+  .product-view {
+    width: 91%;
+  }
+  .capture {
+    border-radius: 11px;
+    box-shadow:
+      0 0 0 1px #30261940,
+      0 0 0 4px #fff7e96e,
+      0 12px 33px -10px #30221955;
+  }
+  .enlarge {
+    width: 30px;
+    height: 30px;
+    right: 6px;
+    bottom: 6px;
+    border-radius: 8px;
+  }
+  .enlarge svg {
+    width: 15px;
+  }
+  .tour-controls p {
+    font-size: 15px;
+  }
+  .tour-switch {
+    padding: 4px;
+    gap: 1px;
+  }
+  .tour-switch button {
+    font-size: 14px;
+    padding-inline: clamp(7px, 2.4vw, 12px);
+  }
+  .tour-switch .autoplay {
+    width: 29px;
+  }
+  #zoom .row {
+    padding: 10px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  #zoom .close {
+    top: 4px;
+    right: 4px;
+  }
+}
+@media (max-width: 380px) {
+  .tour-switch button {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .demo-bar span {
+    display: none;
+  }
+}
+.desktop {
+  pointer-events: auto;
+  text-align: left;
+}
+.hero-app {
+  --frame-height: clamp(740px, 54vw, 860px);
+  height: var(--frame-height);
+  z-index: 2;
+  width: min(82%, 1320px);
+}
+.desktop.embedded:not(:modal) {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  border: 1px solid #9c886c78;
+  box-shadow:
+    0 0 0 6px #fff7ea66,
+    0 20px 65px -25px #432d1bab;
+}
+.embedded:not(:modal) .desktop-scroll {
+  overscroll-behavior-y: auto;
+}
+.embedded .demo-help {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  min-height: 42px;
+}
+.embedded .demo-help small {
+  font-size: 12px;
+}
+.demo-steps {
+  list-style: none;
+  display: flex;
+  padding: 0;
+  margin: 0 0 0 4%;
+  gap: 24px;
+  counter-reset: phase;
+}
+.demo-steps li {
+  color: var(--muted);
+  counter-increment: phase;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.demo-steps li:before {
+  content: counter(phase);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font:
+    12px Mono,
+    monospace;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.demo-steps [aria-current] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.demo-steps [aria-current]:before {
+  background: var(--accent);
+  color: var(--paper);
+}
+@media (max-width: 1280px) {
+  .hero-app {
+    width: 90%;
+  }
+}
+@container (width < 1060px) {
+  .embedded .demo-help small {
+    display: none;
+  }
+  .embedded .demo-help {
+    justify-content: center;
+  }
+}
+@container (width < 700px) {
+  .embedded .demo-bar {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .demo-steps {
+    margin: 0;
+    order: 3;
+    width: 100%;
+    justify-content: space-evenly;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .embedded .demo-panes {
+    justify-content: center;
+  }
+}
+@media (max-width: 1180px) {
+  .hero-app {
+    --frame-height: 790px;
+  }
+}
+@media (max-width: 800px) {
+  .hero-app {
+    --frame-height: 842px;
+  }
+}
+/* Initial tab selection scrolls the file into view inside Taskly. Isolate
+   the iframe until the explorer settles so it cannot move the page. */
+.embedded .demo-wait {
+  justify-content: flex-start;
+  padding-top: 65px;
+}
+.embedded iframe:has(+ .demo-wait) {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+}

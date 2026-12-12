@@ -1,0 +1,215 @@
+.hero {
+  overflow: visible;
+  padding-bottom: 54px;
+}
+.intro {
+  text-align: center;
+  position: relative;
+  z-index: 2;
+  padding: clamp(54px, 5.5vw, 97px) 18px 0;
+}
+em svg {
+  position: absolute;
+  left: 1%;
+  bottom: -6%;
+  width: 99%;
+  height: 20%;
+  overflow: visible;
+  stroke: var(--orange);
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 800;
+  animation: write 1.25s 0.25s ease both;
+}
+@keyframes write {
+  from {
+    stroke-dashoffset: 800;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.intro p {
+  color: var(--muted);
+  font-size: clamp(17px, 1.33vw, 21px);
+  line-height: 1.47;
+  letter-spacing: -0.023em;
+  margin: 30px auto 26px;
+  text-wrap: balance;
+}
+.stage {
+  position: relative;
+  margin-top: clamp(56px, 5vw, 82px);
+}
+.scenery {
+  position: absolute;
+  top: max(-330px, -15vw);
+  left: 0;
+  width: 100%;
+  height: clamp(450px, 45vw, 920px);
+  pointer-events: none;
+  mask-image: linear-gradient(#000 84%, transparent);
+}
+.scenery img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  transition: filter 0.65s;
+  will-change: transform;
+}
+.birds {
+  position: absolute;
+  top: 4%;
+  left: 14%;
+  width: 8%;
+  height: auto;
+  color: #853817;
+  stroke-width: 2.5;
+  animation: soar 6s ease-in-out 1 forwards;
+}
+@keyframes soar {
+  to {
+    transform: translate(40%, 18%) rotate(6deg);
+  }
+}
+[data-night] .scenery img {
+  filter: hue-rotate(192deg) saturate(0.65) brightness(0.68);
+}
+[data-night] .birds {
+  color: #b6d1e6;
+}
+
+[data-night] .scenery:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle at 8% 12%, #ffeac0 1px, transparent 1.7px),
+    radial-gradient(circle at 22% 7%, #ffeac0 1px, transparent 1.6px),
+    radial-gradient(circle at 76% 15%, #ffeac0 1.1px, transparent 1.7px),
+    radial-gradient(circle at 95% 8%, #ffeac0 1px, transparent 1.8px);
+}
+/* The one continuous orbit is shared by pointer dragging and both theme switches. */
+@property --orbit {
+  syntax: "<number>";
+  initial-value: 1;
+  inherits: true;
+}
+.sun-track {
+  --orbit: 1;
+  --diameter: clamp(96px, 10.6vw, 218px);
+  pointer-events: auto;
+  position: absolute;
+  width: var(--diameter);
+  height: var(--diameter);
+  left: calc(16% + 68% * var(--orbit) - var(--diameter) / 2);
+  top: calc(16% - var(--diameter) / 2 + 22% * sin(var(--orbit) * 180deg));
+  cursor: grab;
+  touch-action: pan-y;
+  border-radius: 100%;
+  transition: --orbit 1.25s cubic-bezier(0.55, 0.08, 0.16, 1);
+}
+[data-night] .sun-track {
+  --orbit: 0;
+}
+.sun-track[data-dragging] {
+  transition: none;
+  cursor: grabbing;
+  z-index: 1;
+}
+.orb {
+  display: block;
+  transform: translate(var(--lean, 0px), var(--tilt, 0px));
+  transition: transform 280ms ease-out;
+}
+.sun-track .orb svg {
+  width: 100%;
+  height: auto;
+  stroke: none;
+  color: #ff7134;
+  transform: rotate(calc((var(--orbit) - 1) * 360deg));
+  transition:
+    color 0.66s,
+    filter 0.4s;
+}
+[data-night] .orb svg {
+  color: #fff0c7;
+  filter: drop-shadow(0 0 17px #ffeabb60);
+}
+.orb .glint {
+  opacity: var(--orbit);
+}
+.orb .craters {
+  opacity: calc(1 - var(--orbit));
+}
+.sun-track:is(:hover, :focus-visible) svg {
+  filter: drop-shadow(0 0 13px #ffb9698a);
+}
+.intro {
+  pointer-events: none;
+}
+.intro :is(h1, p, a, button) {
+  pointer-events: auto;
+}
+[data-night] .birds {
+  left: 71%;
+}
+@media (max-width: 1080px) {
+  .intro p {
+    max-width: 58vw;
+  }
+  .scenery {
+    top: -139px;
+  }
+}
+@media (max-width: 870px) {
+  .intro {
+    padding-top: 44px;
+  }
+  .stage {
+    margin-top: 83px;
+  }
+  .birds {
+    top: 6%;
+    left: 10%;
+  }
+  .sun-track {
+    --diameter: 86px;
+  }
+}
+@media (max-width: 740px) {
+  .intro {
+    padding-top: 32px;
+  }
+  .intro p {
+    max-width: 460px;
+    font-size: 16px;
+    margin: 24px auto 20px;
+  }
+  .intro br {
+    display: none;
+  }
+  .stage {
+    margin-top: 106px;
+  }
+  .scenery {
+    top: -127px;
+    height: 370px;
+  }
+  .sun-track {
+    --diameter: 76px;
+  }
+  .birds {
+    top: 10%;
+    width: 13%;
+  }
+}
+@media (min-width: 1700px) {
+  .scenery {
+    height: calc(495px + min(330px, 15vw));
+  }
+}

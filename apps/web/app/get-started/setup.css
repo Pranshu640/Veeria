@@ -1,0 +1,40 @@
+.guide {
+  max-width: 780px;
+  padding-block: clamp(48px, 7vw, 102px);
+}
+.guide h1 {
+  font-size: clamp(60px, 9vw, 106px);
+}
+.guide h2 {
+  font-size: clamp(24px, 3vw, 35px);
+  letter-spacing: -0.04em;
+}
+.guide p {
+  font-size: 18px;
+  color: var(--muted);
+}
+.guide a,
+.commands button {
+  font-weight: 580;
+  color: var(--accent);
+}
+.guide section {
+  border-top: 1px solid var(--thin);
+  margin-top: 40px;
+  padding-top: 38px;
+}
+.guide pre {
+  padding: 22px;
+  line-height: 1.9;
+  margin-bottom: 8px;
+}
+.guide code {
+  font-size: 14px;
+}
+.guide em {
+  display: inline;
+}
+.commands button:hover,
+.guide a:hover {
+  text-decoration: underline;
+}

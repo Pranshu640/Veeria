@@ -1,0 +1,538 @@
+/* A continuous cut through the mountain below the campsite. */
+.underground,
+body:has(.underground) footer {
+  --ink: #fff4dd;
+  --muted: #d2c9c0;
+  --thin: #efdfc640;
+  --page: #141a22;
+  --paper: #252d36;
+  --soft: #171d25;
+  --accent: #ffb17c;
+  --orange: #ff935b;
+  --light: #241a15;
+  --button: #ffdfae;
+  color: var(--ink);
+}
+.underground {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(#192326, #151b22 15%, #1a1e28 46%, #10171e 92%);
+}
+.underground:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url(/art/slate.webp) center/100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, black 150px, black 89%, transparent);
+}
+.underground:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  mask-image: linear-gradient(transparent, black 120px, black 95%, transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #10171ebf 19%,
+    #10171ed6 50%,
+    #10171ebf 81%,
+    transparent
+  );
+}
+.underground .wrap {
+  width: min(78%, 1110px);
+}
+.underground .risk {
+  border: 0;
+  padding-top: clamp(120px, 12vw, 200px);
+}
+.underground .flow-band,
+.underground .explore {
+  background: transparent;
+}
+.underground .flow-band .wrap,
+.underground .coach,
+.underground #faq {
+  border-top: 1px solid var(--thin);
+}
+.underground .capture-section {
+  border: 0;
+}
+.underground .capture-section .product-view {
+  width: min(78%, 1100px);
+}
+.underground .explore {
+  padding-top: 46px;
+}
+.underground .secondary {
+  color: var(--ink);
+}
+.underground .primary:hover {
+  color: #873319;
+}
+.underground dialog {
+  --page: var(--paper);
+}
+.underground .coach-hint button:hover {
+  color: #9e2f13;
+}
+.underground .source {
+  padding: 54px 0 42px;
+}
+.lantern {
+  --size: clamp(56px, 5vw, 98px);
+  width: var(--size);
+  aspect-ratio: 2/3;
+  position: absolute;
+  z-index: 3;
+  transform-origin: 50% 0;
+}
+.lantern:before {
+  content: "";
+  position: absolute;
+  bottom: 95%;
+  left: 48%;
+  height: var(--rope);
+  width: 4px;
+  background: repeating-linear-gradient(
+    165deg,
+    #573628 0px 4px,
+    #b1784a 4px 6px
+  );
+  pointer-events: none;
+}
+.lantern svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  stroke: #21191b;
+  transition: filter 0.28s;
+  animation: sway 6s ease-in-out infinite alternate;
+  transform-origin: 50% 6%;
+}
+.lantern:is(:hover, :focus-visible) svg {
+  filter: drop-shadow(0 0 9px #ffc65c);
+}
+.lantern:after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 840%;
+  aspect-ratio: 1;
+  left: 50%;
+  top: 58%;
+  translate: -50% -50%;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    #ffed80cc,
+    #ff913d6e 16%,
+    #ff721524 46%,
+    transparent
+  );
+  opacity: 0.07;
+  transition: opacity 0.6s;
+}
+.lantern[aria-pressed="true"]:after {
+  opacity: 1;
+}
+.cliff {
+  --rope: clamp(90px, 9vw, 160px);
+  top: var(--rope);
+  left: 4%;
+}
+.cave {
+  --rope: 27%;
+  top: 25%;
+  right: 21%;
+  --size: clamp(47px, 4.6vw, 90px);
+}
+.cave:before {
+  height: clamp(86px, 8vw, 160px);
+}
+.wick {
+  transform-origin: 50% 77%;
+  animation: flicker 0.74s alternate infinite;
+}
+@keyframes sway {
+  from {
+    rotate: -2deg;
+  }
+  to {
+    rotate: 3deg;
+  }
+}
+@keyframes flicker {
+  to {
+    transform: skewX(-6deg) scaleY(0.84);
+  }
+}
+.bedrock {
+  --cut: clamp(34px, 4.5vw, 88px);
+  position: absolute;
+  inset: calc(-1 * var(--cut)) 0 auto;
+  height: calc(var(--cut) * 3.47);
+  pointer-events: none;
+  background: url(/art/bank.webp) center/100% 100% no-repeat;
+  mask-image: linear-gradient(black 36%, transparent 100%);
+}
+.deposits {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.ore {
+  position: absolute;
+  width: clamp(90px, 12vw, 260px);
+  aspect-ratio: 24/29;
+  pointer-events: none;
+  background: url(/art/ore.webp) center/contain no-repeat;
+  filter: drop-shadow(0 0 4px #fe821a);
+}
+.ore:after {
+  content: "";
+  position: absolute;
+  inset: -55%;
+  background: radial-gradient(
+    closest-side,
+    #ff962f66,
+    #f65c1924 44%,
+    transparent
+  );
+  animation: ember 4s ease-in-out infinite alternate;
+}
+@keyframes ember {
+  to {
+    opacity: 0.44;
+  }
+}
+.deposits i:nth-child(1) {
+  top: 6%;
+  right: -2%;
+  transform: scaleX(-1);
+}
+.deposits i:nth-child(2) {
+  top: 26%;
+  left: -3%;
+  rotate: -21deg;
+}
+.deposits i:nth-child(3) {
+  top: 61%;
+  right: -4%;
+  rotate: 56deg;
+}
+.deposits i:nth-child(4) {
+  top: 83%;
+  left: -1%;
+  transform: scaleY(-1);
+}
+.seam {
+  position: relative;
+  height: clamp(130px, 13vw, 240px);
+}
+.seam:before,
+.seam button:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(/art/ledge.webp) center / 100% 100% no-repeat;
+  mask-image: linear-gradient(black 76%, transparent);
+}
+.seam button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.seam button:before {
+  background-image: url(/art/amber.webp);
+  filter: brightness(0.84) drop-shadow(0 0 4px #ff7914);
+  transition: filter 0.4s;
+}
+.seam button:after {
+  content: "";
+  position: absolute;
+  inset: 6% 0 -34%;
+  background: radial-gradient(
+    ellipse at center,
+    #ffbd523d,
+    #f75b151c 45%,
+    transparent 70%
+  );
+  opacity: 0.45;
+  transition: opacity 0.5s;
+}
+.seam button:is(:hover, :focus-visible):after,
+.seam button[aria-pressed="true"]:after {
+  opacity: 1;
+}
+.seam button[aria-pressed="true"]:before {
+  filter: brightness(1.6) drop-shadow(0 0 4px #ff9a22)
+    drop-shadow(0 0 16px #ff711c);
+}
+.seam button[aria-pressed="false"] .motes {
+  display: none;
+}
+.motes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.motes i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ffef98;
+  animation: float-up 6s ease-in-out infinite;
+  box-shadow: 0 0 10px 2px #ff9d22;
+}
+@keyframes float-up {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 1;
+    translate: 11px -25px;
+  }
+  100% {
+    translate: -8px -65px;
+  }
+}
+/* Each layer tracks the same scroll position, including on the way back. */
+.cavern {
+  height: 225svh;
+  position: relative;
+  background: #10171e;
+}
+.cavern:after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 17svh;
+  background: linear-gradient(#10171e, transparent);
+  pointer-events: none;
+}
+.cave-view {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: hidden;
+  isolation: isolate;
+}
+.outside,
+.distant,
+.distant > div,
+.rim,
+.arch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.outside {
+  background: linear-gradient(#fffcf5, #ffe9c5 40%, #ffae65 75%, #853937);
+  color: #462821;
+}
+.horizon-sun {
+  top: 43%;
+  position: absolute;
+  left: 49%;
+  translate: -50% -50%;
+  width: min(15vw, 21svh);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ff7838;
+  box-shadow: 0 0 75px 15px #ffac5da8;
+}
+.sky-name {
+  top: 36%;
+  position: absolute;
+  left: 50%;
+  translate: -50% -50%;
+  font:
+    690 min(26vw, 28svh)/1 Brico,
+    sans-serif;
+  letter-spacing: -0.055em;
+  padding-right: 0.055em;
+}
+.flock {
+  position: absolute;
+  top: 44%;
+  right: 13%;
+  width: 10%;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+.distant {
+  inset: 22% -23% 12% 0;
+}
+.distant .reflection {
+  background: url(/art/lake.webp) center/100% 100%;
+  mask-image:
+    linear-gradient(transparent 51%, black 56%),
+    repeating-linear-gradient(black 0 2px, transparent 3px 5px);
+  mask-composite: intersect;
+  animation: shimmer 3s ease-in-out infinite alternate;
+}
+.pines {
+  position: absolute;
+  inset: auto 0 0;
+  height: 22%;
+  transform-origin: bottom;
+  background: url(/art/firs.webp) center bottom/100% 100% no-repeat;
+}
+.arch,
+.rim {
+  transform-origin: 50% 53%;
+  background: url(/art/arch.webp) center/100% 100% no-repeat;
+}
+.rim {
+  background-image: url(/art/cave.webp);
+}
+.rim .ore {
+  left: 5%;
+  top: 32%;
+  rotate: 19deg;
+  opacity: 0.8;
+  mask-image: radial-gradient(ellipse, black 27%, transparent 69%);
+}
+.rim .lantern {
+  pointer-events: auto;
+}
+[data-night] .outside {
+  background:
+    radial-gradient(circle at 18% 12%, #ffefbd 1px, transparent 1.5px) 0 0/141px
+      127px,
+    radial-gradient(circle at 75% 34%, #fff3cd 1px, transparent 1.6px) 0 0/197px
+      171px,
+    linear-gradient(#10171e, #223852 39%, #608699 73%, #203349);
+  color: #fff4dd;
+}
+[data-night] .horizon-sun {
+  background: #fff2c5;
+  box-shadow: 0 0 73px 12px #c5e5ff70;
+}
+body:has(.underground) footer {
+  margin-top: -1px;
+  background-color: #0b1017;
+  box-shadow: 0 0 0 100vw #0b1017;
+  clip-path: inset(0 -100vw);
+  border: none;
+}
+@media (max-width: 1080px) {
+  .underground .wrap,
+  .underground .capture-section .product-view {
+    width: 83%;
+  }
+  .cliff {
+    left: 2%;
+    --size: 48px;
+  }
+}
+@media (max-width: 870px) {
+  .underground .wrap,
+  .underground .capture-section .product-view {
+    width: 86%;
+  }
+  .cliff {
+    --rope: 36px;
+    left: 72%;
+  }
+}
+@media (max-width: 600px) {
+  .underground:after {
+    background: #10171ea3;
+  }
+  .underground .source p {
+    max-width: 92%;
+  }
+}
+@media (max-aspect-ratio: 6/5) {
+  .arch,
+  .rim {
+    inset: 0 -22%;
+  }
+  .rim .ore {
+    left: 17%;
+  }
+  .distant {
+    inset: 22% -43% 9% -13%;
+  }
+  .horizon-sun {
+    width: 20vw;
+  }
+  .cave {
+    right: 24%;
+    top: 30%;
+  }
+}
+@media (max-width: 600px) {
+  .deposits {
+    opacity: 0.58;
+  }
+  .deposits .ore {
+    width: 62px;
+  }
+  .seam:before,
+  .seam button:before {
+    background-size: 195% 100%;
+  }
+  .arch,
+  .rim {
+    inset: 0 -42%;
+  }
+  .rim .ore {
+    left: 19%;
+    top: 26%;
+  }
+  .distant {
+    inset: 26% -69% 10% -29%;
+  }
+  .flock {
+    width: 17%;
+    right: 8%;
+  }
+  .horizon-sun {
+    width: 25vw;
+  }
+  .cave {
+    right: 26%;
+    top: 26%;
+    --size: 44px;
+  }
+}
+@media (max-height: 600px) {
+  body:has(.underground) footer {
+    padding-block: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cavern,
+  .cave-view {
+    height: min(75svh, 74vw + 210px);
+  }
+  .cave-view {
+    position: relative;
+  }
+  .cave-view :is(.rim, .arch, .distant, .pines, .sky-name, .horizon-sun) {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .cave-view .sky-name {
+    top: 45%;
+    font-size: min(11vw, 11svh);
+  }
+  .cave-view .horizon-sun {
+    top: 61%;
+    width: min(19vw, 12svh);
+  }
+  .cave-view .distant {
+    top: 35%;
+    bottom: 5%;
+  }
+}

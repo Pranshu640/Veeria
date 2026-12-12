@@ -1,0 +1,553 @@
+.intro p a {
+  color: var(--accent);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.intro p a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+nav a {
+  white-space: nowrap;
+}
+@media (min-width: 741px) and (max-width: 1050px) {
+  nav {
+    gap: 1.8vw;
+  }
+}
+@media (max-width: 460px) {
+  .open nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    text-align: center;
+    row-gap: 14px;
+  }
+}
+html {
+  position: relative;
+}
+.valley {
+  position: relative;
+  display: grid;
+  grid-template-columns: 100%;
+  --unit: min(0.089vw, 1.36px);
+  --spring: -175px;
+  --cliff-top: -540px;
+  --lake-height: clamp(335px, 34.375vw, 800px);
+}
+.valley #free-ai {
+  grid-area: 1/1;
+  padding-top: max(62px, calc(72 * var(--unit)));
+}
+.valley .basin {
+  isolation: isolate;
+  grid-area: 2/1;
+}
+.valley .wrap {
+  position: relative;
+  width: min(78%, 1110px);
+  margin-right: max(5%, (100% - 1190px)/2);
+  padding-block: clamp(58px, 6vw, 100px);
+}
+.routes small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--thin);
+}
+.routes details[open] summary {
+  color: var(--accent);
+}
+.falls {
+  grid-area: 1/1/3/2;
+
+  position: relative;
+  pointer-events: none;
+  z-index: 1;
+  width: calc(280 * var(--unit));
+  --waterline: calc(var(--lake-height) * 0.36);
+  --rock-width: min(14vw, 248px);
+}
+.falls::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: var(--rock-width);
+  top: var(--cliff-top);
+  bottom: calc(var(--waterline) + 20 * var(--unit));
+  background: url(/art/falls.webp) left top/100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, #000 95px);
+}
+.shore {
+  position: absolute;
+  bottom: calc(var(--waterline) - 35 * var(--unit));
+  width: calc(240 * var(--unit));
+  aspect-ratio: 3;
+  background: url(/art/shore.webp) center/cover;
+}
+.drop {
+  position: absolute;
+  width: calc(80 * var(--unit));
+  bottom: var(--waterline);
+  top: var(--spring);
+  left: calc(5 * var(--unit));
+}
+.spring::before {
+  content: "";
+  position: absolute;
+  left: calc(-5 * var(--unit));
+  width: calc(140 * var(--unit));
+  height: calc(115 * var(--unit));
+  bottom: calc(100% - 25 * var(--unit));
+  background: url(/art/spring.webp) center/contain no-repeat;
+}
+.torrent {
+  display: block;
+  mask-image: linear-gradient(
+    transparent,
+    #000 calc(23 * var(--unit)),
+    #000 calc(100% - 10 * var(--unit)),
+    transparent
+  );
+  width: 100%;
+  height: 100%;
+  background: url(/art/torrent.webp) center/100% 100% no-repeat;
+}
+.torrent path {
+  fill: none;
+  stroke: #fffbe6;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 8 37 70 110;
+  animation: cascade linear infinite;
+}
+@keyframes cascade {
+  to {
+    stroke-dashoffset: -225;
+  }
+}
+.splash {
+  position: absolute;
+  width: 230%;
+  left: -65%;
+  bottom: calc(-21 * var(--unit));
+  background: url(/art/spray.webp) center/contain no-repeat;
+  overflow: visible;
+}
+.splash ellipse {
+  transform-origin: center;
+  transform-box: fill-box;
+  stroke: #fff8d6;
+  stroke-width: 1.6px;
+  fill: none;
+  animation: eddies 2.8s linear infinite;
+}
+.splash ellipse + ellipse {
+  animation-delay: -1.4s;
+}
+@keyframes eddies {
+  from {
+    transform: scale(0.5, 0.35);
+  }
+  to {
+    transform: scale(1.45, 1.65);
+    opacity: 0;
+  }
+}
+.basin {
+  height: var(--lake-height);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    var(--page),
+    #ffe0b0 39%,
+    #ffae68 68%,
+    #192326 90%
+  );
+}
+.vista,
+.vista > div,
+.camp,
+.ripples {
+  position: absolute;
+  inset: 0;
+}
+.vista {
+  inset: 0 -2%;
+}
+.vista .afterglow {
+  width: 8.8%;
+  aspect-ratio: 1;
+  top: 20%;
+  left: 36%;
+  bottom: auto;
+  border-radius: 50%;
+  background: #ff773b;
+  box-shadow: 0 0 54px #ffb35188;
+}
+.peaks,
+.lake,
+.camp {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+.peaks {
+  background-image: url(/art/peaks.webp);
+}
+.lake {
+  background-image: url(/art/lake.webp);
+}
+.near-bank {
+  z-index: 1;
+}
+.camp {
+  background-image: url(/art/camp.webp);
+}
+.ripples {
+  width: 100%;
+  height: 100%;
+  stroke: #fff5bc;
+  stroke-width: 2.6;
+  stroke-dasharray: 21 39 7 77;
+  animation: glimmer 10s linear alternate infinite;
+}
+.ripples path + path {
+  stroke-dashoffset: 72;
+  opacity: 0.7;
+}
+@keyframes glimmer {
+  to {
+    translate: 1.25% 0;
+    stroke-dashoffset: -144;
+  }
+}
+.fire {
+  position: absolute;
+  left: 69.375%;
+  bottom: 16.7%;
+  width: 5%;
+  min-width: 44px;
+  aspect-ratio: 80/84;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(#ffae3999, transparent 68%);
+  filter: drop-shadow(0 0 10px #ff681e);
+}
+.fire svg {
+  width: 100%;
+  height: 100%;
+  stroke: none;
+  overflow: visible;
+}
+.fire path {
+  transform-origin: 50% 97%;
+  animation: blaze 1.1s infinite alternate ease-in-out;
+}
+.fire path:nth-child(2) {
+  animation-duration: 0.63s;
+}
+.fire path:nth-child(3) {
+  animation-duration: 0.45s;
+}
+.fire:is(:hover, :focus-visible) {
+  filter: drop-shadow(0 0 16px #ffb435);
+}
+@keyframes blaze {
+  0% {
+    transform: skew(-5deg) scale(0.96, 0.84);
+  }
+  40% {
+    transform: skew(6deg) scale(0.93, 1.04);
+  }
+  70% {
+    transform: skew(2deg) scale(1, 0.92);
+  }
+  100% {
+    transform: skew(-3deg) scale(0.92, 1.11);
+  }
+}
+.fire i {
+  position: absolute;
+  width: 4px;
+  height: 5px;
+  left: 52%;
+  bottom: 60%;
+  border-radius: 50%;
+  background: #ffce4d;
+  animation: sparks 2s linear infinite;
+}
+.fire i:nth-child(3) {
+  animation-delay: -0.65s;
+  left: 30%;
+}
+.fire i:nth-child(4) {
+  animation-delay: -1.6s;
+  left: 72%;
+}
+.fire i:nth-child(5) {
+  animation-delay: -0.9s;
+  left: 61%;
+}
+@keyframes sparks {
+  50% {
+    transform: translate(-9px, -33px);
+  }
+  to {
+    transform: translate(17px, -81px) scale(0.4);
+    opacity: 0;
+  }
+}
+[data-night] .basin {
+  background:
+    radial-gradient(circle at 27% 19%, #fff7b8 1px, transparent 1.7px) 0 0/159px
+      127px,
+    radial-gradient(circle at 70% 37%, #ffeaab 1px, transparent 1.5px) 0 0/201px
+      163px,
+    linear-gradient(var(--page), #33536f 48%, #070f16 90%);
+}
+[data-night] .afterglow {
+  background: #ffeebe;
+  box-shadow: 0 0 33px #ffe8b666;
+}
+[data-night] .falls .drop {
+  filter: grayscale(1) sepia(0.34) hue-rotate(157deg) saturate(1.65)
+    brightness(0.8);
+}
+[data-night] .falls::before,
+[data-night] :is(.peaks, .camp, .lake, .shore) {
+  filter: hue-rotate(192deg) saturate(0.63) brightness(0.68);
+}
+[data-night] .ripples {
+  opacity: 0.65;
+}
+.source {
+  text-align: center;
+  position: relative;
+}
+.source .wrap {
+  position: relative;
+  z-index: 1;
+}
+.source p {
+  color: var(--muted);
+  max-width: 570px;
+  margin: 24px auto;
+  font-size: 18px;
+  text-wrap: pretty;
+}
+.source .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 1080px) {
+  .valley .wrap {
+    width: 79%;
+    margin-right: 4%;
+  }
+  .valley {
+    --cliff-top: -630px;
+  }
+}
+@media (max-width: 870px) {
+  .valley .wrap {
+    margin-right: max(5%, (100% - 680px)/2);
+  }
+  .valley .copy a {
+    margin-top: 18px;
+  }
+
+  .vista {
+    inset: 0 -12%;
+  }
+}
+@media (max-width: 740px) {
+  .valley .wrap {
+    width: 82%;
+    margin-right: 5%;
+  }
+  .valley {
+    --unit: min(0.098vw, 0.65px);
+    --cliff-top: -730px;
+    --spring: -100px;
+  }
+  .falls {
+    --rock-width: 12.5vw;
+  }
+
+  .valley h2 {
+    font-size: clamp(34px, 9vw, 48px);
+  }
+  .routes summary {
+    font-size: 18px;
+  }
+  .routes p {
+    margin-right: 5px;
+  }
+  .vista {
+    inset: 0 -24% 0 -37%;
+  }
+  .ripples {
+    opacity: 0.85;
+  }
+  .source {
+    padding-top: 20px;
+  }
+}
+@media (max-width: 500px) {
+  .valley {
+    --lake-height: 75vw;
+  }
+  .vista {
+    inset: 0 -37% 0 -52%;
+  }
+  .fire {
+    min-width: 44px;
+  }
+  .vista .near-bank {
+    right: 8%;
+  }
+  .source p {
+    font-size: 16px;
+  }
+}
+
+/* The fishing spot stays anchored to the same rock as the bank moves. */
+.angler {
+  position: absolute;
+  width: 4.8%;
+  min-width: 44px;
+  aspect-ratio: 60/58;
+  left: 59%;
+  bottom: 16%;
+  translate: -50% 0;
+}
+.angler .frames {
+  scale: -1 1;
+  image-rendering: pixelated;
+  background-image: url(/lumi/hello.png);
+  filter: drop-shadow(0 0 1px #ffe0a4);
+}
+.angler svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  stroke: none;
+}
+.angler .line {
+  transform-origin: -57px 4px;
+  animation: bob 3s ease-in-out alternate infinite;
+}
+.angler .ring {
+  transform-origin: -57px 67px;
+  animation: ring 2s ease-out infinite;
+}
+.angler .trout {
+  display: none;
+  transform-origin: -57px 68px;
+}
+.angler[aria-pressed="true"] .line {
+  animation: none;
+  transform: rotate(41deg);
+  transition: transform 0.6s ease-out;
+}
+.angler[aria-pressed="true"] .trout {
+  display: block;
+  rotate: -41deg;
+  animation: wiggle 0.45s steps(4) infinite alternate;
+}
+.angler[aria-pressed="true"] .ring,
+.angler[aria-pressed="true"] .line > circle {
+  display: none;
+}
+@keyframes wiggle {
+  from {
+    transform: rotate(-24deg);
+  }
+  to {
+    transform: rotate(26deg);
+  }
+}
+@keyframes bob {
+  to {
+    transform: rotate(6deg);
+  }
+}
+@keyframes ring {
+  from {
+    transform: scale(0.2);
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .peaks,
+  .near-bank {
+    transform: none !important;
+  }
+}
+
+.mist {
+  position: absolute;
+  inset: auto -90% -1% -70%;
+  height: calc(65 * var(--unit));
+  background: radial-gradient(ellipse at 46% 75%, #fff8d9c7, transparent 65%);
+  animation: swirl 2.7s ease-in-out infinite alternate;
+}
+@keyframes swirl {
+  to {
+    translate: 9% -8%;
+    scale: 1.15 1.4;
+    opacity: 0.6;
+  }
+}
+.vista .reflection {
+  background: url(/art/lake.webp) center/100% 100% no-repeat;
+  mask-image:
+    linear-gradient(transparent 52%, #000 58%, transparent 89%),
+    repeating-linear-gradient(#000 0px 1px, transparent 3px 5px);
+  mask-composite: intersect;
+  animation: shimmer 3s ease-in-out infinite alternate;
+}
+@keyframes shimmer {
+  from {
+    translate: -0.6% 0;
+  }
+  to {
+    translate: 0.8% 0.6%;
+  }
+}
+.vista .currents {
+  inset: 53% 11% 19% 4%;
+  overflow: hidden;
+}
+.currents i {
+  position: absolute;
+  width: 19%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #fff6bf, transparent);
+  animation: skim 5s ease-in-out infinite;
+}
+@keyframes skim {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.1);
+  }
+  50% {
+    opacity: 0.93;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(58%) scaleX(0.5);
+  }
+}
+[data-night] .reflection {
+  filter: hue-rotate(192deg) saturate(0.63) brightness(0.68);
+}
+.basin[data-visible="false"] * {
+  animation-play-state: paused;
+}
