@@ -40,6 +40,11 @@ async fn project_settings_update(
 }
 
 #[tauri::command]
+async fn agent_start(engine: State<'_, Engine>, project_id: String) -> Res<()> {
+    engine.agent_start(&project_id).await.map_err(e)
+}
+
+#[tauri::command]
 async fn check_trust_set(
     engine: State<'_, Engine>,
     project_id: String,
@@ -654,6 +659,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             project_open,
             project_settings_update,
+            agent_start,
             check_trust_set,
             thread_create,
             thread_send,

@@ -1,4 +1,5 @@
 import { SendAskCard } from '../shell/Unsaved';
+import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
@@ -59,6 +60,7 @@ export function AgentPanel() {
         <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>
         <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
+      <AgentDown />
       {origin === 'history' && <div className="vx-history-banner"><Icon name="history" size={12} /> Opened from history. Send a message to carry on where it left off.</div>}
       <div
         className="vx-feed"
