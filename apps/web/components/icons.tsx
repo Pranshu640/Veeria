@@ -20,12 +20,15 @@ export function Icon({ name }: { name: keyof typeof paths }) {
       height="20"
       aria-hidden="true"
       stroke="currentColor"
-      fill={name === "play" || name === "git" ? "currentColor" : "none"}
-      strokeWidth={name === "git" ? 0 : 1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={paths[name]} />
+      {/* Paint on the path: the global `a svg` / `button svg` rule resets fill on the svg. */}
+      <path
+        d={paths[name]}
+        fill={name === "play" || name === "git" ? "currentColor" : "none"}
+        strokeWidth={name === "git" ? 0 : 1.7}
+      />
     </svg>
   );
 }
