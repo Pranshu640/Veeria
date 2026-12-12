@@ -72,13 +72,19 @@ struct Persist {
     deleted: HashSet<Id>,
 }
 
-struct ProjectRt {
-    project: Project,
-    gate: Arc<Mutex<Gate>>,
+struct Sidecar {
     client: Client,
     _child: Arc<tokio::sync::Mutex<Child>>,
     /// Dropped after the child: removes OpenCode's run dirs.
     _iso: Arc<opencode::Isolation>,
+}
+
+struct ProjectRt {
+    project: Project,
+    gate: Arc<Mutex<Gate>>,
+    /// The OpenCode sidecar; None while it could not start (the editor, search and
+    /// source control still work, and `agent_start` retries it).
+    agent: Option<Sidecar>,
     /// Live file watching (fs.changed); None if the OS refused a watcher.
     _watch: Option<crate::watch::ProjectWatch>,
 }
@@ -867,7 +873,9 @@ impl Engine {
             st.projects.drain().map(|(_, p)| p).collect()
         };
         for p in projects {
-            let _ = p._child.lock().await.kill().await;
+            if let Some(a) = &p.agent {
+                let _ = a._child.lock().await.kill().await;
+            }
             drop(p);
         }
     }
@@ -1239,6 +1247,10 @@ impl Engine {
                 project: p.project.clone(),
                 settings,
                 git_initialised: false,
+                agent_error: p
+                    .agent
+                    .is_none()
+                    .then(|| "The agent (OpenCode) is not running.".to_string()),
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
@@ -1287,70 +1299,19 @@ impl Engine {
             branch: checks::current_branch(&root).await,
         };
         self.0.store.upsert_project(&project, now_ms())?;
-        let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
-            let msg = "OpenCode was not found. The packaged app ships it; for a dev build set VEERIA_OPENCODE_BIN";
-            self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg);
-            anyhow!(msg)
-        })?;
-        match opencode::check_version(&bin).await {
-            Ok(v) if v == opencode::PINNED_VERSION => {}
-            Ok(v) => self.log(
-                Some(&pid),
-                LogSource::Engine,
-                LogLevel::Warn,
-                format!(
-                    "OpenCode at {} is {v}; veeria is tested with {}",
-                    bin.display(),
-                    opencode::PINNED_VERSION
-                ),
-            ),
-            Err(e) => {
-                let msg = format!(
-                    "OpenCode at {} does not run ({e:#}). Reinstall veeria, or point VEERIA_OPENCODE_BIN at OpenCode {}",
-                    bin.display(),
-                    opencode::PINNED_VERSION
-                );
-                self.log(Some(&pid), LogSource::Engine, LogLevel::Error, msg.clone());
-                bail!(msg);
-            }
-        }
-        let config_dir = self
-            .0
-            .cfg
-            .data_dir
-            .join("projects")
-            .join(&pid)
-            .join("opencode");
-        if let Some(deps) = opencode::find_plugin_deps() {
-            match opencode::seed_plugin_deps(&config_dir, &deps) {
-                Ok(true) => self.log(Some(&pid), LogSource::Engine, LogLevel::Info, "copied the shipped OpenCode plugin package (no download needed)"),
-                Ok(false) => {}
-                Err(e) => self.log(Some(&pid), LogSource::Engine, LogLevel::Warn, format!("copying the shipped OpenCode plugin package: {e}; OpenCode will download it")),
-            }
-        }
-        let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
-        opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
-        let (spawned, iso) = match self.start_sidecar(&pid, &bin, &root, &config_dir).await {
-            Ok(r) => r,
-            Err(err) => {
-                self.log(
-                    Some(&pid),
-                    LogSource::Engine,
-                    LogLevel::Error,
-                    format!("OpenCode did not start: {err:#}"),
-                );
-                return Err(err);
-            }
+        // The editor, search and source control never wait on the agent: if OpenCode
+        // is missing or won't start, the project still opens and the agent can be
+        // retried (VEE-082).
+        let (agent, agent_error) = match self.spawn_agent(&pid, &root).await {
+            Ok(a) => (Some(a), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
         };
-        let client = spawned.client.clone();
         self.0.st.lock().unwrap().projects.insert(
             pid.clone(),
             ProjectRt {
                 project: project.clone(),
                 gate: Arc::new(Mutex::new(gate)),
-                client,
-                _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
-                _iso: iso,
+                agent,
                 _watch: self.start_watch(&pid, &root),
             },
         );
@@ -1358,6 +1319,7 @@ impl Engine {
             project,
             settings,
             git_initialised,
+            agent_error,
         })
     }
 
@@ -1438,24 +1400,13 @@ impl Engine {
                 .project
                 .root_path,
         );
-        let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref())
-            .ok_or_else(|| anyhow!("OpenCode was not found"))?;
-        let config_dir = self
-            .0
-            .cfg
-            .data_dir
-            .join("projects")
-            .join(project_id)
-            .join("opencode");
         self.log(
             Some(project_id),
             LogSource::Engine,
             LogLevel::Info,
-            "restarting OpenCode",
+            "starting OpenCode",
         );
-        let (spawned, iso) = self
-            .start_sidecar(project_id, &bin, &root, &config_dir)
-            .await?;
+        let agent = self.spawn_agent(project_id, &root).await?;
         let old = {
             let mut st = self.0.st.lock().unwrap();
             let thread_ids: Vec<Id> = st
@@ -1476,18 +1427,84 @@ impl Engine {
                 .projects
                 .get_mut(project_id)
                 .ok_or_else(|| anyhow!("project {project_id} is not open"))?;
-            p.client = spawned.client.clone();
-            (
-                std::mem::replace(
-                    &mut p._child,
-                    Arc::new(tokio::sync::Mutex::new(spawned.child)),
-                ),
-                std::mem::replace(&mut p._iso, iso),
-            )
+            p.agent.replace(agent)
         };
-        let _ = old.0.lock().await.kill().await;
-        drop(old);
+        if let Some(old) = old {
+            let _ = old._child.lock().await.kill().await;
+            drop(old);
+        }
         Ok(())
+    }
+
+    /// Finds, checks and starts OpenCode for a project. Errors are logged and say
+    /// what to do.
+    async fn spawn_agent(&self, pid: &str, root: &Path) -> Result<Sidecar> {
+        let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
+            let msg = "OpenCode was not found. The packaged app ships it; for a dev build set VEERIA_OPENCODE_BIN";
+            self.log(Some(pid), LogSource::Engine, LogLevel::Error, msg);
+            anyhow!(msg)
+        })?;
+        match opencode::check_version(&bin).await {
+            Ok(v) if v == opencode::PINNED_VERSION => {}
+            Ok(v) => self.log(
+                Some(pid),
+                LogSource::Engine,
+                LogLevel::Warn,
+                format!(
+                    "OpenCode at {} is {v}; veeria is tested with {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                ),
+            ),
+            Err(e) => {
+                let msg = format!(
+                    "OpenCode at {} does not run ({e:#}). Reinstall veeria, or point VEERIA_OPENCODE_BIN at OpenCode {}",
+                    bin.display(),
+                    opencode::PINNED_VERSION
+                );
+                self.log(Some(pid), LogSource::Engine, LogLevel::Error, msg.clone());
+                bail!(msg);
+            }
+        }
+        let config_dir = self
+            .0
+            .cfg
+            .data_dir
+            .join("projects")
+            .join(pid)
+            .join("opencode");
+        if let Some(deps) = opencode::find_plugin_deps() {
+            match opencode::seed_plugin_deps(&config_dir, &deps) {
+                Ok(true) => self.log(Some(pid), LogSource::Engine, LogLevel::Info, "copied the shipped OpenCode plugin package (no download needed)"),
+                Ok(false) => {}
+                Err(e) => self.log(Some(pid), LogSource::Engine, LogLevel::Warn, format!("copying the shipped OpenCode plugin package: {e}; OpenCode will download it")),
+            }
+        }
+        let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
+        opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
+        let (spawned, iso) = match self.start_sidecar(pid, &bin, root, &config_dir).await {
+            Ok(r) => r,
+            Err(err) => {
+                self.log(
+                    Some(pid),
+                    LogSource::Engine,
+                    LogLevel::Error,
+                    format!("OpenCode did not start: {err:#}"),
+                );
+                return Err(err);
+            }
+        };
+        Ok(Sidecar {
+            client: spawned.client.clone(),
+            _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
+            _iso: iso,
+        })
+    }
+
+    /// Starts the agent for an open project whose OpenCode failed to start, or
+    /// restarts it. Returns the error text when it still can't start.
+    pub async fn agent_start(&self, project_id: &str) -> Result<()> {
+        self.restart_sidecar(project_id).await
     }
 
     /// Saves a project's own settings in veeria.db and returns the effective ones
@@ -1729,8 +1746,11 @@ impl Engine {
             .unwrap()
             .projects
             .get(project_id)
-            .map(|p| p.client.clone())
-            .ok_or_else(|| anyhow!("project {project_id} is not open"))
+            .ok_or_else(|| anyhow!("project {project_id} is not open"))?
+            .agent
+            .as_ref()
+            .map(|a| a.client.clone())
+            .ok_or_else(|| anyhow!("the agent (OpenCode) is not running for this project; use Retry in the agent panel"))
     }
 
     fn thread_project(&self, thread_id: &str) -> Result<Id> {
@@ -2331,7 +2351,7 @@ impl Engine {
                 .unwrap()
                 .projects
                 .get(&p)
-                .map(|p| p._iso.clone())
+                .and_then(|p| p.agent.as_ref().map(|a| a._iso.clone()))
         });
         let mut log_at = iso.as_ref().map(|i| i.log_offset()).unwrap_or(0);
         tokio::spawn(async move {
@@ -5575,6 +5595,38 @@ mod tests {
         e.0.store.upsert_project(&q, 1).unwrap();
         let other = e.settings_get(Some("proj_u")).unwrap().check_trust.unwrap();
         assert_eq!(other.state, CheckTrustState::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn project_opens_when_the_agent_cannot_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "hello").unwrap();
+        // Something that exists but is not OpenCode.
+        let bin = d.path().join("opencode");
+        std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: Some(bin),
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(opened.agent_error.is_some(), "the failure is reported");
+        let pid = opened.project.id.clone();
+        // The editor side works without the agent.
+        let full = std::fs::canonicalize(&root).unwrap().join("a.txt");
+        assert_eq!(e.fs_read(&full.to_string_lossy()).unwrap(), "hello");
+        assert!(e.settings_get(Some(&pid)).unwrap().project.is_some());
+        // Retrying still fails cleanly, and the project stays open.
+        assert!(e.agent_start(&pid).await.is_err());
+        let again = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(again.agent_error.is_some());
+        e.shutdown().await;
     }
 
     #[tokio::test]
