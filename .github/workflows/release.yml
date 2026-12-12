@@ -6,6 +6,9 @@ name: release
 on:
   release:
     types: [published]
+  # Packaging changes are built on their PR too (nothing is uploaded without a tag).
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'apps/desktop/src-tauri/**', 'scripts/fetch-*.mjs']
   workflow_dispatch:
     inputs:
       tag:
@@ -52,8 +55,13 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Fetches OpenCode and the native TypeScript build for this platform, then runs `tauri build`.
-      - run: pnpm --filter @veeria/desktop bundle
+      # Same as `pnpm --filter @veeria/desktop bundle`: pinned OpenCode and native TypeScript, then `tauri build`.
+      - name: Bundle
+        working-directory: apps/desktop
+        run: |
+          node ../../scripts/fetch-opencode.mjs
+          node ../../scripts/fetch-typescript.mjs
+          pnpm tauri build --config src-tauri/tauri.bundle.conf.json --verbose
         env:
           # linuxdeploy is itself an AppImage: let it run without FUSE, and skip its strip step,
           # which fails on binaries built with newer toolchains (the OpenCode sidecar).
