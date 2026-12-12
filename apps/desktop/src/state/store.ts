@@ -52,6 +52,8 @@ export interface State {
   threadId: string | null;
   opening: boolean;
   openError: string | null;
+  /** Why the agent (OpenCode) could not start for this project; the editor works anyway (VEE-082). */
+  agentError: string | null;
   theme: 'light' | 'dark';
   panel: Panel;
   files: Record<string, string>;
@@ -312,6 +314,7 @@ export const useStore = create<State>((set, get) => ({
   threadId: isDemo ? 't1' : null,
   opening: false,
   openError: null,
+  agentError: null,
   theme: savedTheme ?? 'light',
   panel: 'files',
   files: isDemo ? { ...TASKLY_FILES } : {},
@@ -370,7 +373,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
