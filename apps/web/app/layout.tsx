@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Header, Footer } from "@/components/navigation";
 import { SmoothScroll } from "@/components/smooth-scroll";
+import "lenis/dist/lenis.css";
 import "@/styles/base.css";
 import "@/styles/panorama.css";
 import "@/styles/editor.css";

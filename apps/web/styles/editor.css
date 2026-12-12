@@ -179,6 +179,11 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
 }
+/* The inline demo forwards wheel input until focused. Keep it clickable
+   while Lenis is settling, including when a visitor opens a dialog. */
+.lenis.lenis-smooth .desktop iframe:not(:has(+ .demo-wait)) {
+  pointer-events: auto;
+}
 .desktop iframe {
   display: block;
   width: 100%;

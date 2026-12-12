@@ -244,7 +244,7 @@ test("the rock bank spans the shoreline and the cave opens onto Veeria", async (
   }
 });
 
-test("wheel scrolling glides over the inline IDE and respects reduced motion", async ({
+test("Lenis smooths wheel input over the inline IDE and respects reduced motion", async ({
   page,
 }) => {
   await page.goto("/");
@@ -257,6 +257,9 @@ test("wheel scrolling glides over the inline IDE and respects reduced motion", a
   const reduced = await page.evaluate(
     () => matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
+  const root = page.locator("html");
+  if (reduced) await expect(root).not.toContainClass("lenis");
+  else await expect(root).toContainClass("lenis");
   const viewport = page.viewportSize()!;
   await page.mouse.move(viewport.width / 2, viewport.height / 2);
   await page.evaluate(() => {
@@ -277,4 +280,9 @@ test("wheel scrolling glides over the inline IDE and respects reduced motion", a
   expect(first).toBeGreaterThan(0);
   if (reduced) expect(first).toBe(360);
   else expect(first).toBeLessThan(360);
+  await page.emulateMedia({
+    reducedMotion: reduced ? "no-preference" : "reduce",
+  });
+  if (reduced) await expect(root).toContainClass("lenis");
+  else await expect(root).not.toContainClass("lenis");
 });
