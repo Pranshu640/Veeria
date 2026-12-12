@@ -24,7 +24,7 @@ export type DiffLine = { kind: ' ' | '+' | '-'; text: string };
 export function lineOps(a: string | undefined, b: string | undefined): DiffLine[] | null {
   const x = a ? a.split('\n') : [];
   const y = b ? b.split('\n') : [];
-  if (x.length * y.length > 1_000_000) return null;
+  if (x.length * y.length > 1_000_000 || x.length + y.length > 20_000) return null;
   // Full LCS table, walked from the start.
   const w = y.length + 1;
   const t = new Uint32Array((x.length + 1) * w);

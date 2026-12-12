@@ -60,9 +60,9 @@ export function Timeline() {
     return () => { live = false; };
   }, [open]);
 
+  const files = useStore((s) => s.files);
+  const saved = useStore((s) => s.saved);
   if (!list.length) return null;
-  const files = useStore.getState().files;
-  const saved = useStore.getState().saved;
   const unsaved = preview?.files.filter((f) => isDirty({ files, saved }, f.path)).map((f) => f.path) ?? [];
   // Undo: files edited after the rewind, on disk or in an unsaved tab.
   const changed = preview?.files.filter((f) => f.changedSince || unsaved.includes(f.path)).map((f) => f.path) ?? [];
@@ -76,14 +76,26 @@ export function Timeline() {
   };
   /** Unsaved edits go to disk first, so the snapshot taken before writing keeps them. */
   const saveFirst = async (paths: string[]) => {
-    for (const p of paths) await useStore.getState().saveFile(p);
+    for (const p of paths) {
+      const r = await useStore.getState().saveFile(p);
+      if (!r.ok) throw new Error(`${r.message} Nothing was changed.`);
+    }
+  };
+  /** Unsaved tabs among these files right now, not when the preview opened. */
+  const dirtyNow = () => {
+    const st = useStore.getState();
+    return (preview?.files ?? []).filter((f) => isDirty(st, f.path)).map((f) => f.path);
   };
   const rewind = (stepId: string) => run(async () => {
-    await saveFirst(unsaved);
+    await saveFirst(dirtyNow());
     return call('checkpoint_rewind', { stepId });
   });
   const undo = (stepId: string, how: 'keep' | 'replace' | null) => run(async () => {
-    if (how === 'replace') await saveFirst(unsaved);
+    const dirty = dirtyNow();
+    const fresh = dirty.filter((p) => !changed.includes(p));
+    if (fresh.length) throw new Error(`${names(fresh)} got unsaved edits just now. Choose again.`);
+    if (how === null && dirty.length) throw new Error(`${names(dirty)} has unsaved edits. Choose again.`);
+    if (how === 'replace') await saveFirst(dirty);
     return call('checkpoint_undo_rewind', { stepId, keep: how === 'keep' ? changed : [], replace: how === 'replace' ? changed : [] });
   });
   const stepOrder = (id: string) => plan?.steps.find((x) => x.id === id)?.order;
@@ -125,7 +137,9 @@ export function Timeline() {
                       : <>Rewinding to before step {c.order} undoes {preview.steps.length === 1 ? 'this step' : `steps ${preview.steps.map(stepOrder).filter(Boolean).join(', ')}`} and changes:</>}
                   </div>
                   {preview.files.map((f) => {
-                    const d = lineDiff(f.current, f.restored);
+                    // An unsaved tab is what the person sees, so compare against it.
+                    const now = unsaved.includes(f.path) ? files[f.path] : f.current;
+                    const d = lineDiff(now, f.restored);
                     const edited = open.undo && changed.includes(f.path);
                     return (
                       <div key={f.path}>
@@ -133,13 +147,13 @@ export function Timeline() {
                           <button className="vx-tl-file" onClick={() => useStore.getState().open(f.path)} title={f.path}>
                             <span className="mono vx-tl-path">{f.path}</span>
                             {edited && <span className="vx-tl-edited">edited since</span>}
-                            {f.restored == null ? <span className="vx-tl-del">deleted</span> : f.current == null ? <span className="vx-tl-add">restored</span> : (
+                            {f.restored == null ? <span className="vx-tl-del">deleted</span> : now == null ? <span className="vx-tl-add">restored</span> : (
                               <span className="mono"><span className="vx-tl-add">+{d.added}</span> <span className="vx-tl-del">−{d.removed}</span></span>
                             )}
                           </button>
                           <button className="btn ghost xs" onClick={() => setDiff(diff === f.path ? null : f.path)} aria-expanded={diff === f.path}>Diff</button>
                         </div>
-                        {diff === f.path && <InlineDiff from={f.current} to={f.restored} />}
+                        {diff === f.path && <InlineDiff from={now} to={f.restored} />}
                       </div>
                     );
                   })}
