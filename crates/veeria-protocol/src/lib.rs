@@ -371,6 +371,13 @@ wire! {
         pub step_id: Id,
         pub passed: bool,
         pub notes: Vec<CoachNote>,
+        /// False when veeria could not check behaviour (no model answer, or an
+        /// unreadable one). Ungraded work is never counted as passed unless the
+        /// person explicitly applies it without a check.
+        pub behavior_checked: bool,
+        /// True when the file changed on disk while veeria was checking: nothing
+        /// was written and the person's version is kept.
+        pub stale: bool,
     }
 
     pub struct ProjectSettings {
@@ -822,6 +829,11 @@ wire! {
         pub settings: ProjectSettings,
         /// True when veeria ran `git init` because the folder was not a repository.
         pub git_initialised: bool,
+        /// Set when the agent (OpenCode) could not start. The project is open anyway:
+        /// the editor, search and source control work, and `agent_start` retries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub agent_error: Option<String>,
     }
 
     pub struct StepProposal {
@@ -1023,6 +1035,8 @@ pub mod calls {
     wire! {
         pub struct ProjectOpen { pub root_path: String }
         pub struct ProjectSettingsUpdate { pub project_id: Id, pub settings: ProjectSettings }
+        /// Starts (or restarts) the agent for an open project.
+        pub struct AgentStart { pub project_id: Id }
         /// Trust (or decline) running this exact check command in this project.
         pub struct CheckTrustSet { pub project_id: Id, pub command: String, pub trust: bool }
         pub struct ThreadCreate { pub project_id: Id, pub title: Option<String>, pub mode: ThreadMode }
@@ -1054,7 +1068,13 @@ pub mod calls {
         pub struct HunkRaise { pub hunk_id: Id }
         pub struct HunkViewed { pub hunk_id: Id }
         pub struct StepApply { pub step_id: Id }
-        pub struct CoachSubmit { pub step_id: Id, pub text: String }
+        pub struct CoachSubmit {
+            pub step_id: Id,
+            pub text: String,
+            /// The person chose to apply their version although veeria could not
+            /// check its behaviour.
+            pub apply_ungraded: Option<bool>,
+        }
         /// Coach mode: let the agent write this step after all (becomes a normal review).
         pub struct CoachHandoff { pub step_id: Id }
         /// Switch one step between review and coach mode.

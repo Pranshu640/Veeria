@@ -455,7 +455,6 @@ impl Gate {
             return refuse("the proposal does not change the file");
         }
         let raw = hunks::compute(&before, &after);
-        let indent_matters = graph::lang::Lang::from_path(&file) == Some(graph::lang::Lang::Python);
         let before_syms = graph::parse(&file, &before).unwrap_or_default();
         let after_syms = graph::parse(&file, &after).unwrap_or_default();
         let raw = split_by_symbol(raw, &after_syms);
@@ -478,7 +477,12 @@ impl Gate {
         for rh in raw {
             let symbol = symbol_for(&rh, &before_syms, &after_syms);
             let ann = match_annotation(&args.changes, &symbol);
-            let mech = hunks::mechanical_reason(&rh, &before, &after, indent_matters);
+            // The proof parses the file twice per hunk; skip it when it cannot be used.
+            let mech = if self.settings.auto_apply_mechanical && !self.settings.review_everything {
+                hunks::mechanical_reason(&rh, &before, &file)
+            } else {
+                None
+            };
             let removes: Vec<String> = removed_called
                 .iter()
                 .filter(|q| {
@@ -739,7 +743,10 @@ impl Gate {
     }
 
     /// Writes the decided file. Refuses while a hunk is pending or the file is stale.
-    pub fn apply(&mut self, step_id: &str) -> R<String> {
+    /// When the decisions leave the file exactly as it was (every hunk rejected),
+    /// nothing is written, no empty file is created, and the step is Skipped rather
+    /// than Applied (audit #12). Returns None in that case.
+    pub fn apply(&mut self, step_id: &str) -> R<Option<String>> {
         let pending = self.pending(step_id)?;
         if pending > 0 {
             return refuse(format!("{pending} change(s) still need a decision"));
@@ -748,10 +755,28 @@ impl Gate {
             return refuse("the file changed on disk since this step was proposed; the agent will re-propose it");
         }
         let text = self.result_text(step_id)?;
-        let file = self.proposal(step_id)?.step.file.clone();
+        let p = self.proposal(step_id)?;
+        if text == p.before {
+            self.finish_step(step_id, StepStatus::Skipped)?;
+            return Ok(None);
+        }
+        let file = p.step.file.clone();
         self.write_file(&file, &text)?;
         self.finish_step(step_id, StepStatus::Applied)?;
-        Ok(text)
+        Ok(Some(text))
+    }
+
+    /// Coach mode: writes the person's own version with the same version check as a
+    /// reviewed step (audit #10). Refuses, writing nothing, if the file changed on
+    /// disk since the step was proposed.
+    pub fn apply_coached(&mut self, step_id: &str, text: &str) -> R<()> {
+        if self.check_stale(step_id)? {
+            return refuse("the file changed on disk since this step was proposed");
+        }
+        let file = self.proposal(step_id)?.step.file.clone();
+        self.write_file(&file, text)?;
+        self.finish_step(step_id, StepStatus::Applied)?;
+        Ok(())
     }
 
     pub fn write_file(&mut self, rel: &str, text: &str) -> R<()> {
@@ -1492,7 +1517,7 @@ mod tests {
             Some("use the existing auth helper".into()),
         )
         .unwrap();
-        let text = g.apply(&s1).unwrap();
+        let text = g.apply(&s1).unwrap().unwrap();
         assert!(text.contains("function fmt"));
         assert!(!text.contains("checkPassword"));
         let report = g.report(&s1, &text).unwrap();
@@ -1504,6 +1529,80 @@ mod tests {
         // Graph for the step exists and is rooted.
         let gd = g.step_graph(&s1).unwrap();
         assert!(gd.nodes.iter().any(|n| n.name == "fmt"));
+    }
+
+    /// Audit #10: a Coach write is version-checked like a reviewed step.
+    #[test]
+    fn coach_write_refuses_a_file_changed_on_disk() {
+        let (d, mut g) = setup(&[("a.py", "x = 1\n")]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Coach,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "a.py".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let sid = plan.steps[0].id.clone();
+        g.propose(ProposeArgs {
+            step_id: sid.clone(),
+            file: "a.py".into(),
+            content: Some("x = 2\n".into()),
+            changes: vec![],
+            ..Default::default()
+        })
+        .unwrap();
+        // Someone edits the file while veeria grades the person's version.
+        std::fs::write(d.path().join("a.py"), "x = 3\n").unwrap();
+        assert!(g.apply_coached(&sid, "x = 2\n").is_err());
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("a.py")).unwrap(),
+            "x = 3\n"
+        );
+        assert_ne!(g.step(&sid).unwrap().status, StepStatus::Applied);
+    }
+
+    /// Audit #12: rejecting every hunk of a new file creates nothing and the step is
+    /// Skipped, not Applied.
+    #[test]
+    fn rejecting_everything_writes_nothing() {
+        let (d, mut g) = setup(&[]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Review,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "src/new.ts".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let sid = plan.steps[0].id.clone();
+        let p = g
+            .propose(ProposeArgs {
+                step_id: sid.clone(),
+                file: "src/new.ts".into(),
+                content: Some("export function a() {\n  return 1\n}\n".into()),
+                changes: vec![],
+                ..Default::default()
+            })
+            .unwrap();
+        for h in &p.hunks {
+            g.decide(&h.id, HunkDecision::Rejected, None, None).unwrap();
+        }
+        assert_eq!(g.apply(&sid).unwrap(), None);
+        assert!(!d.path().join("src/new.ts").exists(), "no empty file");
+        assert_eq!(g.step(&sid).unwrap().status, StepStatus::Skipped);
     }
 
     #[test]
@@ -1539,7 +1638,7 @@ mod tests {
         for h in &p.hunks {
             g.decide(&h.id, HunkDecision::Accepted, None, None).unwrap();
         }
-        let text = g.apply(&plan.steps[0].id).unwrap();
+        let text = g.apply(&plan.steps[0].id).unwrap().unwrap();
         assert_eq!(
             text,
             "import os\n\n\ndef a():\n    return 1\n\n\n# helper\ndef b():\n    return a()\n"

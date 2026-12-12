@@ -37,6 +37,8 @@ export interface CoachState {
   wrong: number;
   revealed: boolean;
   feedback?: CoachFeedback;
+  /** The last version sent for checking, kept so an ungraded check can be retried. */
+  text?: string;
 }
 
 export interface OpenProject {
@@ -52,6 +54,8 @@ export interface State {
   threadId: string | null;
   opening: boolean;
   openError: string | null;
+  /** Why the agent (OpenCode) could not start for this project; the editor works anyway (VEE-082). */
+  agentError: string | null;
   theme: 'light' | 'dark';
   panel: Panel;
   files: Record<string, string>;
@@ -209,7 +213,7 @@ export interface State {
   applyStep(stepId: string): void;
   coachAdvance(ok: boolean): void;
   coachReveal(): void;
-  coachSubmit(text: string): void;
+  coachSubmit(text: string, applyUngraded?: boolean): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
 }
@@ -312,6 +316,7 @@ export const useStore = create<State>((set, get) => ({
   threadId: isDemo ? 't1' : null,
   opening: false,
   openError: null,
+  agentError: null,
   theme: savedTheme ?? 'light',
   panel: 'files',
   files: isDemo ? { ...TASKLY_FILES } : {},
@@ -370,7 +375,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
-      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
+      set({ project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle', files: {}, saved: {}, tabs: [], active: null, preview: null, pinned: [], closed: [], groups: [{ tabs: [], active: null, preview: null, pinned: [] }], focus: 0, feed: [], plan: null, graph: null, hunks: {} });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
@@ -954,11 +959,11 @@ export const useStore = create<State>((set, get) => ({
     if (!c || c.revealed) return;
     set({ coach: { ...c, revealed: true } });
   },
-  coachSubmit(text) {
+  coachSubmit(text, applyUngraded) {
     const c = get().coach;
     if (!c) return;
-    set({ coach: { ...c, index: c.hints.length } });
-    void safeCall('coach_submit', { stepId: c.stepId, text });
+    set({ coach: { ...c, index: c.hints.length, text, feedback: undefined } });
+    void safeCall('coach_submit', { stepId: c.stepId, text, applyUngraded: applyUngraded ?? null });
   },
   coachHandoff() {
     const c = get().coach;

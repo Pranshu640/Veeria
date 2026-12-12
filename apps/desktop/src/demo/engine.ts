@@ -565,7 +565,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!s) return;
         status('working', 'awake', 'checking your code');
         await tool(`Checking your lines in ${s.file}`, 600);
-        emit({ type: 'coach.feedback', feedback: { stepId, passed: true, notes: [{ line: 7, text: 'Matches the /register pattern. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' }] } });
+        emit({ type: 'coach.feedback', feedback: { stepId, passed: true, notes: [{ line: 7, text: 'Matches the /register pattern. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' }], behaviorChecked: true, stale: false } });
         await applied(s, text);
         return;
       }

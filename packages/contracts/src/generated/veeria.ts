@@ -28,6 +28,11 @@ fix: string | null, };
 export type AgentCliState = "ready" | "not-installed" | "signed-out" | "error";
 
 /**
+ * Starts (or restarts) the agent for an open project.
+ */
+export type AgentStart = { projectId: string, };
+
+/**
  * The agent CLIs and whether each is installed and signed in. `refresh`
  * asks them again instead of answering from the last minute's check.
  */
@@ -113,7 +118,18 @@ export type ClarifyAnswer = { threadId: string, answers: { [key in string]: stri
 
 export type ClarifyQuestion = { id: string, question: string, suggestions: Array<string>, };
 
-export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, };
+export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, 
+/**
+ * False when veeria could not check behaviour (no model answer, or an
+ * unreadable one). Ungraded work is never counted as passed unless the
+ * person explicitly applies it without a check.
+ */
+behaviorChecked: boolean, 
+/**
+ * True when the file changed on disk while veeria was checking: nothing
+ * was written and the person's version is kept.
+ */
+stale: boolean, };
 
 /**
  * Coach mode: let the agent write this step after all (becomes a normal review).
@@ -139,7 +155,12 @@ ghost: string, symbol: string, };
 
 export type CoachNote = { line: number, text: string, severity: Severity, };
 
-export type CoachSubmit = { stepId: string, text: string, };
+export type CoachSubmit = { stepId: string, text: string, 
+/**
+ * The person chose to apply their version although veeria could not
+ * check its behaviour.
+ */
+applyUngraded: boolean | null, };
 
 /**
  * Python files only for now. Send the whole text on open and on each change.
@@ -590,7 +611,12 @@ export type ProjectOpened = { project: Project, settings: ProjectSettings,
 /**
  * True when veeria ran `git init` because the folder was not a repository.
  */
-gitInitialised: boolean, };
+gitInitialised: boolean, 
+/**
+ * Set when the agent (OpenCode) could not start. The project is open anyway:
+ * the editor, search and source control work, and `agent_start` retries.
+ */
+agentError?: string, };
 
 export type ProjectOwnership = { projectId: string, 
 /**

@@ -40,6 +40,11 @@ async fn project_settings_update(
 }
 
 #[tauri::command]
+async fn agent_start(engine: State<'_, Engine>, project_id: String) -> Res<()> {
+    engine.agent_start(&project_id).await.map_err(e)
+}
+
+#[tauri::command]
 async fn check_trust_set(
     engine: State<'_, Engine>,
     project_id: String,
@@ -183,8 +188,12 @@ async fn coach_submit(
     engine: State<'_, Engine>,
     step_id: String,
     text: String,
+    apply_ungraded: Option<bool>,
 ) -> Res<CoachFeedback> {
-    engine.coach_submit(&step_id, &text).await.map_err(e)
+    engine
+        .coach_submit(&step_id, &text, apply_ungraded.unwrap_or(false))
+        .await
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -618,6 +627,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             project_open,
             project_settings_update,
+            agent_start,
             check_trust_set,
             thread_create,
             thread_send,

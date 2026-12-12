@@ -1,0 +1,14 @@
+{
+  "name": "taskly",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A small task list API used to try veeria. No dependencies: Node 18.17 or newer is all it needs.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18.17"
+  }
+}

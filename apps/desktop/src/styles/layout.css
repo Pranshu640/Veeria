@@ -741,6 +741,8 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-ctx-chip { cursor: pointer; padding: 0 6px; color: var(--text-2); font: inherit; font-size: 11.5px; }
 .vx-ctx-chip:hover { color: var(--text); }
 .vx-ctx-chip.off { background: none; border-style: dashed; color: var(--text-4); text-decoration: line-through; }
+.vx-set-file { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.vx-set-err { color: var(--removed); font-size: 12px; }
 /* VEE-080 check command trust */
 .vx-trust { max-width: 520px; display: flex; flex-direction: column; gap: 10px; }
 .vx-trust .vx-fb-head { justify-content: flex-start; gap: 8px; }
@@ -750,3 +752,7 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-trust-err { color: var(--removed); font-size: 12.5px; margin: 0; }
 .vx-trust-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .vx-set-build { display: inline-flex; align-items: center; gap: 8px; }
+/* VEE-082 agent could not start */
+.vx-agent-down { display: flex; align-items: flex-start; gap: 10px; margin: 10px 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--chrome); font-size: 12.5px; }
+.vx-agent-down > div { flex: 1; min-width: 0; }
+.vx-agent-down-err { margin-top: 4px; font-size: 11.5px; word-break: break-word; }
