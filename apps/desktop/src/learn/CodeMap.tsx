@@ -47,6 +47,10 @@ async function layout(g: ModuleGraph): Promise<Laid> {
   return out;
 }
 
+// A folder's Explain asks veeria a normal question. It must not start with "Walk me through":
+// that phrase is the walkthrough shortcut, which only takes a function, a route or a file.
+const folderName = (dir: string) => (dir === '.' ? 'the project root folder' : `the ${dir} folder`);
+const explainFolder = (dir: string) => `Explain ${folderName(dir)}: what each file in it does and how the files connect.`;
 const LEVEL_LABEL = { wrote: 'you wrote', reviewed: 'you reviewed', skimmed: 'applied on its own', unseen: 'not seen in veeria' } as const;
 
 /** The project as files and the calls between them, coloured by how well you know each file. */
@@ -85,7 +89,7 @@ export function CodeMap() {
           {laid.groups.map((grp) => (
             <div key={grp.id} className="vx-flow-group" style={{ left: grp.x, top: grp.y, width: grp.w, height: grp.h }}>
               <span className="mono">{grp.id}</span>
-              <button className="vx-map-explain" title={`Ask veeria to walk you through ${grp.id}`} onClick={() => useStore.getState().send(`Walk me through ${grp.id}: what each file does and how they connect.`)}>Explain</button>
+              <button className="vx-map-explain" title={`Ask veeria to explain ${folderName(grp.id)}`} onClick={() => { useStore.setState({ agentOpen: true }); void useStore.getState().send(explainFolder(grp.id)); }}>Explain</button>
             </div>
           ))}
           <svg className="vx-flow-edges" width={laid.w} height={laid.h}>
