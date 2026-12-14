@@ -65,7 +65,7 @@ function railFor(mode: Mode, agents: AgentCli[]): { id: string; name: string }[]
 }
 
 /** The chip in the title bar and status bar: provider · model, opens the picker. */
-export function ModelChip({ compact }: { compact?: boolean }) {
+export function ModelChip({ compact, inComposer }: { compact?: boolean; inComposer?: boolean }) {
   const settings = useStore((s) => s.settings);
   const usage = useStore((s) => s.usage);
   const models = useStore((s) => s.models);
@@ -77,13 +77,17 @@ export function ModelChip({ compact }: { compact?: boolean }) {
   const fellBack = settings && usage.requestsToday > 0 && `${usage.provider}/${usage.model}` !== full && usage.model !== '';
   return (
     <button
-      className={`vx-model-chip mono ${compact ? 'compact' : ''}`}
-      onClick={() => useStore.getState().setPicker(true)}
+      className={`vx-model-chip mono ${compact ? 'compact' : ''} ${inComposer ? 'in-composer' : ''}`}
+      onClick={(e) => {
+        // In the message box the picker opens just above the chip, like other chat apps.
+        const r = e.currentTarget.getBoundingClientRect();
+        useStore.getState().setPicker(true, 'strong', inComposer ? { left: r.left, bottom: window.innerHeight - r.top + 8 } : null);
+      }}
       title={fellBack ? `Last reply came from ${usage.provider}/${usage.model} because ${shortModel(model)} was busy or limited` : 'Change model'}
     >
       {compact && <Icon name="models" size={12} />}
-      <span className="muted">{providerName(provider)}</span>
-      <span className="vx-model-sep">:</span>
+      {!inComposer && <span className="muted">{providerName(provider)}</span>}
+      {!inComposer && <span className="vx-model-sep">:</span>}
       <span>{shortModel(model)}</span>
       {free && <span className="vx-free">free</span>}
       {fellBack && <span className="vx-fell" />}
@@ -94,10 +98,13 @@ export function ModelChip({ compact }: { compact?: boolean }) {
 
 export function ModelPicker() {
   const open = useStore((s) => s.pickerOpen);
+  const at = useStore((s) => s.pickerAt);
   if (!open) return null;
+  // Keep a picker opened from the message box inside the window.
+  const style = at ? { top: 'auto', right: 'auto', bottom: at.bottom, left: Math.max(8, Math.min(at.left, window.innerWidth - 648)) } : undefined;
   return (
-    <div className="vx-picker-scrim" onMouseDown={(e) => e.target === e.currentTarget && useStore.getState().setPicker(false)}>
-      <div className="vx-picker card" role="dialog" aria-label="Choose a model">
+    <div className="vx-picker-scrim" onMouseDown={(e) => e.target === e.currentTarget && useStore.getState().setPicker(false)} onKeyDown={(e) => e.key === 'Escape' && useStore.getState().setPicker(false)}>
+      <div className={`vx-picker card ${at ? 'from-composer' : ''}`} style={style} role="dialog" aria-label="Choose a model">
         <ModelList autoFocus onPicked={() => useStore.getState().setPicker(false)} />
       </div>
     </div>

@@ -137,6 +137,8 @@ export interface State {
   modelsError: string | null;
   pickerOpen: boolean;
   pickerRole: 'strong' | 'fast';
+  /** Where the picker opens: above the composer's chip, or the default spot under the title bar. */
+  pickerAt: { left: number; bottom: number } | null;
   termOpen: boolean;
   termHeight: number;
 
@@ -428,6 +430,7 @@ export const useStore = create<State>((set, get) => ({
   modelsError: null,
   pickerOpen: false,
   pickerRole: 'strong',
+  pickerAt: null,
   termOpen: false,
   bottom: 'terminal',
   termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
@@ -732,8 +735,8 @@ export const useStore = create<State>((set, get) => ({
     set({ termHeight: h });
     localStorage.setItem('veeria.termHeight', String(Math.round(h)));
   },
-  setPicker(open, role = 'strong') {
-    set({ pickerOpen: open, pickerRole: role });
+  setPicker(open, role = 'strong', at = null) {
+    set({ pickerOpen: open, pickerRole: role, pickerAt: open ? at : null });
     if (open && get().modelsState !== 'ready') void get().loadModels();
   },
   async loadModels(refreshAgents = false) {
