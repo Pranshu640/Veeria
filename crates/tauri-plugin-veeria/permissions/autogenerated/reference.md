@@ -26,6 +26,8 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-step-apply`
 - `allow-step-set-mode`
 - `allow-coach-submit`
+- `allow-coach-check`
+- `allow-coach-hint-ask`
 - `allow-coach-handoff`
 - `allow-questions-answer`
 - `allow-checkpoint-rewind`
@@ -297,6 +299,32 @@ Denies the clarify_answer command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-coach-check`
+
+</td>
+<td>
+
+Enables the coach_check command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-coach-check`
+
+</td>
+<td>
+
+Denies the coach_check command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-coach-handoff`
 
 </td>
@@ -316,6 +344,32 @@ Enables the coach_handoff command without any pre-configured scope.
 <td>
 
 Denies the coach_handoff command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-coach-hint-ask`
+
+</td>
+<td>
+
+Enables the coach_hint_ask command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-coach-hint-ask`
+
+</td>
+<td>
+
+Denies the coach_hint_ask command without any pre-configured scope.
 
 </td>
 </tr>
