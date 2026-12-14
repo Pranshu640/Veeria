@@ -19,6 +19,14 @@ await step('plan approved', async () => {
   await page.getByText('Answer and plan').click({ timeout: 15000 });
   await page.getByText('Approve plan').click({ timeout: 15000 });
 });
+await step('one key accepts every routine change of a step', async () => {
+  await page.waitForFunction(() => { const s = window.__store.getState(); return s.currentStepId && Object.values(s.hunks).some((h) => h.stepId === s.currentStepId); }, null, { timeout: 20000 });
+  const routine = () => ev(() => { const s = window.__store.getState(); return Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.tier === 'routine' && h.decision === 'pending').length; });
+  if ((await routine()) === 0) return true;
+  await page.getByTestId('accept-routine').click({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  return (await routine()) === 0;
+});
 await step('review steps applied until the coach step', async () => {
   for (let i = 0; i < 6; i++) {
     await page.waitForFunction(() => { const s = window.__store.getState(); return s.coach || (s.currentStepId && Object.values(s.hunks).some((h) => h.stepId === s.currentStepId && h.decision === 'pending')); }, null, { timeout: 20000 });

@@ -237,6 +237,8 @@ export interface State {
   coachSubmit(text: string, opts?: { applyUngraded?: boolean; finishRest?: boolean }): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
+  /** One key for a whole step: confirms every routine function, then applies the step if nothing risky is left. */
+  acceptRoutine(stepId: string): void;
 }
 
 /** A kept hunk that reads something the given hunks define, and the names it uses. */
@@ -1114,6 +1116,23 @@ export const useStore = create<State>((set, get) => ({
       return { hunks };
     });
     void safeCall('hunk_confirm_symbol', { stepId, symbol });
+  },
+  acceptRoutine(stepId) {
+    const pending = Object.values(get().hunks).filter((h) => h.stepId === stepId && h.decision === 'pending');
+    const symbols = [...new Set(pending.filter((h) => h.tier === 'routine').map((h) => h.symbol))];
+    if (!symbols.length) return;
+    set((s) => {
+      const hunks = { ...s.hunks };
+      for (const h of pending) if (h.tier === 'routine') hunks[h.id] = { ...h, decision: 'accepted' };
+      return { hunks };
+    });
+    const risky = pending.some((h) => h.tier !== 'routine');
+    void Promise.all(symbols.map((symbol) => safeCall('hunk_confirm_symbol', { stepId, symbol }))).then((rs) => {
+      // Apply only once the core has every confirm, and only if nothing else is open.
+      if (risky || rs.some((r) => r === undefined && !isDemo)) return;
+      const left = Object.values(get().hunks).some((h) => h.stepId === stepId && h.decision === 'pending');
+      if (!left) get().applyStep(stepId);
+    });
   },
 }));
 

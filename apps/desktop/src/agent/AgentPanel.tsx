@@ -502,6 +502,9 @@ function StepCard({ stepId }: { stepId: string }) {
   const auto = hs.filter((h) => h.tier === 'mechanical');
   const open = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending').length;
   const applied = step.status === 'applied';
+  const pendingUnits = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending');
+  const routineOpen = pendingUnits.filter((u) => u.tier === 'routine').length;
+  const riskyOpen = pendingUnits.length - routineOpen;
   const { open: openFile, focusHunk, applyStep } = useStore.getState();
 
   if (applied) {
@@ -574,11 +577,17 @@ function StepCard({ stepId }: { stepId: string }) {
       )}
       {step.mode === 'review' && (
         <div className="vx-block-actions">
-          <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
-            Apply step <kbd>⌘↵</kbd>
-          </button>
+          {routineOpen > 0 ? (
+            <button className="btn primary sm" onClick={() => useStore.getState().acceptRoutine(step.id)} data-testid="accept-routine">
+              {riskyOpen ? `Accept ${routineOpen} routine` : 'Accept and apply'} <kbd>⇧↵</kbd>
+            </button>
+          ) : (
+            <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
+              Apply step <kbd>⌘↵</kbd>
+            </button>
+          )}
           <span className="muted" style={{ fontSize: 12 }}>
-            {open > 0 ? `${open} open · J and K move between cards` : 'All decided. Applying runs the checks.'}
+            {routineOpen > 0 && riskyOpen > 0 ? `${riskyOpen} risky to decide one by one` : open > 0 ? `${open} open · J and K move between cards` : 'All decided. Applying runs the checks.'}
           </span>
         </div>
       )}
