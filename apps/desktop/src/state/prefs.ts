@@ -18,6 +18,8 @@ export interface Prefs {
   terminalShell: string;
   /** New threads start in Coach mode. */
   coachByDefault: boolean;
+  /** Steps with only routine changes apply on their own; risky ones still wait for you. */
+  fastRoutine: boolean;
   /** First-run onboarding finished or skipped. */
   onboarded: boolean;
   /** How much to review, chosen in onboarding; applied once to each project that has no choice yet. */
@@ -40,6 +42,7 @@ export const DEFAULT_PREFS: Prefs = {
   terminalFontSize: 12.5,
   terminalShell: '',
   coachByDefault: false,
+  fastRoutine: false,
   onboarded: false,
   reviewStyle: 'balanced',
   explanationDepth: 'brief',

@@ -25,6 +25,8 @@ permissions = [
   "allow-step-apply",
   "allow-step-set-mode",
   "allow-coach-submit",
+  "allow-coach-check",
+  "allow-coach-hint-ask",
   "allow-coach-handoff",
   "allow-questions-answer",
   "allow-checkpoint-rewind",

@@ -1,8 +1,8 @@
-import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
+import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
-import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
+import { COACH, COACH_CASES, COACH_LADDER, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 import { DEMO_SETTINGS } from './models';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
@@ -150,7 +150,14 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     hs.forEach((h) => hunks.set(h.id, h));
     setStep(s, { status: 'reviewing' });
     // Like the core: a coach-mode step arrives as hints only; a review step as a proposal.
-    if (s.mode === 'coach') emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [] });
+    if (s.mode === 'coach') {
+      // Like the core: one part at a time, so the file opens with only the first part's comment.
+      const hints = [...(COACH[s.id] ?? [])].sort((a, b) => a.line - b.line);
+      const sc = scaffold(before, hints.slice(0, 1));
+      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints, task: { intent: s.intent, why: s.why, required: [], cases: [] }, scaffold: sc.text });
+      // Like the core: the behaviour checks arrive a moment later.
+      setTimeout(() => emit({ type: 'coach.cases', stepId: s.id, cases: COACH_CASES[s.id] ?? [] }), 700);
+    }
     else emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
     status('awaiting-you', 'look', 'your turn');
   }
@@ -594,19 +601,97 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         await applied(s, compose(befores.get(s.id) ?? '', hs).text);
         return;
       }
+      case 'coach_check': {
+        const { stepId, text } = args as ClientCalls['coach_check'];
+        return { stepId, notes: unbalanced(text), required: [] };
+      }
+      case 'coach_hint_ask': {
+        const { hintId, level } = args as ClientCalls['coach_hint_ask'];
+        return COACH_LADDER[hintId]?.[level - 1] ?? 'Look at the line above it: the same shape fits here.';
+      }
       case 'coach_submit': {
-        const { stepId, text } = args as ClientCalls['coach_submit'];
+        const { stepId, text: raw, finishRest } = args as ClientCalls['coach_submit'];
+        // Clean up: veeria's guide comments never reach the file.
+        const text = stripTodos(raw);
         const s = plan.steps.find((x) => x.id === stepId);
         if (!s) return;
         status('working', 'awake', 'checking your code');
-        await tool(`Checking your lines in ${s.file}`, 600);
-        emit({ type: 'coach.feedback', feedback: { stepId, passed: true, notes: [{ line: 7, text: 'Matches the /register pattern. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' }], behaviorChecked: true, stale: false } });
-        await applied(s, text);
+        await tool(`Checking your version of ${s.file}`, 600);
+        // The demo judges behaviour loosely, like the core: any name, quotes or order are fine.
+        // Only the login route step has scripted checks; any other step passes on syntax alone.
+        // The name postLogin is imported under (an alias counts), and the handler POST /login uses.
+        const loginImport = (() => {
+          const m = text.match(/import\s*\{([^}]*)\}\s*from/g)?.join(' ').match(/\bpostLogin\b(?:\s+as\s+(\w+))?/);
+          return m ? m[1] ?? 'postLogin' : undefined;
+        })();
+        const loginRoute = text.match(/\.post\(\s*['"`]\/login['"`]\s*,\s*(\w+)/)?.[1];
+        const checks = s.id === 's4'
+          ? [
+            { ok: !!loginRoute && loginRoute === loginImport, why: loginRoute ? 'POST /login does not use the login handler' : 'no POST /login route yet' },
+            { ok: !!loginImport, why: 'postLogin is not imported' },
+          ]
+          : [];
+        const cases = (COACH_CASES[s.id] ?? []).map((c, i) => ({ case: c, passed: checks[i]?.ok ?? true, note: checks[i]?.ok === false ? checks[i].why : '' }));
+        const syntax = unbalanced(text);
+        const passed = checks.every((c) => c.ok) && syntax.length === 0;
+        const notes = passed
+          ? [{ line: 1, text: 'Does what the step needs. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' as const }]
+          : [...syntax, { line: 1, text: 'Not quite yet: see the checks above.', severity: 'error' as const }];
+        const handedRest = !passed && !!finishRest;
+        emit({ type: 'coach.feedback', feedback: { stepId, passed: passed || handedRest, notes, behaviorChecked: true, stale: false, cases, handedRest } });
+        if (passed) await applied(s, text);
+        // Handed back: the person's version is written as it is (the core then adds a Review step to finish it).
+        else if (handedRest) await applied(s, text);
+        else status('awaiting-you', 'look', 'your turn');
         return;
       }
       default:
         return;
     }
+  }
+
+  /** Like the core: the file with a TODO(veeria) comment above each place the person writes. */
+  function scaffold(before: string, hints: CoachHint[]) {
+    const lines = before.split('\n');
+    // Top-down (ties keep hint order); each hint records where its comment really went.
+    const order = hints.map((h, i) => i).sort((x, y) => Math.max(hints[x].line, 1) - Math.max(hints[y].line, 1) || x - y);
+    const moved = hints.map((h) => ({ ...h }));
+    order.forEach((i, added) => {
+      const h = hints[i];
+      const at = Math.min(Math.max(h.line, 1) - 1 + added, lines.length);
+      const indent = (lines[at] ?? lines[at - 1] ?? '').match(/^\s*/)?.[0] ?? '';
+      lines.splice(at, 0, `${indent}// TODO(veeria): ${h.text.replace(/\.$/, '')}.`);
+      moved[i].line = at + 1;
+    });
+    return { text: lines.join('\n'), hints: moved };
+  }
+
+  function stripTodos(text: string) {
+    // Only lines that are nothing but a guide comment; code that mentions the marker stays.
+    return text.split('\n').filter((l) => !/^\s*(\/\/|#|<!--|\/\*|--)\s*TODO\(veeria\)/.test(l)).join('\n');
+  }
+
+  /** Rough syntax check for the demo: unbalanced brackets. */
+  function unbalanced(text: string) {
+    const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+    const stack: { c: string; line: number }[] = [];
+    let line = 1;
+    let quote = '';
+    let comment = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\n') { line++; if (comment === '//') comment = ''; continue; }
+      // Skip strings and comments.
+      if (comment) { if (comment === '/*' && ch === '*' && text[i + 1] === '/') { comment = ''; i++; } continue; }
+      if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; continue; }
+      if (ch === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) { comment = '/' + text[i + 1]; i++; continue; }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+      if ('([{'.includes(ch)) stack.push({ c: ch, line });
+      else if (ch in pairs) {
+        if (stack.pop()?.c !== pairs[ch]) return [{ line, text: 'Syntax error here.', severity: 'error' as const }];
+      }
+    }
+    return stack.length ? [{ line: stack[stack.length - 1].line, text: 'Syntax error here.', severity: 'error' as const }] : [];
   }
 
   // Dev hook for UI tests: ask the questions without walking the whole plan.

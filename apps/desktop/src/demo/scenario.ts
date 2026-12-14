@@ -224,14 +224,27 @@ export const COACH: Record<string, CoachHint[]> = {
       text: 'Register POST /login and point it at postLogin.',
       reason: 'Same shape as the /register line above it.',
       ghost: "authRouter.post('/login', postLogin);",
+      old: '',
     },
     {
       id: 'c2', stepId: 's4', line: 2, symbol: 'imports',
       text: 'Import postLogin next to postRegister.',
       reason: 'The route uses postLogin now, but nothing imports it yet.',
       ghost: "import { postLogin, postRegister } from '../controllers/authController';",
+      old: "import { postRegister } from '../controllers/authController';\n",
     },
   ],
+};
+
+/** Coach behaviour checks per step (written from the goal, not from the code). */
+export const COACH_CASES: Record<string, string[]> = {
+  s4: ['POST /login is routed to the login handler.', 'The login handler is imported where the router uses it.'],
+};
+
+/** The hint ladder for the demo: nudge, idea, pseudocode. */
+export const COACH_LADDER: Record<string, string[]> = {
+  c1: ['Look at how /register is wired two lines up.', 'Express routers take a path and a handler; a login route is the same call with a different path and handler.', 'on the auth router:\n  when POST /login arrives -> call the login handler'],
+  c2: ['The route needs a name that this file does not know yet.', 'Bring the login handler in from the auth controller, the same place postRegister comes from.', 'import the login handler (and keep postRegister) from the auth controller'],
 };
 
 export const PLAN_GRAPH: GraphDelta = {

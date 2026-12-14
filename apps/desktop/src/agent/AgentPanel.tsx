@@ -1,4 +1,5 @@
 import { SendAskCard } from '../shell/Unsaved';
+import { CoachCard } from './CoachCard';
 import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
@@ -502,6 +503,9 @@ function StepCard({ stepId }: { stepId: string }) {
   const auto = hs.filter((h) => h.tier === 'mechanical');
   const open = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending').length;
   const applied = step.status === 'applied';
+  const pendingUnits = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending');
+  const routineOpen = pendingUnits.filter((u) => u.tier === 'routine').length;
+  const riskyOpen = pendingUnits.length - routineOpen;
   const { open: openFile, focusHunk, applyStep } = useStore.getState();
 
   if (applied) {
@@ -522,34 +526,7 @@ function StepCard({ stepId }: { stepId: string }) {
       </div>
       <div>{step.intent}</div>
       {step.mode === 'coach' ? (
-        <div className="vx-units">
-          {coach?.hints.map((h, i) => (
-            <div key={h.id} className={`vx-unit ${i === coach.index ? 'on' : ''}`}>
-              <Icon name={i < coach.index ? 'check' : i === coach.index ? 'edit' : 'ring'} size={13} color={i < coach.index ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
-              <span className="mono" style={{ flex: "none" }}>line {h.line}</span>
-              <span className="muted vx-ellipsis">{h.text}</span>
-            </div>
-          ))}
-          {coach?.feedback ? (
-            <>
-              {coach.feedback.notes.map((n, i) => (
-                <div key={i} className="vx-unit auto">
-                  <Icon name={coach.feedback!.passed ? 'check' : n.severity === 'warning' ? 'ring' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
-                  <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
-                </div>
-              ))}
-              {!coach.feedback.passed && !coach.feedback.behaviorChecked && !coach.feedback.stale && coach.text != null
-                && !coach.feedback.notes.some((n) => n.severity === 'error') && (
-                <div style={{ display: 'flex', gap: 6, marginTop: 6 }} data-testid="coach-ungraded">
-                  <button className="btn sm" onClick={() => useStore.getState().coachSubmit(coach.text!)}>Check again</button>
-                  <button className="btn sm ghost" onClick={() => useStore.getState().coachSubmit(coach.text!, true)}>Apply without a check</button>
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; veeria checks it.</p>
-          )}
-        </div>
+        coach?.stepId === step.id ? <CoachCard coach={coach} /> : <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one, your way.</p>
       ) : (
         <div className="vx-units">
           {units.map((u) => {
@@ -582,11 +559,17 @@ function StepCard({ stepId }: { stepId: string }) {
       )}
       {step.mode === 'review' && (
         <div className="vx-block-actions">
-          <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
-            Apply step <kbd>⌘↵</kbd>
-          </button>
+          {routineOpen > 0 ? (
+            <button className="btn primary sm" onClick={() => useStore.getState().acceptRoutine(step.id)} data-testid="accept-routine">
+              {riskyOpen ? `Accept ${routineOpen} routine` : 'Accept and apply'} <kbd>⇧↵</kbd>
+            </button>
+          ) : (
+            <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
+              Apply step <kbd>⌘↵</kbd>
+            </button>
+          )}
           <span className="muted" style={{ fontSize: 12 }}>
-            {open > 0 ? `${open} open · J and K move between cards` : 'All decided. Applying runs the checks.'}
+            {routineOpen > 0 && riskyOpen > 0 ? `${riskyOpen} risky to decide one by one` : open > 0 ? `${open} open · J and K move between cards` : 'All decided. Applying runs the checks.'}
           </span>
         </div>
       )}

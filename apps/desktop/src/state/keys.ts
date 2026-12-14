@@ -3,7 +3,7 @@ import { useStore, stepHunks, reviewUnits, dependentsOf } from './store';
 import { unitDecision } from '../editor/HunkCard';
 import { commandForKey, runCommand } from '../commands/registry';
 
-/** Global keyboard: ⌘K palette, ⌘J agent panel, and the review keymap (J/K, A, R, ?, E, Enter, ⌘Enter). */
+/** Global keyboard: ⌘K palette, ⌘J agent panel, and the review keymap (J/K, A, R, ?, E, Enter, ⇧Enter, ⌘Enter). */
 export function useGlobalKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -54,6 +54,7 @@ export function useGlobalKeys() {
         const n = nextOpen(idx);
         if (n) setTimeout(() => useStore.getState().focusHunk(n), 120);
       };
+      if (k === 'Enter' && e.shiftKey) { handled(); st.acceptRoutine(step.id); return; }
       if (k === 'a' && cur.tier === 'risky') { handled(); decideAll('accepted'); return; }
       if (k === 'Enter' && cur.tier === 'routine') {
         handled();

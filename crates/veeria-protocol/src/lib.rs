@@ -356,9 +356,47 @@ wire! {
         /// What to write, in words (always shown).
         pub text: String,
         pub reason: String,
-        /// The code itself, shown as a ghost only when the person asks or after a wrong try.
+        /// The code itself, shown only on the last rung of the help ladder.
         pub ghost: String,
         pub symbol: String,
+        /// The original lines this hint replaces (empty for a pure insertion).
+        #[serde(default)]
+        pub old: String,
+    }
+
+    /// Coach mode: what the whole step needs, shown as a task card. Written from the
+    /// plan and the goal, never from the agent's own code.
+    #[derive(Default)]
+    pub struct CoachTask {
+        pub intent: String,
+        pub why: String,
+        /// Functions the plan expects in this file. Other steps may call them, so
+        /// a missing one is flagged, but how they are written is up to the person.
+        pub required: Vec<String>,
+        /// Behaviour the step must have, in plain words ("an unknown email gets 401").
+        /// Filled in by a `coach.cases` event once veeria has written them.
+        pub cases: Vec<String>,
+    }
+
+    pub struct CoachRequirement {
+        pub name: String,
+        pub done: bool,
+    }
+
+    /// Coach mode: quick checks while the person types (no model call).
+    pub struct CoachLive {
+        pub step_id: Id,
+        /// Syntax errors in the current text.
+        pub notes: Vec<CoachNote>,
+        pub required: Vec<CoachRequirement>,
+    }
+
+    /// How the person's version did on one behaviour case.
+    pub struct CoachCaseResult {
+        pub case: String,
+        /// None when the grader did not say.
+        pub passed: Option<bool>,
+        pub note: String,
     }
 
     pub struct CoachNote {
@@ -378,6 +416,13 @@ wire! {
         /// True when the file changed on disk while veeria was checking: nothing
         /// was written and the person's version is kept.
         pub stale: bool,
+        /// One entry per behaviour case of the task.
+        #[serde(default)]
+        pub cases: Vec<CoachCaseResult>,
+        /// The person's version was written although it did not pass, and veeria
+        /// was asked to finish the rest as a fix step.
+        #[serde(default)]
+        pub handed_rest: bool,
     }
 
     pub struct ProjectSettings {
@@ -975,7 +1020,17 @@ pub enum ServerEvent {
         file: String,
         before: String,
         hints: Vec<CoachHint>,
+        /// Absent in events saved before VEE-094.
+        #[serde(default)]
+        task: CoachTask,
+        /// The file as the person starts it: `before` with a `TODO(veeria)` comment
+        /// where each part goes (hint lines point into this text). Empty in old events.
+        #[serde(default)]
+        scaffold: String,
     },
+    /// The behaviour cases of a coach step, written after its hints arrived.
+    #[serde(rename = "coach.cases")]
+    CoachCases { step_id: Id, cases: Vec<String> },
     #[serde(rename = "coach.feedback")]
     CoachFeedback { feedback: CoachFeedback },
     #[serde(rename = "questions.asked")]
@@ -1078,7 +1133,15 @@ pub mod calls {
             /// The person chose to apply their version although veeria could not
             /// check its behaviour.
             pub apply_ungraded: Option<bool>,
+            /// Write the person's version even if it does not pass, and have veeria
+            /// finish what is left as a fix step.
+            pub finish_rest: Option<bool>,
         }
+        /// Coach mode: quick checks of the current text while the person types.
+        pub struct CoachCheck { pub step_id: Id, pub text: String }
+        /// Coach mode: one rung of the hint ladder. Level 1 is a nudge, 2 the idea
+        /// behind it, 3 pseudocode. (The code itself is the hint's `ghost`.)
+        pub struct CoachHintAsk { pub step_id: Id, pub hint_id: Id, pub level: u8 }
         /// Coach mode: let the agent write this step after all (becomes a normal review).
         pub struct CoachHandoff { pub step_id: Id }
         /// Switch one step between review and coach mode.

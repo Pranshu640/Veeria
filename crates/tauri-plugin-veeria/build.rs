@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "step_apply",
     "step_set_mode",
     "coach_submit",
+    "coach_check",
+    "coach_hint_ask",
     "coach_handoff",
     "questions_answer",
     "checkpoint_rewind",

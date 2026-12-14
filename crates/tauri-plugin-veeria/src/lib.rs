@@ -189,9 +189,33 @@ async fn coach_submit(
     step_id: String,
     text: String,
     apply_ungraded: Option<bool>,
+    finish_rest: Option<bool>,
 ) -> Res<CoachFeedback> {
     engine
-        .coach_submit(&step_id, &text, apply_ungraded.unwrap_or(false))
+        .coach_submit(
+            &step_id,
+            &text,
+            apply_ungraded.unwrap_or(false),
+            finish_rest.unwrap_or(false),
+        )
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn coach_check(engine: State<'_, Engine>, step_id: String, text: String) -> Res<CoachLive> {
+    engine.coach_check(&step_id, &text).map_err(e)
+}
+
+#[tauri::command]
+async fn coach_hint_ask(
+    engine: State<'_, Engine>,
+    step_id: String,
+    hint_id: String,
+    level: u8,
+) -> Res<String> {
+    engine
+        .coach_hint_ask(&step_id, &hint_id, level)
         .await
         .map_err(e)
 }
@@ -698,6 +722,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             step_apply,
             step_set_mode,
             coach_submit,
+            coach_check,
+            coach_hint_ask,
             coach_handoff,
             questions_answer,
             checkpoint_rewind,

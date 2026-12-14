@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-coach-hint-ask"
+description = "Enables the coach_hint_ask command without any pre-configured scope."
+commands.allow = ["coach_hint_ask"]
+
+[[permission]]
+identifier = "deny-coach-hint-ask"
+description = "Denies the coach_hint_ask command without any pre-configured scope."
+commands.deny = ["coach_hint_ask"]
