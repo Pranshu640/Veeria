@@ -14,7 +14,7 @@ export function CoachStrip({ coach }: { coach: CoachState }) {
       {i < n - 1 && <button className="vx-link" onClick={() => st.coachPart(i + 1)} data-testid="coach-next">next part ›</button>}
       <span style={{ flex: 1 }} />
       <span className="muted">help is in the chat</span>
-      <button className="vx-link" disabled={coach.checking} onClick={() => coachBridge.check?.()}>check <kbd>⌘↵</kbd></button>
+      <button className="vx-link" disabled={coach.checking} onClick={() => coachBridge.check()}>check <kbd>⌘↵</kbd></button>
     </div>
   );
 }

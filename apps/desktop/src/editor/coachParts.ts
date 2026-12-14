@@ -16,7 +16,10 @@ export function commentStyle(file: string): [string, string] {
 
 /** A line that is nothing but one of veeria's guide comments (code that mentions the marker is not). */
 export function isCoachTodo(line: string) {
-  return /^\s*(\/\/|#|<!--|\/\*|--)\s*TODO\(veeria\)/.test(line);
+  const t = line.trim();
+  if (/^(\/\/|#|--)\s*TODO\(veeria\)/.test(t)) return true;
+  // Block comments only when the line is the whole comment, so code after it stays.
+  return /^\/\*\s*TODO\(veeria\)((?!\*\/).)*\*\/$/.test(t) || /^<!--\s*TODO\(veeria\)((?!-->).)*-->$/.test(t);
 }
 
 /** The guide comment for a part, kept short: the why and the help live in the chat. */
@@ -45,8 +48,21 @@ export function partLine(lines: string[], before: string[], h: CoachHint): numbe
   return (old && near(old)) || (anchor?.trim() ? near(anchor) : undefined) || guess;
 }
 
-/** Commands the chat card runs in the open editor. Set while the coach step's file is open. */
-export const coachBridge: {
-  check?: (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => void;
-  insert?: (h: CoachHint) => void;
-} = {};
+type CoachActions = {
+  check: (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => void;
+  insert: (h: CoachHint) => void;
+};
+/** Editors showing the coach step's file, newest last. Each removes only its own entry. */
+const owners = new Map<object, CoachActions>();
+export function registerCoachEditor(owner: object, actions: CoachActions) {
+  owners.delete(owner);
+  owners.set(owner, actions);
+  return () => { owners.delete(owner); };
+}
+const current = () => [...owners.values()].pop();
+/** Commands the chat card runs in an open coach editor. */
+export const coachBridge = {
+  get ready() { return owners.size > 0; },
+  check: (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => current()?.check(opts),
+  insert: (h: CoachHint) => current()?.insert(h),
+};

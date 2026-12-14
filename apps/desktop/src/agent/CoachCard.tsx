@@ -6,7 +6,7 @@ const RUNGS = ['Nudge', 'The idea', 'Pseudocode', 'Show me the code'];
 
 /** Runs an editor action, opening the step's file first when it is not open. */
 function viaEditor(file: string, run: () => void) {
-  if (coachBridge.check) return run();
+  if (coachBridge.ready) return run();
   useStore.getState().open(file);
   setTimeout(run, 300);
 }
@@ -25,7 +25,7 @@ export function CoachCard({ coach }: { coach: CoachState }) {
   const syntax = live?.notes.length ?? 0;
   const failed = feedback && !feedback.passed && !feedback.stale;
   const ungraded = failed && !feedback.behaviorChecked && !feedback.notes.some((n) => n.severity === 'error');
-  const check = (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => viaEditor(coach.file, () => coachBridge.check?.(opts));
+  const check = (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => viaEditor(coach.file, () => coachBridge.check(opts));
   const passedCases = feedback?.cases.filter((c) => c.passed).length;
 
   return (
@@ -45,7 +45,7 @@ export function CoachCard({ coach }: { coach: CoachState }) {
           {rung!.level >= 4 && (
             <div className="vx-coach-rung">
               <pre className="mono">{hint.ghost}</pre>
-              <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => viaEditor(coach.file, () => coachBridge.insert?.(hint))}>Put it in the file</button>
+              <button className="vx-link" style={{ fontSize: 11.5 }} onClick={() => viaEditor(coach.file, () => coachBridge.insert(hint))}>Put it in the file</button>
             </div>
           )}
           <div className="vx-coach-keys">

@@ -619,10 +619,16 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         await tool(`Checking your version of ${s.file}`, 600);
         // The demo judges behaviour loosely, like the core: any name, quotes or order are fine.
         // Only the login route step has scripted checks; any other step passes on syntax alone.
+        // The name postLogin is imported under (an alias counts), and the handler POST /login uses.
+        const loginImport = (() => {
+          const m = text.match(/import\s*\{([^}]*)\}\s*from/g)?.join(' ').match(/\bpostLogin\b(?:\s+as\s+(\w+))?/);
+          return m ? m[1] ?? 'postLogin' : undefined;
+        })();
+        const loginRoute = text.match(/\.post\(\s*['"`]\/login['"`]\s*,\s*(\w+)/)?.[1];
         const checks = s.id === 's4'
           ? [
-            { ok: /\.post\(\s*['"`]\/login['"`]\s*,\s*\w+/.test(text), why: 'no POST /login route yet' },
-            { ok: /import[^;]*\bpostLogin\b[^;]*from/.test(text), why: 'postLogin is not imported' },
+            { ok: !!loginRoute && loginRoute === loginImport, why: loginRoute ? 'POST /login does not use the login handler' : 'no POST /login route yet' },
+            { ok: !!loginImport, why: 'postLogin is not imported' },
           ]
           : [];
         const cases = (COACH_CASES[s.id] ?? []).map((c, i) => ({ case: c, passed: checks[i]?.ok ?? true, note: checks[i]?.ok === false ? checks[i].why : '' }));

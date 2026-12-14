@@ -3328,6 +3328,14 @@ impl Engine {
         // Clean up first: the guide comments never reach the file, and the
         // checks below judge exactly the text that gets written.
         let cleaned = strip_coach_todos(text);
+        // Cleaned line n (1-based) is buffer line kept[n - 1]: feedback points at the
+        // editor's text, which still has its guide comment.
+        let kept: Vec<u32> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !is_coach_todo(l))
+            .map(|(i, _)| i as u32 + 1)
+            .collect();
         let text = cleaned.as_str();
         let (pid, g) = self.gate_for_step(step_id)?;
         let p = g
@@ -3544,6 +3552,12 @@ impl Engine {
                         severity: Severity::Error,
                     });
                 }
+            }
+        }
+        // Line 1 is used for notes about the whole file; the rest move to buffer lines.
+        for n in notes.iter_mut().filter(|n| n.line > 1) {
+            if let Some(&l) = kept.get(n.line as usize - 1) {
+                n.line = l;
             }
         }
         let fb = CoachFeedback {
@@ -6549,10 +6563,16 @@ fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (Strin
 /// Whether a line is one of veeria's guide comments: nothing but a comment that
 /// opens with the marker. Code that mentions the marker is kept.
 fn is_coach_todo(line: &str) -> bool {
-    let t = line.trim_start();
-    ["//", "#", "<!--", "/*", "--"].iter().any(|open| {
+    let t = line.trim();
+    let starts = |rest: &str| rest.trim_start().starts_with(COACH_TODO);
+    if let Some(rest) = ["//", "#", "--"].iter().find_map(|o| t.strip_prefix(o)) {
+        return starts(rest);
+    }
+    // Block comments only when the line is the whole comment, so code after it stays.
+    [("/*", "*/"), ("<!--", "-->")].iter().any(|(open, close)| {
         t.strip_prefix(open)
-            .is_some_and(|rest| rest.trim_start().starts_with(COACH_TODO))
+            .and_then(|r| r.strip_suffix(close))
+            .is_some_and(|inner| starts(inner) && !inner.contains(close))
     })
 }
 
@@ -6656,6 +6676,11 @@ mod tests {
         assert!(ls[hs[0].line as usize - 1].contains("A."));
         assert!(ls[hs[1].line as usize - 1].contains("B."));
         // Code that mentions the marker is the person's and stays.
+        assert!(is_coach_todo("  /* TODO(veeria): Add styling. */"));
+        assert!(!is_coach_todo(
+            "/* TODO(veeria): Add styling. */ .mine { color: red; }"
+        ));
+        assert!(!is_coach_todo("<!-- TODO(veeria): x --> <p>hi</p>"));
         let mine =
             "const m = \"TODO(veeria)\";\nx(); // TODO(veeria) later\n  # TODO(veeria): go\n";
         assert_eq!(

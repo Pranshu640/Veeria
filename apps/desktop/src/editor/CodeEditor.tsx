@@ -8,7 +8,7 @@ import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
 import { CoachStrip } from './CoachStrip';
-import { coachBridge, isCoachTodo, partLine, todoText } from './coachParts';
+import { isCoachTodo, partLine, registerCoachEditor, todoText } from './coachParts';
 import { TourNote } from '../walkthrough/TourNote';
 import { trackEditor } from './status';
 import { useGitGutter } from '../git/gutter';
@@ -372,9 +372,9 @@ function CoachLayer({ editor }: { editor: Editor }) {
   };
 
   // The chat card drives the editor through these while the file is open.
-  coachBridge.check = check;
-  coachBridge.insert = insert;
-  useEffect(() => () => { coachBridge.check = undefined; coachBridge.insert = undefined; }, []);
+  const acts = useRef({ check, insert });
+  acts.current = { check, insert };
+  useEffect(() => registerCoachEditor(editor, { check: (o) => acts.current.check(o), insert: (h) => acts.current.insert(h) }), [editor]);
 
   // A one-line strip above the part's guide comment; the details are in the chat.
   const zones: ZoneSpec[] = todoAt > 0 ? [{ id: `coach-${coach.stepId}`, afterLine: todoAt - 1, className: 'vx-zone-strip', node: <CoachStrip coach={coach} /> }] : [];
