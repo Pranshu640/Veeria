@@ -124,7 +124,7 @@ export function CodeMap() {
           })}
         </div>
       </div>
-      <div className="vx-flow-foot muted">Calls between files, from veeria's call graph. Dashed links are matched by name only. Colour shows what you did in veeria: wrote in Coach mode, reviewed, or let apply on its own.</div>
+      <div className="vx-flow-foot muted">Dashed links are matched by name only. Hover a file for how you know it.</div>
     </div>
   );
 }

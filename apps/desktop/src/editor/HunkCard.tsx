@@ -69,7 +69,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
       onMouseDown={() => focusHunk(unit.id)}
     >
       <div className="vx-card-head">
-        <span className={`tag ${risky ? 'risky' : 'routine'}`}>
+        <span className={`tag ${risky ? 'risky' : 'routine'}`} title={h.tierReason}>
           {risky ? <Icon name="shield" size={11} /> : <Icon name="check" size={11} />}
           {risky ? 'risky' : 'routine'}
         </span>
@@ -89,14 +89,13 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
         </div>
       )}
 
-      <div className="vx-card-meta">
-        <span className="muted">
-          {risky ? 'Hunk by hunk' : 'One confirm'} · {h.tierReason.replace(/^(it|this) /i, '').replace(/\.$/, '')}
-        </span>
-        {h.tags.map((t) => (
-          <span key={t} className="tag">{t}</span>
-        ))}
-      </div>
+      {h.tags.length > 0 && (
+        <div className="vx-card-meta">
+          {h.tags.map((t) => (
+            <span key={t} className="tag">{t}</span>
+          ))}
+        </div>
+      )}
 
       {ask && (
         <div className="vx-ask">
@@ -227,7 +226,6 @@ function EditBox({ initial, onSave, onCancel }: { initial: string; onSave: (t: s
       <div className="vx-card-actions">
         <button className="btn primary sm" onClick={() => onSave(t)}>Use my version <kbd>⌘↵</kbd></button>
         <button className="btn ghost sm" onClick={onCancel}>Cancel</button>
-        <span className="muted" style={{ fontSize: 11.5 }}>Your version replaces the proposal and is marked as yours.</span>
       </div>
     </div>
   );

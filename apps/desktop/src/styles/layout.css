@@ -104,25 +104,28 @@
 .vx-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .vx-resizer:hover { background: linear-gradient(to right, transparent 2px, var(--line-strong) 2px, var(--line-strong) 4px, transparent 4px); }
 .vx-agent-head { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); }
-.vx-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; user-select: text; }
+.vx-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 24px; user-select: text; }
 
-.vx-msg-user { align-self: flex-end; max-width: 86%; background: var(--chrome); border: 1px solid var(--line); border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
+.vx-msg-user { align-self: flex-end; max-width: 86%; background: var(--chrome); border: 1px solid var(--line); border-radius: 12px 12px 4px 12px; padding: 8px 12px; line-height: 20px; }
 .vx-msg-agent { display: flex; gap: 12px; }
 .vx-avatar { width: 28px; height: 28px; flex: none; border-radius: var(--r-3); background: var(--chrome); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
-.vx-msg-body { flex: 1; padding-top: 4px; }
+.vx-msg-body { flex: 1; padding-top: 4px; font-size: 13.5px; line-height: 22px; }
 .vx-msg-body { min-width: 0; }
 /* veeria's replies as Markdown (VEE-060). */
-.vx-chat-md { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+/* Long answers need air: 22px lines, 12px between blocks, more above a heading than below it. */
+.vx-chat-md { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
 .vx-chat-md p, .vx-chat-md ul, .vx-chat-md ol, .vx-chat-md pre, .vx-chat-md blockquote, .vx-chat-md hr, .vx-chat-md-h { margin: 0; }
-.vx-chat-md ul, .vx-chat-md ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
-.vx-chat-md li > ul, .vx-chat-md li > ol, .vx-chat-md li > p, .vx-chat-md li > pre { margin-top: 4px; }
+.vx-chat-md ul, .vx-chat-md ol { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.vx-chat-md li { padding-left: 2px; }
+.vx-chat-md li > ul, .vx-chat-md li > ol, .vx-chat-md li > p, .vx-chat-md li > pre { margin-top: 6px; }
 .vx-chat-md li::marker { color: var(--text-3); }
 .vx-chat-md strong { font-weight: 500; color: var(--text); }
-.vx-chat-md-h { font-size: 13px; font-weight: 500; }
+.vx-chat-md-h { font-size: 14px; line-height: 20px; font-weight: 500; }
+.vx-chat-md > .vx-chat-md-h:not(:first-child) { margin-top: 8px; }
 .vx-chat-md-code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; border-radius: var(--r-1, 3px); background: var(--chrome); border: 1px solid var(--line); }
-.vx-chat-md-pre { font-family: var(--font-mono); font-size: 12px; line-height: 18px; padding: 8px 10px; border-radius: var(--r-2); background: var(--chrome); border: 1px solid var(--line); overflow-x: auto; white-space: pre; }
-.vx-chat-md blockquote { padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); display: flex; flex-direction: column; gap: 6px; }
-.vx-chat-md hr { border: 0; border-top: 1px solid var(--line); }
+.vx-chat-md-pre { font-family: var(--font-mono); font-size: 12px; line-height: 18px; padding: 12px; border-radius: var(--r-2); background: var(--chrome); border: 1px solid var(--line); overflow-x: auto; white-space: pre; }
+.vx-chat-md blockquote { padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); display: flex; flex-direction: column; gap: 8px; }
+.vx-chat-md hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .vx-chat-md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-2); }
 .vx-chat-md-table table { border-collapse: collapse; width: 100%; font-size: 12px; line-height: 18px; overflow-wrap: normal; }
 .vx-chat-md-table th, .vx-chat-md-table td { padding: 6px 10px; text-align: left; vertical-align: top; min-width: 96px; max-width: 360px; border-bottom: 1px solid var(--line); }
