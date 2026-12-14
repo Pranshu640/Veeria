@@ -1275,6 +1275,19 @@ function reduce(ev: ServerEvent) {
         tree: s.tree.includes(ev.step.file) ? s.tree : [...s.tree, ev.step.file].sort(),
       });
       if (!replaying) useStore.getState().open(ev.step.file);
+      // Fast review: a step with nothing but routine changes goes through on its own.
+      if (!replaying && ev.step.mode === 'review') {
+        const open = ev.hunks.filter((h) => h.decision === 'pending');
+        if (open.length && open.every((h) => h.tier === 'routine')) {
+          void import('./prefs').then(({ usePrefs }) => {
+            if (!usePrefs.getState().fastRoutine) return;
+            const st = useStore.getState();
+            if (st.currentStepId !== ev.step.id) return;
+            useStore.setState({ feed: [...st.feed, { kind: 'agent', id: nid('a'), text: `Step ${ev.step.order} (${ev.step.file}) had only routine changes, so it went through on its own. Turn this off in Settings, "Apply routine steps on their own".`, done: true }] });
+            st.acceptRoutine(ev.step.id);
+          });
+        }
+      }
       break;
     }
     case 'coach.hints': {

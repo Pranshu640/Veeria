@@ -3230,7 +3230,12 @@ impl Engine {
     /// Quick checks while the person types: syntax and the required functions. No model call.
     pub fn coach_check(&self, step_id: &str, text: &str) -> Result<CoachLive> {
         let (_, g) = self.gate_for_step(step_id)?;
-        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let p = g
+            .lock()
+            .unwrap()
+            .proposal(step_id)
+            .map_err(gate_err)?
+            .clone();
         let required = Self::coach_required(&p);
         let mut notes = vec![];
         let fs = graph::parse(&p.step.file, text);
@@ -3275,7 +3280,12 @@ impl Engine {
             return Ok(t.clone());
         }
         let (pid, g) = self.gate_for_step(step_id)?;
-        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let p = g
+            .lock()
+            .unwrap()
+            .proposal(step_id)
+            .map_err(gate_err)?
+            .clone();
         let ask = match level {
             1 => "a one-sentence nudge: what to think about first. No code, no names from the answer.",
             2 => "the idea behind it in two or three sentences: which approach or API fits and why. No code.",
@@ -3312,7 +3322,12 @@ impl Engine {
         finish_rest: bool,
     ) -> Result<CoachFeedback> {
         let (pid, g) = self.gate_for_step(step_id)?;
-        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let p = g
+            .lock()
+            .unwrap()
+            .proposal(step_id)
+            .map_err(gate_err)?
+            .clone();
         let step = p.step.clone();
         let required = Self::coach_required(&p);
         let attempt = {
@@ -5115,7 +5130,9 @@ impl Engine {
             });
             let (e, pid, sid) = (self.clone(), pid.clone(), step_id.clone());
             let (file, before) = (proposal.step.file.clone(), proposal.before.clone());
-            tokio::spawn(async move { e.coach_write_cases(&pid, &sid, &file, &before, &task).await });
+            tokio::spawn(
+                async move { e.coach_write_cases(&pid, &sid, &file, &before, &task).await },
+            );
             self.status(
                 thread_id,
                 ThreadStatus::AwaitingYou,

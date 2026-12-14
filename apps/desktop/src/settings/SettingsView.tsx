@@ -86,6 +86,9 @@ export function SettingsView() {
               <Row label="Start threads in Coach mode" hint="You write each change yourself with hints, and veeria checks it. You can switch any thread back." keys="coach learn practice">
                 <Toggle on={prefs.coachByDefault} onChange={(v) => setPref('coachByDefault', v)} />
               </Row>
+              <Row label="Apply routine steps on their own" hint="A step with only routine changes is accepted and applied without waiting for you, and still listed in the thread. Anything risky waits as usual." keys="fast review routine trust autopilot">
+                <Toggle on={prefs.fastRoutine} onChange={(v) => setPref('fastRoutine', v)} />
+              </Row>
             </Section>
 
             {project && settings && (
