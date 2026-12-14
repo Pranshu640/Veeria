@@ -153,6 +153,8 @@ struct State {
     coach_ladder: HashMap<(Id, u8), String>,
     /// The hints last sent for each coach step.
     coach_hint_list: HashMap<Id, Vec<CoachHint>>,
+    /// Coach steps the person handed back: step id -> the Review step that finishes it.
+    coach_finish: HashMap<Id, Id>,
     /// Last OpenCode activity per thread (ms), for the stall watchdog.
     last_activity: HashMap<Id, u64>,
     watchdogs: HashSet<Id>,
@@ -3053,11 +3055,17 @@ impl Engine {
                 .map(|r| format!("{}: {}", r.name, r.detail.clone().unwrap_or_default()))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let fix = g
-                .lock()
-                .unwrap()
-                .add_fix_step(step_id, &problem)
-                .map_err(gate_err)?;
+            // A handed-back coach step already has a Review step that finishes it: the
+            // failed check goes there instead of a new (coach-mode) fix step.
+            let finish = self.0.st.lock().unwrap().coach_finish.remove(step_id);
+            let fix = match finish.and_then(|id| g.lock().unwrap().step(&id).ok()) {
+                Some(f) => f,
+                None => g
+                    .lock()
+                    .unwrap()
+                    .add_fix_step(step_id, &problem)
+                    .map_err(gate_err)?,
+            };
             report.push_str(&format!(
                 "\n\nA CHECK FAILED:\n{problem}\nExplain the failure to the person in two sentences, then call veeria_propose for the fix step (stepId {}, file {}).",
                 fix.id, fix.file
@@ -3122,6 +3130,7 @@ impl Engine {
                 reason: h.reason.clone(),
                 ghost: h.new_text.clone(),
                 symbol: h.symbol.clone(),
+                old: h.old_text.clone(),
             })
             .collect()
     }
@@ -3196,25 +3205,20 @@ impl Engine {
             if task.required.is_empty() { "none".into() } else { task.required.join(", ") },
             clip(before, 12_000),
         );
-        let Some(cases) = self
-            .oneshot(pid, &prompt)
+        // An empty list tells the card that no checks are coming (the step is judged by its goal).
+        let cases: Vec<String> = self
+            .oneshot_light(pid, &prompt)
             .await
             .ok()
             .as_deref()
             .and_then(extract_json)
             .and_then(|v| v["cases"].as_array().cloned())
-        else {
-            return;
-        };
-        let cases: Vec<String> = cases
+            .unwrap_or_default()
             .iter()
             .filter_map(|c| c.as_str().map(|s| s.trim().to_string()))
             .filter(|s| !s.is_empty())
             .take(5)
             .collect();
-        if cases.is_empty() {
-            return;
-        }
         self.0
             .st
             .lock()
@@ -3298,7 +3302,7 @@ impl Engine {
             self.coach_hint_text(step_id, hint_id).unwrap_or_else(|| p.step.intent.clone()),
             clip(&p.after, 12_000),
         );
-        let t = self.oneshot(&pid, &prompt).await?.trim().to_string();
+        let t = self.oneshot_light(&pid, &prompt).await?.trim().to_string();
         if t.is_empty() {
             bail!("veeria could not write a hint just now; try again");
         }
@@ -3336,7 +3340,7 @@ impl Engine {
             *a += 1;
             *a
         };
-        let cases_now = self
+        let mut cases_now = self
             .0
             .st
             .lock()
@@ -3345,6 +3349,32 @@ impl Engine {
             .get(step_id)
             .cloned()
             .unwrap_or_default();
+        if cases_now.is_empty() {
+            // After a restart: the cases the card shows come from the thread's saved events.
+            let thread = g
+                .lock()
+                .unwrap()
+                .plan_of_step(step_id)
+                .ok()
+                .map(|p| p.thread_id.clone());
+            if let Some(evs) = thread.and_then(|t| self.0.store.events(&t).ok()) {
+                for (_, ev) in evs {
+                    if let ServerEvent::CoachCases { step_id: s, cases } = ev {
+                        if s == step_id {
+                            cases_now = cases;
+                        }
+                    }
+                }
+            }
+            if !cases_now.is_empty() {
+                self.0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .coach_cases
+                    .insert(step_id.into(), cases_now.clone());
+            }
+        }
         let mut notes = vec![];
         let mut syntax_ok = true;
         // 1. Syntax (tree-sitter).
@@ -3374,7 +3404,17 @@ impl Engine {
         // "ungraded", never "passed" (audit #18).
         let mut behavior_checked = false;
         let mut case_results: Vec<CoachCaseResult> = vec![];
-        if syntax_ok {
+        // A grade must cover the whole file; past this size it stays ungraded.
+        const GRADE_MAX: usize = 60_000;
+        let too_big = text.len() > GRADE_MAX;
+        if too_big {
+            notes.push(CoachNote {
+                line: 1,
+                text: "This file is too large for veeria to judge in one go, so its behaviour was not checked.".into(),
+                severity: Severity::Info,
+            });
+        }
+        if syntax_ok && !too_big {
             let cases_txt = if cases_now.is_empty() {
                 "(none written yet: judge by the goal)".to_string()
             } else {
@@ -3392,9 +3432,9 @@ impl Engine {
                 step.why,
                 if required.is_empty() { "none".into() } else { required.join(", ") },
                 clip(&p.before, 12_000),
-                clip(text, 16_000),
+                text,
             );
-            let ans = self.oneshot(&pid, &prompt).await.ok();
+            let ans = self.oneshot_light(&pid, &prompt).await.ok();
             if let Some(v) = ans
                 .as_deref()
                 .and_then(extract_json)
@@ -3562,6 +3602,12 @@ impl Engine {
                         Some(ThreadMode::Review),
                     )
                     .map_err(gate_err)?;
+                self.0
+                    .st
+                    .lock()
+                    .unwrap()
+                    .coach_finish
+                    .insert(step_id.into(), fix.id.clone());
                 note.push_str(&format!(
                     "\n\nThey asked you to finish what is left. Keep their names and structure; change only what is needed. Open issues:\n{left}\nThe finishing step is stepId {} on {}.",
                     fix.id, fix.file
@@ -4868,12 +4914,29 @@ impl Engine {
     /// active service, falling back along [`Self::ask_chain`] and then to any
     /// other agent CLI that is signed in.
     async fn oneshot(&self, project_id: &str, prompt: &str) -> Result<String> {
+        self.oneshot_with(project_id, prompt, false).await
+    }
+
+    /// Like [`Self::oneshot`], but for coach helpers (behaviour checks, hints,
+    /// grading): a light free OpenCode model goes first, so they never spend the
+    /// person's premium or plan usage. The usual chain stays as the fallback.
+    async fn oneshot_light(&self, project_id: &str, prompt: &str) -> Result<String> {
+        self.oneshot_with(project_id, prompt, true).await
+    }
+
+    async fn oneshot_with(&self, project_id: &str, prompt: &str, light: bool) -> Result<String> {
         let (settings, root) = {
             let g = self.gate(project_id)?;
             let g = g.lock().unwrap();
             (g.settings.clone(), g.root.clone())
         };
         let mut chain = Self::ask_chain(&settings);
+        if light {
+            let mut c: Vec<String> = LIGHT_CHAIN.iter().map(|m| m.to_string()).collect();
+            c.retain(|m| !chain.contains(m));
+            c.extend(chain);
+            chain = c;
+        }
         // Ready CLIs from the last check (no new check here: it can take seconds).
         let ready: Vec<(crate::agents::Kind, Option<String>)> = {
             let cache = self.0.probes.lock().await;
@@ -6419,6 +6482,12 @@ pub fn extract_json(s: &str) -> Option<Value> {
     let end = s.rfind(close)?;
     serde_json::from_str(&s[start..=end]).ok()
 }
+
+/// Free OpenCode models for coach helpers, lightest first.
+const LIGHT_CHAIN: &[&str] = &[
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+];
 
 /// At most `max` bytes of `s`, cut on a char boundary, with a marker when cut.
 fn clip(s: &str, max: usize) -> String {

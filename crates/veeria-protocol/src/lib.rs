@@ -356,13 +356,17 @@ wire! {
         /// What to write, in words (always shown).
         pub text: String,
         pub reason: String,
-        /// The code itself, shown as a ghost only when the person asks or after a wrong try.
+        /// The code itself, shown only on the last rung of the help ladder.
         pub ghost: String,
         pub symbol: String,
+        /// The original lines this hint replaces (empty for a pure insertion).
+        #[serde(default)]
+        pub old: String,
     }
 
     /// Coach mode: what the whole step needs, shown as a task card. Written from the
     /// plan and the goal, never from the agent's own code.
+    #[derive(Default)]
     pub struct CoachTask {
         pub intent: String,
         pub why: String,
@@ -413,9 +417,11 @@ wire! {
         /// was written and the person's version is kept.
         pub stale: bool,
         /// One entry per behaviour case of the task.
+        #[serde(default)]
         pub cases: Vec<CoachCaseResult>,
         /// The person's version was written although it did not pass, and veeria
         /// was asked to finish the rest as a fix step.
+        #[serde(default)]
         pub handed_rest: bool,
     }
 
@@ -1014,6 +1020,8 @@ pub enum ServerEvent {
         file: String,
         before: String,
         hints: Vec<CoachHint>,
+        /// Absent in events saved before VEE-094.
+        #[serde(default)]
         task: CoachTask,
     },
     /// The behaviour cases of a coach step, written after its hints arrived.
