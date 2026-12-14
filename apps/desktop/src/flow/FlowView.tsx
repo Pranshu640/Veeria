@@ -4,6 +4,7 @@ import type { GraphDelta, GraphNode, NodeStatus, WalkStop } from '@veeria/contra
 import { useStore, stepHunks } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
+import { agentMode, reveal } from '../agent/brief';
 
 const elk = new ELK();
 const NW = 196;
@@ -135,12 +136,13 @@ function TourFlow() {
   );
 }
 
-export function FlowView() {
+/** compact: the narrow copy in agent mode's briefing panel, without the long captions. */
+export function FlowView({ compact }: { compact?: boolean } = {}) {
   const touring = useStore((s) => !!s.tour);
-  return touring ? <TourFlow /> : <PlanFlow />;
+  return touring ? <TourFlow /> : <PlanFlow compact={compact} />;
 }
 
-function PlanFlow() {
+function PlanFlow({ compact }: { compact?: boolean }) {
   const graph = useStore((s) => s.graph);
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
@@ -174,8 +176,8 @@ function PlanFlow() {
   if (!graph || !plan) {
     return (
       <div className="vx-flow-empty">
-        <Lumi mood="sleep" scale={4} />
-        <p className="soft">The Flow view draws a change as the functions it touches, from the entry point down. Ask veeria for a change to see one.</p>
+        {!compact && <Lumi mood="sleep" scale={4} />}
+        <p className="soft">{compact ? 'When veeria starts a change, the functions it touches show up here as it works.' : 'The Flow view draws a change as the functions it touches, from the entry point down. Ask veeria for a change to see one.'}</p>
       </div>
     );
   }
@@ -183,18 +185,17 @@ function PlanFlow() {
   const applied = plan.steps.filter((s) => s.status === 'applied').length;
   const openNode = (n: GraphNode) => {
     const st = useStore.getState();
-    st.open(n.file);
     const step = plan.steps.find((x) => x.id === n.stepId);
-    if (step && step.id === st.currentStepId) {
-      const h = stepHunks(st.hunks, step.id).find((x) => x.symbol === n.name);
-      if (h) st.focusHunk(h.id);
-    }
+    const h = step && step.id === st.currentStepId ? stepHunks(st.hunks, step.id).find((x) => x.symbol === n.name) : undefined;
+    if (agentMode()) return reveal(n.file, { symbol: n.name, hunkId: h?.id });
+    st.open(n.file);
+    if (h) st.focusHunk(h.id);
   };
 
   return (
     <div className="vx-flow">
       <div className="vx-flow-bar">
-        <span className="display" style={{ fontSize: 15 }}>{plan.goal}</span>
+        {!compact && <span className="display" style={{ fontSize: 15 }}>{plan.goal}</span>}
         <span className="mono muted" style={{ fontSize: 11.5 }}>
           {graph.nodes.filter((n) => n.stepId).length} functions · {plan.steps.length} files · {applied} of {plan.steps.length} applied
         </span>

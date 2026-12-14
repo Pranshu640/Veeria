@@ -137,6 +137,8 @@ export interface State {
   modelsError: string | null;
   pickerOpen: boolean;
   pickerRole: 'strong' | 'fast';
+  /** Where the picker opens: above the composer's chip, or the default spot under the title bar. */
+  pickerAt: { left: number; bottom: number } | null;
   termOpen: boolean;
   termHeight: number;
 
@@ -163,7 +165,7 @@ export interface State {
   /** Attaches files from disk (absolute paths) to the next message. */
   attachFiles(paths: string[]): void;
   detach(id: string): void;
-  setPicker(open: boolean, role?: 'strong' | 'fast'): void;
+  setPicker(open: boolean, role?: 'strong' | 'fast', at?: { left: number; bottom: number } | null): void;
   createPath(path: string, dir: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
   /** Duplicates a file on disk (fs_copy) and opens the copy. */
@@ -428,6 +430,7 @@ export const useStore = create<State>((set, get) => ({
   modelsError: null,
   pickerOpen: false,
   pickerRole: 'strong',
+  pickerAt: null,
   termOpen: false,
   bottom: 'terminal',
   termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
@@ -732,8 +735,8 @@ export const useStore = create<State>((set, get) => ({
     set({ termHeight: h });
     localStorage.setItem('veeria.termHeight', String(Math.round(h)));
   },
-  setPicker(open, role = 'strong') {
-    set({ pickerOpen: open, pickerRole: role });
+  setPicker(open, role = 'strong', at = null) {
+    set({ pickerOpen: open, pickerRole: role, pickerAt: open ? at : null });
     if (open && get().modelsState !== 'ready') void get().loadModels();
   },
   async loadModels(refreshAgents = false) {
@@ -1303,12 +1306,17 @@ function reduce(ev: ServerEvent) {
       // Fast review: a step with nothing but routine changes goes through on its own.
       if (!replaying && ev.step.mode === 'review') {
         const open = ev.hunks.filter((h) => h.decision === 'pending');
-        if (open.length && open.every((h) => h.tier === 'routine')) {
+        // Agent mode goes further: routine changes go through even when the step also has
+        // risky ones, so only the risky ones stop you (they stay listed in the briefing).
+        if (open.some((h) => h.tier === 'routine')) {
           void import('./prefs').then(({ usePrefs }) => {
-            if (!usePrefs.getState().fastRoutine) return;
+            const agentMode = usePrefs.getState().layout === 'agent';
+            const allRoutine = open.every((h) => h.tier === 'routine');
+            if (!agentMode && !(allRoutine && usePrefs.getState().fastRoutine)) return;
             const st = useStore.getState();
             if (st.currentStepId !== ev.step.id) return;
-            useStore.setState({ feed: [...st.feed, { kind: 'agent', id: nid('a'), text: `Step ${ev.step.order} (${ev.step.file}) had only routine changes, so it went through on its own. Turn this off in Settings, "Apply routine steps on their own".`, done: true }] });
+            // Agent mode lists these in the briefing panel, so the chat stays quiet about them.
+            if (!agentMode) useStore.setState({ feed: [...st.feed, { kind: 'agent', id: nid('a'), text: `Step ${ev.step.order} (${ev.step.file}) had only routine changes, so it went through on its own. Turn this off in Settings, "Apply routine steps on their own".`, done: true }] });
             st.acceptRoutine(ev.step.id);
           });
         }

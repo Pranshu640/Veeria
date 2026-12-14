@@ -29,6 +29,8 @@ export interface Prefs {
   tips: boolean;
   /** Which models veeria offers (VEE-092): free compute, your API keys, or your coding plan. */
   modelMode: 'free' | 'premium' | 'sub';
+  /** Agent mode: chat in the middle, a live briefing on the right. Editor mode: the IDE. */
+  layout: 'editor' | 'agent';
 }
 
 const KEY = 'veeria.prefs';
@@ -48,6 +50,7 @@ export const DEFAULT_PREFS: Prefs = {
   explanationDepth: 'brief',
   tips: true,
   modelMode: 'free',
+  layout: 'editor',
 };
 
 function load(): Prefs {

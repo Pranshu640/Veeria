@@ -4,6 +4,7 @@ import { toggleTheme } from '../state/prefs';
 import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
+import { usePrefs } from '../state/prefs';
 import { SearchPanel } from '../search/SearchPanel';
 import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
@@ -45,9 +46,8 @@ export function TitleBar() {
         </>
       )}
       <div style={{ flex: 1 }} data-tauri-drag-region />
+      {project && <LayoutSwitch />}
       <span className="mono vx-title-meta">{mode === 'coach' ? 'coach' : 'review'}</span>
-      <span className="vx-vr" />
-      {project && <ModelChip />}
       <button className="btn ghost icon sm" aria-label="Switch theme" onClick={toggleTheme}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
@@ -55,6 +55,27 @@ export function TitleBar() {
         ⌘K
       </button>
     </header>
+  );
+}
+
+/** Agent mode (chat first, live briefing) or Editor mode (the IDE). */
+export function LayoutSwitch() {
+  const layout = usePrefs((p) => p.layout);
+  const set = (v: 'agent' | 'editor') => usePrefs.getState().setPref('layout', v);
+  // A radio group: one Tab stop, arrow keys move the choice.
+  const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const group = e.currentTarget;
+    const next = layout === 'agent' ? 'editor' : 'agent';
+    set(next);
+    requestAnimationFrame(() => group.querySelector<HTMLButtonElement>(`[data-layout="${next}"]`)?.focus());
+  };
+  return (
+    <div className="vx-seg vx-layout-switch" role="radiogroup" aria-label="Layout" onKeyDown={keys}>
+      <button role="radio" data-layout="agent" aria-checked={layout === 'agent'} tabIndex={layout === 'agent' ? 0 : -1} className={layout === 'agent' ? 'on' : ''} onClick={() => set('agent')}>Agent</button>
+      <button role="radio" data-layout="editor" aria-checked={layout === 'editor'} tabIndex={layout === 'editor' ? 0 : -1} className={layout === 'editor' ? 'on' : ''} onClick={() => set('editor')}>Editor</button>
+    </div>
   );
 }
 

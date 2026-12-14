@@ -6,6 +6,7 @@ import '@fontsource/pixelify-sans/400.css';
 import './styles/app.css';
 import './styles/layout.css';
 import './styles/review.css';
+import './styles/agent-mode.css';
 import './editor/monaco';
 import { App } from './App';
 import { useStore } from './state/store';

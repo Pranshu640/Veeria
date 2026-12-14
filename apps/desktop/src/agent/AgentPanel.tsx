@@ -14,8 +14,11 @@ import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
+import { ModelChip } from '../models/ModelPicker';
+import { reveal, useBrief } from './brief';
 
-export function AgentPanel() {
+/** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
+export function AgentPanel({ center }: { center?: boolean } = {}) {
   const width = useStore((s) => s.agentWidth);
   const feed = useStore((s) => s.feed);
   const thread = useStore((s) => s.thread);
@@ -34,8 +37,8 @@ export function AgentPanel() {
 
   return (
     <aside
-      className={'vx-agent' + (dropOn ? ' vx-drop-on' : '')}
-      style={{ width }}
+      className={'vx-agent' + (center ? ' center' : '') + (dropOn ? ' vx-drop-on' : '')}
+      style={center ? undefined : { width }}
       aria-label="veeria"
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
@@ -53,12 +56,14 @@ export function AgentPanel() {
         useStore.getState().attachFiles([...e.dataTransfer.files].map((f) => f.name));
       }}
     >
-      <Resizer />
+      {!center && <Resizer />}
       <header className="vx-agent-head">
         <Lumi mood={thread.mood} />
         <span className="vx-ellipsis" style={{ flex: 1, fontWeight: 500 }}>{thread.title}</span>
         <span className="px" style={{ fontSize: 12, color: thread.mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>{thread.line}</span>
-        <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>
+        {center
+          ? <button className="btn ghost icon xs vx-rail-toggle" title="Threads" aria-label="Threads" onClick={() => useBrief.setState((b) => ({ railOpen: !b.railOpen }))}><Icon name="history" size={13} /></button>
+          : <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>}
         <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
       <AgentDown />
@@ -71,7 +76,9 @@ export function AgentPanel() {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {feed.length === 0 ? <EmptyThread /> : feed.map((f) => <FeedRow key={f.id} item={f} />)}
+        <div className="vx-feed-col">
+          {feed.length === 0 ? <EmptyThread /> : feed.map((f) => <FeedRow key={f.id} item={f} />)}
+        </div>
       </div>
       <Tip />
       <Composer />
@@ -505,7 +512,8 @@ function StepCard({ stepId }: { stepId: string }) {
   const pendingUnits = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending');
   const routineOpen = pendingUnits.filter((u) => u.tier === 'routine').length;
   const riskyOpen = pendingUnits.length - routineOpen;
-  const { open: openFile, focusHunk, applyStep } = useStore.getState();
+  const { applyStep } = useStore.getState();
+  const openFile = (file: string) => reveal(file);
 
   if (applied) {
     return (
@@ -532,7 +540,7 @@ function StepCard({ stepId }: { stepId: string }) {
             const d = unitDecision(u.hunkIds.map((id) => hunks[id]));
             const h = hunks[u.hunkIds[0]];
             return (
-              <button key={u.id} className={`vx-unit ${focused === u.id ? 'on' : ''}`} onClick={() => { openFile(step.file); focusHunk(u.id); }}>
+              <button key={u.id} className={`vx-unit ${focused === u.id ? 'on' : ''}`} onClick={() => reveal(step.file, { symbol: u.symbol, hunkId: u.id })}>
                 <Icon
                   name={d === 'pending' ? 'ring' : d === 'rejected' ? 'x' : 'check'}
                   size={13}
@@ -663,6 +671,7 @@ function Composer() {
             e.target.value = '';
           }} />
           <span style={{ flex: 1 }} />
+          <ModelChip inComposer />
           <button className="btn primary icon sm" aria-label="Send" disabled={gate || (!text.trim() && !atts.length)} onClick={submit}>
             <Icon name="send" size={14} />
           </button>
