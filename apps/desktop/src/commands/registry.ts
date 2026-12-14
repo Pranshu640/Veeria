@@ -108,6 +108,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.learn', title: 'Learn', category: 'View', icon: 'learn', menu: 'view', when: hasProject, run: () => st().setPanel('learn') },
   { id: 'view.codeMap', title: 'Code map', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open('veeria://learn') },
   { id: 'view.models', title: 'Models', category: 'View', icon: 'models', menu: 'view', when: hasProject, run: () => st().setPanel('models') },
+  { id: 'view.agentMode', title: 'Switch between Agent and Editor mode', category: 'View', keys: ['mod+shift+a'], icon: 'grip', menu: 'view', when: hasProject, run: () => { const p = usePrefs.getState(); p.setPref('layout', p.layout === 'agent' ? 'editor' : 'agent'); } },
   { id: 'view.agent', title: 'Toggle agent panel', category: 'View', keys: ['mod+j'], icon: 'grip', menu: 'view', sep: true, when: hasProject, run: () => st().toggleAgent() },
   { id: 'view.terminal', title: 'Toggle terminal', category: 'Terminal', keys: ['ctrl+`'], icon: 'code', menu: 'view', when: hasProject, run: () => { const s = st(); if (s.termOpen && s.bottom !== 'terminal') s.setBottom('terminal'); else { useStore.setState({ bottom: 'terminal' }); s.setTerm(!s.termOpen); } } },
   { id: 'view.problems', title: 'Problems', category: 'View', keys: ['mod+shift+m'], icon: 'ask', menu: 'view', when: hasProject, run: () => { const s = st(); if (s.termOpen && s.bottom === 'problems') s.setTerm(false); else s.setBottom('problems'); } },

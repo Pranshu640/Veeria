@@ -16,6 +16,7 @@ import { ImageView, BinaryView, MarkdownView } from './preview/Preview';
 import { MD_PREFIX, isImage, isMarkdown } from './preview/kinds';
 import { FlowView } from './flow/FlowView';
 import { AgentPanel } from './agent/AgentPanel';
+import { AgentMode } from './agent/AgentMode';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
@@ -43,6 +44,7 @@ export function App() {
   const core = useStore((s) => s.core);
   useEffect(() => { if (core) wireCheckTrust(); }, [core]);
   const onboarded = usePrefs((p) => p.onboarded);
+  const agentMode = usePrefs((p) => p.layout === 'agent');
   const asked = useOnboarding((s) => s.open);
   const onboarding = asked || (core && !onboarded && !hasProject);
 
@@ -53,6 +55,8 @@ export function App() {
         <div className="vx-body"><Onboarding onDone={() => useOnboarding.setState({ open: false })} /></div>
       ) : !hasProject ? (
         <div className="vx-body"><Welcome /></div>
+      ) : agentMode ? (
+        <div className="vx-body"><AgentMode /></div>
       ) : (
       <div className="vx-body">
         <ActivityBar />
