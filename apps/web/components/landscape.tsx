@@ -23,6 +23,13 @@ export function Landscape() {
   const near = useTransform(drift, (v) => v * 13);
   const lift = useTransform(scrollYProgress, [0, 1], [0, 40]);
   useEffect(() => {
+    // Start the intro once every plate can paint, so they slide in together (styles/intro.css).
+    const plates = [...(scene.current?.querySelectorAll("img") ?? [])];
+    Promise.all(plates.map((img) => img.decode().catch(() => {}))).then(
+      () => (document.documentElement.dataset.ready = ""),
+    );
+  }, []);
+  useEffect(() => {
     const el = scene.current;
     if (reduced || !el || !matchMedia("(pointer:fine)").matches) return;
     function track(e: PointerEvent) {
