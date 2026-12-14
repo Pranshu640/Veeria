@@ -92,6 +92,29 @@ export default function Download() {
         </p>
       </section>
 
+      <details className="niche" id="niche">
+        <summary className="secondary">Niche stuff</summary>
+        <section id="arch">
+          <h2>Arch Linux</h2>
+          <p>
+            A pacman package built from the same Linux release. It pulls in
+            WebKitGTK 4.1 and the other libraries it needs. It ships its own{" "}
+            <code>opencode</code> binary, so pacman will offer to replace
+            Arch&rsquo;s <code>opencode</code> package if you have it.
+          </p>
+          <div className="row actions">
+            <a className="primary" href={asset("linux-x86_64.pkg.tar.zst")}>
+              <Icon name="download" />
+              .pkg.tar.zst
+            </a>
+          </div>
+          <pre>
+            <code>sudo pacman -U veeria-0.1.0-linux-x86_64.pkg.tar.zst</code>
+          </pre>
+          <p className="note">64-bit x86, unsigned like the other Linux builds.</p>
+        </section>
+      </details>
+
       <section>
         <h2>After you install</h2>
         <p>

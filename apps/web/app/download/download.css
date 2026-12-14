@@ -21,3 +21,20 @@
 .downloads .actions a:hover {
   text-decoration: none;
 }
+.downloads details.niche,
+.downloads details.niche:last-child {
+  padding: 0;
+  border: 0;
+  margin-top: 32px;
+}
+.downloads details.niche summary {
+  display: inline-flex;
+  font-size: inherit;
+  letter-spacing: inherit;
+}
+.downloads details.niche summary:after {
+  content: none;
+}
+.downloads details.niche[open] summary {
+  margin-bottom: 8px;
+}
