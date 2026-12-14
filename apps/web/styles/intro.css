@@ -56,10 +56,9 @@
   [data-intro] .intro .actions {
     animation: settle 0.9s 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
-  /* Grows from its top edge instead of rising from below: the demo focuses its first question
-     as it loads, and anything pushed below the fold would make the browser scroll to it. */
+  /* Unrolls from its top edge with a clip instead of moving or scaling: transforming the box
+     around the demo's iframe made the browser scroll the page to it as the demo loaded. */
   [data-intro] .hero-app {
-    transform-origin: 50% 0;
     animation: arrive 1.1s 1.55s cubic-bezier(0.16, 0.84, 0.24, 1) both;
   }
   [data-intro] :is(.valley, .underground, footer) {
@@ -109,11 +108,11 @@
 @keyframes arrive {
   from {
     opacity: 0;
-    scale: 0.92;
+    clip-path: inset(-160px -160px 70% -160px);
   }
   to {
     opacity: 1;
-    scale: 1;
+    clip-path: inset(-160px);
   }
 }
 @keyframes fade {
