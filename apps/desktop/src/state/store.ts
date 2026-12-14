@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
+  CheckResult, ClarifyQuestion, CoachFeedback, CoachHint, CoachLive, CoachTask, GraphDelta, Hunk, LumiMood, Plan, ServerEvent, Step, ThreadMode, ThreadStatus, ToolActivity, UsageInfo,
   ModelInfo, AgentCli, ProviderKey, ProjectOpened, ProjectSettings, QuestionSet, AnswerFeedback,
   ThreadFeed, ThreadSummary, Walkthrough, CommandRun, EditorContext,
 } from '@veeria/contracts';
@@ -29,13 +29,21 @@ export const SETTINGS_TAB = 'veeria://settings';
 /** Tabs that are views, not files on disk. */
 export const isViewTab = (t: string) => t.includes('://');
 
+/** One hint's place on the help ladder: 0 none yet, 1 nudge, 2 idea, 3 pseudocode, 4 the code. */
+export interface CoachRung { level: number; texts: string[]; loading?: boolean }
+
 export interface CoachState {
   stepId: string;
   hints: CoachHint[];
   file: string;
+  task: CoachTask;
+  /** The hint the person last asked about. */
   index: number;
-  wrong: number;
-  revealed: boolean;
+  ladder: Record<string, CoachRung>;
+  /** Quick checks of the text as it is now. */
+  live?: CoachLive;
+  /** A check is running. */
+  checking?: boolean;
   feedback?: CoachFeedback;
   /** The last version sent for checking, kept so an ungraded check can be retried. */
   text?: string;
@@ -224,9 +232,9 @@ export interface State {
   rejectWithDependents(hunkIds: string[], reason?: string): void;
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
-  coachAdvance(ok: boolean): void;
-  coachReveal(): void;
-  coachSubmit(text: string, applyUngraded?: boolean): void;
+  coachHelp(hintId: string): void;
+  coachLive(text: string): void;
+  coachSubmit(text: string, opts?: { applyUngraded?: boolean; finishRest?: boolean }): void;
   coachHandoff(): void;
   confirmSymbol(stepId: string, symbol: string): void;
 }
@@ -1055,22 +1063,43 @@ export const useStore = create<State>((set, get) => ({
   applyStep(stepId) {
     void safeCall('step_apply', { stepId });
   },
-  coachAdvance(ok) {
+  coachHelp(hintId) {
     const c = get().coach;
     if (!c) return;
-    if (!ok) return set({ coach: { ...c, wrong: c.wrong + 1 } });
-    set({ coach: { ...c, index: c.index + 1, wrong: 0, revealed: false } });
+    const r = c.ladder[hintId] ?? { level: 0, texts: [] };
+    if (r.loading || r.level >= 4) return;
+    const index = Math.max(0, c.hints.findIndex((h) => h.id === hintId));
+    const level = r.level + 1;
+    if (level === 4) return set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, level } } } });
+    set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, loading: true } } } });
+    void call('coach_hint_ask', { stepId: c.stepId, hintId, level })
+      .then((t) => ({ level, text: String(t) }))
+      .catch((err: unknown) => ({ level: r.level, text: `veeria could not write that hint just now (${String(err)}).` }))
+      .then(({ level: lv, text }) => {
+        const cur = get().coach;
+        if (!cur || cur.stepId !== c.stepId) return;
+        const now = cur.ladder[hintId] ?? { level: 0, texts: [] };
+        set({ coach: { ...cur, ladder: { ...cur.ladder, [hintId]: { level: lv, texts: lv > now.level ? [...now.texts, text] : now.texts, loading: false } } } });
+      });
   },
-  coachReveal() {
-    const c = get().coach;
-    if (!c || c.revealed) return;
-    set({ coach: { ...c, revealed: true } });
-  },
-  coachSubmit(text, applyUngraded) {
+  coachLive(text) {
     const c = get().coach;
     if (!c) return;
-    set({ coach: { ...c, index: c.hints.length, text, feedback: undefined } });
-    void safeCall('coach_submit', { stepId: c.stepId, text, applyUngraded: applyUngraded ?? null });
+    void call('coach_check', { stepId: c.stepId, text })
+      .then((live) => {
+        const cur = get().coach;
+        if (cur && cur.stepId === c.stepId) set({ coach: { ...cur, live: live as CoachLive } });
+      })
+      .catch(() => undefined);
+  },
+  coachSubmit(text, opts) {
+    const c = get().coach;
+    if (!c || c.checking) return;
+    set({ coach: { ...c, text, checking: true, feedback: undefined } });
+    void safeCall('coach_submit', { stepId: c.stepId, text, applyUngraded: opts?.applyUngraded ?? null, finishRest: opts?.finishRest ?? null }).then(() => {
+      const cur = get().coach;
+      if (cur && cur.stepId === c.stepId && cur.checking) set({ coach: { ...cur, checking: false } });
+    });
   },
   coachHandoff() {
     const c = get().coach;
@@ -1237,7 +1266,7 @@ function reduce(ev: ServerEvent) {
         stepBefore: { ...s.stepBefore, [ev.stepId]: ev.before },
         // A replayed thread must not put old text over the file as it is now.
         ...(replaying ? {} : { files: { ...s.files, [ev.file]: ev.before }, saved: { ...s.saved, [ev.file]: ev.before } }),
-        coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, index: 0, wrong: 0, revealed: false },
+        coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, task: ev.task, index: 0, ladder: {} },
         feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
         tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),
       });
@@ -1245,7 +1274,10 @@ function reduce(ev: ServerEvent) {
       break;
     }
     case 'coach.feedback':
-      if (s.coach?.stepId === ev.feedback.stepId) set({ coach: { ...s.coach, feedback: ev.feedback } });
+      if (s.coach?.stepId === ev.feedback.stepId) set({ coach: { ...s.coach, feedback: ev.feedback, checking: false } });
+      break;
+    case 'coach.cases':
+      if (s.coach?.stepId === ev.stepId) set({ coach: { ...s.coach, task: { ...s.coach.task, cases: ev.cases } } });
       break;
     case 'hunk.answered':
       set({ asks: { ...s.asks, [ev.hunkId]: { question: ev.question, answer: ev.answer, done: true } } });

@@ -234,6 +234,17 @@ export const COACH: Record<string, CoachHint[]> = {
   ],
 };
 
+/** Coach behaviour checks per step (written from the goal, not from the code). */
+export const COACH_CASES: Record<string, string[]> = {
+  s4: ['POST /login is routed to the login handler.', 'The login handler is imported where the router uses it.'],
+};
+
+/** The hint ladder for the demo: nudge, idea, pseudocode. */
+export const COACH_LADDER: Record<string, string[]> = {
+  c1: ['Look at how /register is wired two lines up.', 'Express routers take a path and a handler; a login route is the same call with a different path and handler.', 'on the auth router:\n  when POST /login arrives -> call the login handler'],
+  c2: ['The route needs a name that this file does not know yet.', 'Bring the login handler in from the auth controller, the same place postRegister comes from.', 'import the login handler (and keep postRegister) from the auth controller'],
+};
+
 export const PLAN_GRAPH: GraphDelta = {
   scope: 'plan',
   rootId: 'LoginPage',

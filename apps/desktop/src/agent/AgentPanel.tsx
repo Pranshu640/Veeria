@@ -523,31 +523,23 @@ function StepCard({ stepId }: { stepId: string }) {
       <div>{step.intent}</div>
       {step.mode === 'coach' ? (
         <div className="vx-units">
-          {coach?.hints.map((h, i) => (
-            <div key={h.id} className={`vx-unit ${i === coach.index ? 'on' : ''}`}>
-              <Icon name={i < coach.index ? 'check' : i === coach.index ? 'edit' : 'ring'} size={13} color={i < coach.index ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
-              <span className="mono" style={{ flex: "none" }}>line {h.line}</span>
-              <span className="muted vx-ellipsis">{h.text}</span>
+          {(coach?.live?.required ?? coach?.task.required.map((name) => ({ name, done: false })) ?? []).map((r) => (
+            <div key={r.name} className="vx-unit auto">
+              <Icon name={r.done ? 'check' : 'ring'} size={13} color={r.done ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
+              <span className="mono vx-ellipsis">{r.name}</span>
             </div>
           ))}
-          {coach?.feedback ? (
-            <>
-              {coach.feedback.notes.map((n, i) => (
-                <div key={i} className="vx-unit auto">
-                  <Icon name={coach.feedback!.passed ? 'check' : n.severity === 'warning' ? 'ring' : 'x'} size={13} color={coach.feedback!.passed ? 'var(--added)' : n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
-                  <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
-                </div>
-              ))}
-              {!coach.feedback.passed && !coach.feedback.behaviorChecked && !coach.feedback.stale && coach.text != null
-                && !coach.feedback.notes.some((n) => n.severity === 'error') && (
-                <div style={{ display: 'flex', gap: 6, marginTop: 6 }} data-testid="coach-ungraded">
-                  <button className="btn sm" onClick={() => useStore.getState().coachSubmit(coach.text!)}>Check again</button>
-                  <button className="btn sm ghost" onClick={() => useStore.getState().coachSubmit(coach.text!, true)}>Apply without a check</button>
-                </div>
-              )}
-            </>
+          {coach?.checking ? (
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>veeria is checking your version…</p>
+          ) : coach?.feedback ? (
+            coach.feedback.notes.filter((n) => n.severity !== 'info').slice(0, 4).map((n, i) => (
+              <div key={i} className="vx-unit auto">
+                <Icon name={n.severity === 'warning' ? 'ring' : 'x'} size={13} color={n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
+                <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
+              </div>
+            ))
           ) : (
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one. Type on the highlighted line and press Enter; veeria checks it.</p>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one, your way. The card at the top of {step.file} has the goal and help; press ⌘↵ to check.</p>
           )}
         </div>
       ) : (

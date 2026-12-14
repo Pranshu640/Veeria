@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CoachHint } from '@veeria/contracts';
 import { monaco, modelFor } from './monaco';
 import { useStore, stepHunks, reviewUnits } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -232,116 +233,96 @@ function TourLayer({ editor }: { editor: Editor }) {
   return <>{useZones(editor, zones, zones[0].id + start)}</>;
 }
 
-/* ---------- Coach: you type, veeria hints and checks ---------- */
-
-const norm = (s: string) => s.replace(/\s+/g, '');
+/* ---------- Coach: you write the step your way, veeria checks as you go ---------- */
 
 function CoachLayer({ editor }: { editor: Editor }) {
   const coach = useStore((s) => s.coach)!;
-  const hint = coach.hints[coach.index];
-  const [checked, setChecked] = useState<number[]>([]);
   const deco = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
-  const showGhost = coach.wrong > 0 || coach.revealed;
 
-  // Give the person a line to type on: edit in place when the line is the one to change, else a fresh line.
+  // Mark where each hint goes. Decorations move with the text, so the marks stay put while the person types.
   useEffect(() => {
-    if (!hint) return;
     const m = editor.getModel()!;
-    const ghost0 = norm(hint.ghost.split('\n')[0]);
-    if (hint.line > m.getLineCount()) {
-      const last = m.getLineCount();
-      editor.executeEdits('coach', [{ range: new monaco.Range(last, m.getLineMaxColumn(last), last, m.getLineMaxColumn(last)), text: '\n' }]);
-    } else {
-      const cur = norm(m.getLineContent(hint.line));
-      if (cur !== '' && cur.slice(0, 8) !== ghost0.slice(0, 8)) {
-        editor.executeEdits('coach', [{ range: new monaco.Range(hint.line, 1, hint.line, 1), text: '\n' }]);
-      }
+    deco.current?.clear();
+    deco.current = editor.createDecorationsCollection(
+      coach.hints
+        .filter((h) => h.line <= m.getLineCount() + 1)
+        .map((h) => {
+          const ln = Math.min(h.line, m.getLineCount());
+          return {
+            range: new monaco.Range(ln, 1, ln, 1),
+            options: {
+              isWholeLine: true,
+              stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+              glyphMarginClassName: 'vx-glyph-lumi',
+              linesDecorationsClassName: 'vx-gutter-lamp',
+              glyphMarginHoverMessage: { value: `**${h.text}**\n\n${h.reason}` },
+            },
+          };
+        }),
+    );
+    const first = coach.hints[0];
+    if (first) {
+      editor.revealLineInCenterIfOutsideViewport(Math.min(first.line, m.getLineCount()));
+      editor.setPosition({ lineNumber: Math.min(first.line, m.getLineCount()), column: 1 });
     }
     editor.focus();
-    editor.setPosition({ lineNumber: hint.line, column: m.getLineMaxColumn(hint.line) });
-    editor.revealLineInCenterIfOutsideViewport(hint.line);
-  }, [editor, hint?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => deco.current?.clear();
+  }, [editor, coach.stepId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [, force] = useState(0);
+  // Quick checks while typing (syntax and the names the plan needs), shortly after the person pauses.
   useEffect(() => {
     const m = editor.getModel();
     if (!m) return;
-    const sub = m.onDidChangeContent(() => force((n) => n + 1));
-    return () => sub.dispose();
-  }, [editor]);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const run = () => useStore.getState().coachLive(m.getValue());
+    run();
+    const sub = m.onDidChangeContent(() => {
+      clearTimeout(t);
+      t = setTimeout(run, 600);
+    });
+    return () => { clearTimeout(t); sub.dispose(); };
+  }, [editor, coach.stepId]);
 
-  // The hinted line gets the lamp wash and the cat in the gutter; the code itself appears as a ghost
-  // only after a wrong try or when asked for (Tab).
+  // Syntax errors and the last check's notes as squiggles in the file.
   useEffect(() => {
-    deco.current ??= editor.createDecorationsCollection();
-    const m = editor.getModel()!;
-    const ds: monaco.editor.IModelDeltaDecoration[] = checked.map((ln) => ({
-      range: new monaco.Range(ln, 1, ln, 1),
-      options: { isWholeLine: true, glyphMarginClassName: 'vx-glyph-ok', className: 'vx-line-ok', linesDecorationsClassName: 'vx-gutter-ok' },
-    }));
-    if (hint && hint.line <= m.getLineCount()) {
-      const content = m.getLineContent(hint.line);
-      const ghost = hint.ghost.split('\n')[0];
-      ds.push({
-        range: new monaco.Range(hint.line, 1, hint.line, m.getLineMaxColumn(hint.line)),
-        options: {
-          isWholeLine: true,
-          className: coach.wrong > 0 ? 'vx-line-wrong' : 'vx-line-lamp',
-          linesDecorationsClassName: coach.wrong > 0 ? 'vx-gutter-wrong' : 'vx-gutter-lamp',
-          glyphMarginClassName: 'vx-glyph-lumi',
-          after: showGhost && norm(content) !== norm(ghost) ? { content: (content.trim() === '' ? '' : '    ') + ghost, inlineClassName: 'vx-ghost' } : undefined,
-        },
-      });
-    }
-    deco.current.set(ds);
-  });
-  useEffect(() => () => deco.current?.clear(), []);
+    const m = editor.getModel();
+    if (!m) return;
+    const sev = (s: string) => (s === 'error' ? monaco.MarkerSeverity.Error : s === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info);
+    const notes = [...(coach.live?.notes ?? []), ...(coach.feedback?.notes.filter((n) => n.line > 1) ?? [])];
+    monaco.editor.setModelMarkers(
+      m,
+      'veeria-coach',
+      notes
+        .filter((n) => n.line <= m.getLineCount())
+        .map((n) => ({ severity: sev(n.severity), message: n.text, startLineNumber: n.line, startColumn: 1, endLineNumber: n.line, endColumn: m.getLineMaxColumn(n.line), source: 'veeria' })),
+    );
+  }, [editor, coach.live, coach.feedback]);
+  useEffect(() => () => { const m = editor.getModel(); if (m) monaco.editor.setModelMarkers(m, 'veeria-coach', []); }, [editor]);
 
-  // Enter checks what was typed against the hint; Tab shows (then fills in) the code.
+  const check = (opts?: { applyUngraded?: boolean; finishRest?: boolean }) => useStore.getState().coachSubmit(editor.getModel()!.getValue(), opts);
+
+  // ⌘↵ checks the step.
   useEffect(() => {
     const sub = editor.onKeyDown((e) => {
-      const st = useStore.getState();
-      const c = st.coach;
-      const h = c?.hints[c.index];
-      const pos = editor.getPosition();
-      if (!c || !h || !pos) return;
-      const lines = h.ghost.split('\n');
-      const lastLine = h.line + lines.length - 1;
-      if (pos.lineNumber < h.line || pos.lineNumber > lastLine) return;
-      const m = editor.getModel()!;
-      if (e.keyCode === monaco.KeyCode.Tab) {
-        e.preventDefault();
-        if (!(c.revealed || c.wrong > 0)) return st.coachReveal();
-        const indent = m.getLineContent(h.line).match(/^\s*/)?.[0] ?? '';
-        editor.executeEdits('coach', [{ range: new monaco.Range(h.line, 1, h.line, m.getLineMaxColumn(h.line)), text: indent + lines[0] }]);
-        return;
-      }
-      if (e.keyCode !== monaco.KeyCode.Enter) return;
-      const typed: string[] = [];
-      for (let i = h.line; i <= Math.min(pos.lineNumber, m.getLineCount()); i++) typed.push(m.getLineContent(i));
-      // Multi-line hints: let Enter make a new line while the typed text is still a prefix of the hint.
-      if (pos.lineNumber < lastLine && norm(h.ghost).startsWith(norm(typed.join('')))) return;
+      if (e.keyCode !== monaco.KeyCode.Enter || !(e.metaKey || e.ctrlKey)) return;
       e.preventDefault();
       e.stopPropagation();
-      const ok = norm(typed.join('')) === norm(h.ghost);
-      if (ok) setChecked((x) => [...x, ...lines.map((_, i) => h.line + i)]);
-      st.coachAdvance(ok);
+      check();
     });
     return () => sub.dispose();
-  }, [editor]);
+  }, [editor]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // All hints written: hand the file to the core, which checks it and applies the step.
-  const submitted = useRef(false);
-  useEffect(() => {
-    if (coach.index >= coach.hints.length && coach.hints.length && !submitted.current) {
-      submitted.current = true;
-      const t = setTimeout(() => useStore.getState().coachSubmit(editor.getModel()!.getValue()), 500);
-      return () => clearTimeout(t);
-    }
-  }, [coach.index, coach.hints.length, editor]);
+  // "The code" rung: put the hint's code at its line, keeping the line's indent.
+  const insert = (h: CoachHint) => {
+    const m = editor.getModel()!;
+    const ln = Math.min(h.line, m.getLineCount());
+    const indent = m.getLineContent(ln).match(/^\s*/)?.[0] ?? '';
+    const text = h.ghost.split('\n').map((l, i) => (i === 0 ? indent + l.trimStart() : l)).join('\n') + '\n';
+    editor.executeEdits('coach', [{ range: new monaco.Range(ln, 1, ln, 1), text }]);
+    editor.setPosition({ lineNumber: ln, column: 1 });
+    editor.focus();
+  };
 
-  const zones: ZoneSpec[] = hint
-    ? [{ id: `coach-${hint.id}`, afterLine: hint.line + hint.ghost.split('\n').length - 1, className: 'vx-zone-card', node: <CoachNote hint={hint} wrong={coach.wrong} revealed={coach.revealed} index={coach.index} total={coach.hints.length} /> }]
-    : [];
-  return <>{useZones(editor, zones, zones.map((z) => z.id + z.afterLine).join())}</>;
+  const zones: ZoneSpec[] = [{ id: `coach-${coach.stepId}`, afterLine: 0, className: 'vx-zone-card', node: <CoachNote coach={coach} onCheck={check} onInsert={insert} /> }];
+  return <>{useZones(editor, zones, zones[0].id)}</>;
 }

@@ -2,7 +2,7 @@ import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, W
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
-import { COACH, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
+import { COACH, COACH_CASES, COACH_LADDER, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
 import { DEMO_SETTINGS } from './models';
 
 // Scripted stand-in for the veeria core, so the UI can be built and shown before the engine lands.
@@ -150,7 +150,11 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     hs.forEach((h) => hunks.set(h.id, h));
     setStep(s, { status: 'reviewing' });
     // Like the core: a coach-mode step arrives as hints only; a review step as a proposal.
-    if (s.mode === 'coach') emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [] });
+    if (s.mode === 'coach') {
+      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [], task: { intent: s.intent, why: s.why, required: [], cases: [] } });
+      // Like the core: the behaviour checks arrive a moment later.
+      setTimeout(() => emit({ type: 'coach.cases', stepId: s.id, cases: COACH_CASES[s.id] ?? [] }), 700);
+    }
     else emit({ type: 'step.proposed', step: { ...s }, hunks: hs, before, graph: PLAN_GRAPH });
     status('awaiting-you', 'look', 'your turn');
   }
@@ -594,19 +598,57 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         await applied(s, compose(befores.get(s.id) ?? '', hs).text);
         return;
       }
+      case 'coach_check': {
+        const { stepId, text } = args as ClientCalls['coach_check'];
+        return { stepId, notes: unbalanced(text), required: [] };
+      }
+      case 'coach_hint_ask': {
+        const { hintId, level } = args as ClientCalls['coach_hint_ask'];
+        return COACH_LADDER[hintId]?.[level - 1] ?? 'Look at the line above it: the same shape fits here.';
+      }
       case 'coach_submit': {
-        const { stepId, text } = args as ClientCalls['coach_submit'];
+        const { stepId, text, finishRest } = args as ClientCalls['coach_submit'];
         const s = plan.steps.find((x) => x.id === stepId);
         if (!s) return;
         status('working', 'awake', 'checking your code');
-        await tool(`Checking your lines in ${s.file}`, 600);
-        emit({ type: 'coach.feedback', feedback: { stepId, passed: true, notes: [{ line: 7, text: 'Matches the /register pattern. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' }], behaviorChecked: true, stale: false } });
-        await applied(s, text);
+        await tool(`Checking your version of ${s.file}`, 600);
+        // The demo judges behaviour loosely, like the core: any name, quotes or order are fine.
+        const route = /\.post\(\s*['"`]\/login['"`]\s*,\s*\w+/.test(text);
+        const imported = /import[^;]*\bpostLogin\b[^;]*from/.test(text);
+        const cases = (COACH_CASES[s.id] ?? []).map((c, i) => ({ case: c, passed: i === 0 ? route : imported, note: i === 0 ? (route ? '' : 'no POST /login route yet') : (imported ? '' : 'postLogin is not imported') }));
+        const syntax = unbalanced(text);
+        const passed = route && imported && syntax.length === 0;
+        const notes = passed
+          ? [{ line: 1, text: 'Does what the step needs. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' as const }]
+          : [...syntax, { line: 1, text: 'Not quite yet: see the checks above.', severity: 'error' as const }];
+        const handedRest = !passed && !!finishRest;
+        emit({ type: 'coach.feedback', feedback: { stepId, passed: passed || handedRest, notes, behaviorChecked: true, stale: false, cases, handedRest } });
+        if (passed) await applied(s, text);
+        else if (handedRest) {
+          // veeria finishes the rest: the demo just uses its own version.
+          const hs = [...hunks.values()].filter((h) => h.stepId === s.id);
+          await applied(s, compose(befores.get(s.id) ?? '', hs).text);
+        } else status('awaiting-you', 'look', 'your turn');
         return;
       }
       default:
         return;
     }
+  }
+
+  /** Rough syntax check for the demo: unbalanced brackets. */
+  function unbalanced(text: string) {
+    const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+    const stack: { c: string; line: number }[] = [];
+    let line = 1;
+    for (const ch of text) {
+      if (ch === '\n') line++;
+      else if ('([{'.includes(ch)) stack.push({ c: ch, line });
+      else if (ch in pairs) {
+        if (stack.pop()?.c !== pairs[ch]) return [{ line, text: 'Syntax error here.', severity: 'error' as const }];
+      }
+    }
+    return stack.length ? [{ line: stack[stack.length - 1].line, text: 'Syntax error here.', severity: 'error' as const }] : [];
   }
 
   // Dev hook for UI tests: ask the questions without walking the whole plan.
