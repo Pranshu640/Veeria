@@ -4,8 +4,14 @@
 
 <h1 align="center">veeria</h1>
 
-<p align="center"><b>A second pair of eyes for your code.</b><br>
-A desktop IDE for building with AI agents that keeps you knowing every change, without slowing you down.</p>
+<p align="center"><b>Know what your agent changed, without reading every diff.</b><br>
+A desktop IDE for building with AI agents. Routine edits go through on their own, risky ones stop at the exact lines, and you stay the owner of your code.</p>
+
+<p align="center">
+  <a href="https://veeria.tech/download"><b>Download</b></a> ·
+  <a href="https://github.com/Pranshu640/Veeria/releases/tag/v0.1.0-prelaunch">Release notes</a> ·
+  <a href="https://veeria.tech">Website</a>
+</p>
 
 <p align="center">
   <img src="docs/images/review.png" alt="veeria reviewing a risky change hunk by hunk, inside the editor" width="900">
@@ -18,6 +24,32 @@ AI agents write code fast. The catch is that you stop knowing your own codebase:
 veeria finds the balance between shipping code blind and reading every line yourself. The agent still does the work. veeria decides how closely you need to look at each change, shows it to you where it lives in the code, and checks that you followed along before it moves on.
 
 It is built for professional developers who use agents every day and want to stay the owner of what ships.
+
+## Download
+
+veeria is in pre-launch. Grab the latest build from [veeria.tech/download](https://veeria.tech/download) or the [v0.1.0-prelaunch release](https://github.com/Pranshu640/Veeria/releases/tag/v0.1.0-prelaunch).
+
+| Platform | File | Signing |
+| --- | --- | --- |
+| macOS, Apple Silicon, macOS 11+ | `veeria-0.1.0-macos-arm64.dmg` | Signed and notarized by Apple |
+| Windows 10/11, 64-bit | `veeria-0.1.0-windows-x64-setup.exe` or `.msi` | Not signed yet (SmartScreen: More info, then Run anyway) |
+| Linux x86_64 | `.AppImage`, `.deb`, `.rpm` | Not signed |
+| Arch Linux | `veeria-0.1.0-linux-x86_64.pkg.tar.zst` | Not signed |
+
+It runs on free models out of the box, so you need no account and no API key to try it. Expect rough edges and try it on a project you don't mind experimenting with.
+
+## Two ways to work
+
+**Agent mode** is chat first, for when you hand the work to the agent. Threads sit on the left, the conversation gets a roomy reading column in the middle, and a briefing panel on the right keeps you on top of what the agent is doing:
+
+- **Map**: a live map of the functions the agent touched and how they call each other.
+- **Changes**: every change with the reason it was made.
+- **Code**: the code behind anything you click.
+- **Report**: an end-of-task report that opens with one plain sentence ("Done, and the checks pass.") before the details.
+
+Routine changes go through on their own, and only the risky ones stop you. Switch modes from the title bar or with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd>.
+
+**Editor mode** is a full IDE with the agent beside it, for when you want to be in the code. Every pane in both modes resizes with the mouse, remembers its size, and resets on double-click.
 
 ## How it works
 
@@ -51,7 +83,7 @@ It is built for professional developers who use agents every day and want to sta
 
 **Coach mode**
 
-When you want to write a piece yourself, switch to Coach. The agent plans and hints, you type the code, and veeria checks it line by line.
+When you want to learn by writing a piece yourself, switch to Coach. The agent plans the work and you take it one step at a time: you type the code, veeria checks your attempt, and you can ask for a hint whenever you are stuck.
 
 <p align="center">
   <img src="docs/images/coach.png" alt="Coach mode: you type the line, veeria checks it and offers a hint" width="900">
@@ -79,7 +111,7 @@ veeria has a calm, paper-like light theme and a neutral dark theme. A small pixe
 
 ## Status
 
-veeria is in early development. The core loop works end to end: plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support; other languages open and edit fine with basic support. macOS is the main target, with Linux working for development. There is no packaged release yet.
+veeria is in early development. The core loop works end to end: agent mode, plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support; other languages open and edit fine with basic support. Pre-launch builds are out for macOS (signed and notarized), Windows and Linux. See [Download](#download).
 
 ## Run it from source
 
