@@ -81,3 +81,10 @@
 .vx-brief-actions { display: flex; gap: 8px; padding-top: 4px; }
 
 @media (max-width: 1180px) { .vx-rail { display: none; } .vx-brief { width: 400px; } }
+.vx-rail-note.err { color: var(--removed); }
+.vx-rail-toggle { display: none; }
+@media (max-width: 1180px) {
+  .vx-agent-mode { position: relative; }
+  .vx-rail-toggle { display: inline-flex; }
+  .vx-rail.open { display: flex; position: absolute; z-index: 30; top: 0; bottom: 0; left: 0; box-shadow: var(--shadow-2); }
+}

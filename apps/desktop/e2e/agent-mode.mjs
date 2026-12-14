@@ -20,6 +20,14 @@ await step('the title bar switches to agent mode', async () => {
   await page.locator('.vx-agent.center').waitFor({ timeout: 3000 });
   return (await page.locator('.vx-rail').count()) === 1 && (await page.locator('.vx-brief').count()) === 1;
 });
+await step('the editor and its terminals stay mounted, hidden', async () => (await page.locator('.vx-main').count()) === 1 && !(await page.locator('.vx-main').isVisible()));
+await step('arrow keys move between briefing tabs', async () => {
+  await page.getByRole('tab', { name: 'Map' }).focus();
+  await page.keyboard.press('ArrowRight');
+  const ok = (await page.getByRole('tab', { name: /Changes/ }).getAttribute('aria-selected')) === 'true';
+  await page.getByRole('tab', { name: 'Map' }).click();
+  return ok;
+});
 await step('the model picker lives in the message box and opens above it', async () => {
   const chip = page.locator('.vx-composer .vx-model-chip');
   const at = await chip.boundingBox();

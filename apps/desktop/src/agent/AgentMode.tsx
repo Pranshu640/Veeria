@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Hunk, ThreadSummary } from '@veeria/contracts';
+import type { CheckResult, Hunk, ThreadSummary } from '@veeria/contracts';
 import { useStore, stepHunks, FLOW_TAB } from '../state/store';
 import { usePrefs } from '../state/prefs';
 import { call } from '../core/bridge';
@@ -35,6 +35,8 @@ function ThreadRail() {
   const title = useStore((s) => s.thread.title);
   const loading = useStore((s) => s.loadingThread);
   const [list, setList] = useState<ThreadSummary[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const railOpen = useBrief((b) => b.railOpen);
 
   useEffect(() => {
     if (!project) return;
@@ -47,15 +49,19 @@ function ThreadRail() {
 
   const nameOf = (t: ThreadSummary) => (t.id === threadId && t.title === 'New thread' ? title : t.title === 'New thread' ? 'Untitled thread' : t.title);
   const rows = list.filter((t) => t.id === threadId || (t.messageCount > 0 && !(t.title === 'New thread' && t.updatedAt <= t.createdAt)));
-  const open = (id: string) => void useStore.getState().loadThread(id).catch(() => undefined);
+  const open = (id: string) => {
+    setErr(null);
+    useStore.getState().loadThread(id).then(() => useBrief.setState({ railOpen: false })).catch((e) => setErr(String(e)));
+  };
   const line = (t: ThreadSummary) => (t.id === threadId ? (status === 'working' ? 'Working' : status === 'awaiting-you' ? 'Needs you' : 'Open') : t.status === 'awaiting-you' ? 'Needs you' : ago(t.updatedAt));
 
   return (
-    <nav className="vx-rail" aria-label="Threads">
+    <nav className={`vx-rail ${railOpen ? 'open' : ''}`} aria-label="Threads">
       <button className="vx-rail-new" onClick={() => void useStore.getState().newThread()}>
         <Icon name="plus" size={14} /> New task
       </button>
       <div className="vx-rail-list">
+        {err && <p className="vx-rail-note err" role="alert">Couldn't open that thread. {err.replace(/^Error: /, '')} Click it to try again.</p>}
         {rows.length === 0 && <p className="vx-rail-note">Your tasks show up here.</p>}
         {rows.map((t) => {
           const waiting = line(t) === 'Needs you';
@@ -75,6 +81,17 @@ function ThreadRail() {
 
 const TABS: [BriefTab, string][] = [['map', 'Map'], ['changes', 'Changes'], ['code', 'Code'], ['report', 'Report']];
 
+/** Arrow keys, Home and End move between the briefing tabs. */
+function tabKeys(e: React.KeyboardEvent) {
+  const i = TABS.findIndex(([id]) => id === useBrief.getState().tab);
+  const n = TABS.length;
+  const to = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+  if (to < 0) return;
+  e.preventDefault();
+  useBrief.getState().setTab(TABS[to][0]);
+  document.getElementById(`vx-brief-tab-${TABS[to][0]}`)?.focus();
+}
+
 function Briefing() {
   const tab = useBrief((b) => b.tab);
   const plan = useStore((s) => s.plan);
@@ -88,27 +105,28 @@ function Briefing() {
     const id = s.currentStepId;
     if (!id) return null;
     const h = stepHunks(s.hunks, id).find((x) => x.decision === 'pending' && x.tier === 'risky');
-    return h ? `${h.stepId}:${h.symbol}` : null;
+    return h ? h.id : null;
   });
   useEffect(() => {
     if (!waiting) return;
     const st = useStore.getState();
-    const step = st.plan?.steps.find((x) => x.id === st.currentStepId);
-    if (step) useBrief.getState().show(step.file, waiting.split(':').slice(1).join(':'));
+    const h = st.hunks[waiting];
+    const step = h && st.plan?.steps.find((x) => x.id === h.stepId);
+    if (step) useBrief.getState().show(step.file, h.symbol, h.id);
   }, [waiting]);
   useEffect(() => { if (finished) useBrief.getState().setTab('report'); }, [finished]);
   useEffect(() => { if (currentStepId && useBrief.getState().tab === 'report') useBrief.getState().setTab('map'); }, [currentStepId]);
 
   return (
     <aside className="vx-brief" aria-label="Briefing">
-      <div className="vx-brief-tabs" role="tablist" aria-label="Briefing">
+      <div className="vx-brief-tabs" role="tablist" aria-label="Briefing" onKeyDown={tabKeys}>
         {TABS.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => useBrief.getState().setTab(id)}>
+          <button key={id} id={`vx-brief-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls="vx-brief-panel" tabIndex={tab === id ? 0 : -1} className={tab === id ? 'on' : ''} onClick={() => useBrief.getState().setTab(id)}>
             {label}{id === 'changes' && count > 0 && <span className="vx-brief-n">{count}</span>}
           </button>
         ))}
       </div>
-      <div className="vx-brief-body" role="tabpanel">
+      <div className="vx-brief-body" role="tabpanel" id="vx-brief-panel" aria-labelledby={`vx-brief-tab-${tab}`}>
         {tab === 'map' && <MapTab />}
         {tab === 'changes' && <ChangesTab />}
         {tab === 'code' && <CodeTab />}
@@ -152,7 +170,7 @@ function ChangesTab() {
             <p className="vx-brief-why">{st.why}</p>
             {hs.length === 0 && <p className="vx-brief-meta">{st.status === 'planned' ? 'Planned' : st.status}</p>}
             {hs.map((h) => (
-              <button key={h.id} className="vx-brief-change" onClick={() => show(st.file, h.symbol)}>
+              <button key={h.id} className="vx-brief-change" onClick={() => show(st.file, h.symbol, h.id)}>
                 <span className="vx-brief-change-head">
                   {decisionIcon(h)}
                   <span className="mono">{h.symbol}</span>
@@ -178,6 +196,8 @@ function CodeTab() {
   // A file whose step hasn't been written yet has nothing to show.
   const notYet = useStore((s) => !!file && !!s.plan?.steps.some((x) => x.file === file && x.status === 'planned') && !s.tree.includes(file));
   useEffect(() => { if (file && !notYet) useStore.getState().open(file); }, [file, notYet]);
+  // The picked change decides where the editor scrolls, not whichever card was focused before.
+  useEffect(() => { if (brief.hunkId && useStore.getState().hunks[brief.hunkId]) useStore.getState().focusHunk(brief.hunkId); }, [brief.hunkId]);
   if (!file) return <p className="vx-brief-empty">Pick a function on the map or a change in the list to see its code here.</p>;
   const callers = graph && node ? graph.edges.filter((e) => e.to === node.id).map((e) => graph.nodes.find((n) => n.id === e.from)).filter(Boolean) : [];
   const callees = graph && node ? graph.edges.filter((e) => e.from === node.id).map((e) => graph.nodes.find((n) => n.id === e.to)).filter(Boolean) : [];
@@ -216,7 +236,15 @@ function ReportTab() {
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
   const feed = useStore((s) => s.feed);
-  const checks = useMemo(() => feed.flatMap((f) => (f.kind === 'check' ? [f.result] : [])), [feed]);
+  // Only the checks run since the latest plan count toward this one.
+  const checks = useMemo(() => {
+    const out: CheckResult[] = [];
+    for (const f of feed) {
+      if (f.kind === 'plan') out.length = 0;
+      else if (f.kind === 'check') out.push(f.result);
+    }
+    return out;
+  }, [feed]);
   const working = useStore((s) => s.thread.status === 'working');
   const r = useMemo(() => {
     if (!plan) return null;
@@ -225,10 +253,10 @@ function ReportTab() {
     return {
       files: new Set(plan.steps.map((x) => x.file)).size,
       functions: new Set(hs.map((h) => `${h.stepId}:${h.symbol}`)).size,
-      added: kept.reduce((n, h) => n + lines(h.newText), 0),
+      added: kept.reduce((n, h) => n + lines(h.decision === 'edited' ? h.userText ?? h.newText : h.newText), 0),
       removed: kept.reduce((n, h) => n + lines(h.oldText), 0),
-      risky: hs.filter((h) => h.tier === 'risky'),
-      routine: hs.filter((h) => h.tier !== 'risky').length,
+      risky: hs.filter((h) => h.tier === 'risky' && h.decision !== 'pending'),
+      routine: hs.filter((h) => h.tier !== 'risky' && (h.decision === 'accepted' || h.decision === 'edited')).length,
       rejected: hs.filter((h) => h.decision === 'rejected'),
       applied: plan.steps.filter((x) => x.status === 'applied').length,
     };
@@ -252,7 +280,7 @@ function ReportTab() {
         <section className="vx-brief-sec">
           <h3>Worth a second look</h3>
           {r.risky.map((h) => (
-            <button key={h.id} className="vx-brief-change" onClick={() => useBrief.getState().show(plan.steps.find((x) => x.id === h.stepId)?.file ?? '', h.symbol)}>
+            <button key={h.id} className="vx-brief-change" onClick={() => useBrief.getState().show(plan.steps.find((x) => x.id === h.stepId)?.file ?? '', h.symbol, h.id)}>
               <span className="vx-brief-change-head">{decisionIcon(h)}<span className="mono">{h.symbol}</span></span>
               <span className="vx-brief-change-text">{h.tierReason || h.reason}</span>
             </button>

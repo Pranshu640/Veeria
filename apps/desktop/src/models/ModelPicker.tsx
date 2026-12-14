@@ -101,7 +101,7 @@ export function ModelPicker() {
   const at = useStore((s) => s.pickerAt);
   if (!open) return null;
   // Keep a picker opened from the message box inside the window.
-  const style = at ? { top: 'auto', right: 'auto', bottom: at.bottom, left: Math.max(8, Math.min(at.left, window.innerWidth - 648)) } : undefined;
+  const style = at ? { top: 'auto', right: 'auto', bottom: at.bottom, left: Math.max(8, Math.min(at.left, window.innerWidth - 648)), maxHeight: Math.min(640, window.innerHeight - at.bottom - 16) } : undefined;
   return (
     <div className="vx-picker-scrim" onMouseDown={(e) => e.target === e.currentTarget && useStore.getState().setPicker(false)} onKeyDown={(e) => e.key === 'Escape' && useStore.getState().setPicker(false)}>
       <div className={`vx-picker card ${at ? 'from-composer' : ''}`} style={style} role="dialog" aria-label="Choose a model">

@@ -62,10 +62,19 @@ export function TitleBar() {
 export function LayoutSwitch() {
   const layout = usePrefs((p) => p.layout);
   const set = (v: 'agent' | 'editor') => usePrefs.getState().setPref('layout', v);
+  // A radio group: one Tab stop, arrow keys move the choice.
+  const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const group = e.currentTarget;
+    const next = layout === 'agent' ? 'editor' : 'agent';
+    set(next);
+    requestAnimationFrame(() => group.querySelector<HTMLButtonElement>(`[data-layout="${next}"]`)?.focus());
+  };
   return (
-    <div className="vx-seg vx-layout-switch" role="radiogroup" aria-label="Layout">
-      <button role="radio" aria-checked={layout === 'agent'} className={layout === 'agent' ? 'on' : ''} onClick={() => set('agent')}>Agent</button>
-      <button role="radio" aria-checked={layout === 'editor'} className={layout === 'editor' ? 'on' : ''} onClick={() => set('editor')}>Editor</button>
+    <div className="vx-seg vx-layout-switch" role="radiogroup" aria-label="Layout" onKeyDown={keys}>
+      <button role="radio" data-layout="agent" aria-checked={layout === 'agent'} tabIndex={layout === 'agent' ? 0 : -1} className={layout === 'agent' ? 'on' : ''} onClick={() => set('agent')}>Agent</button>
+      <button role="radio" data-layout="editor" aria-checked={layout === 'editor'} tabIndex={layout === 'editor' ? 0 : -1} className={layout === 'editor' ? 'on' : ''} onClick={() => set('editor')}>Editor</button>
     </div>
   );
 }

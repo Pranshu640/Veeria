@@ -55,10 +55,11 @@ export function App() {
         <div className="vx-body"><Onboarding onDone={() => useOnboarding.setState({ open: false })} /></div>
       ) : !hasProject ? (
         <div className="vx-body"><Welcome /></div>
-      ) : agentMode ? (
-        <div className="vx-body"><AgentMode /></div>
       ) : (
-      <div className="vx-body">
+      <>
+      {agentMode && <div className="vx-body"><AgentMode /></div>}
+      {/* The editor stays mounted in agent mode, only hidden, so terminals keep their shells. */}
+      <div className="vx-body" hidden={agentMode} style={agentMode ? { display: 'none' } : undefined}>
         <ActivityBar />
         <SidePanel />
         <main className="vx-main">
@@ -67,8 +68,9 @@ export function App() {
           {/* New project, new shells: terminals start in the project folder. */}
           <TerminalPanel key={rootPath} />
         </main>
-        {agentOpen && <AgentPanel />}
+        {agentOpen && !agentMode && <AgentPanel />}
       </div>
+      </>
       )}
       <StatusBar />
       <CommandPalette />

@@ -15,7 +15,7 @@ import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { ModelChip } from '../models/ModelPicker';
-import { reveal } from './brief';
+import { reveal, useBrief } from './brief';
 
 /** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
 export function AgentPanel({ center }: { center?: boolean } = {}) {
@@ -61,7 +61,9 @@ export function AgentPanel({ center }: { center?: boolean } = {}) {
         <Lumi mood={thread.mood} />
         <span className="vx-ellipsis" style={{ flex: 1, fontWeight: 500 }}>{thread.title}</span>
         <span className="px" style={{ fontSize: 12, color: thread.mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>{thread.line}</span>
-        {!center && <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>}
+        {center
+          ? <button className="btn ghost icon xs vx-rail-toggle" title="Threads" aria-label="Threads" onClick={() => useBrief.setState((b) => ({ railOpen: !b.railOpen }))}><Icon name="history" size={13} /></button>
+          : <button className="btn ghost icon xs" title="Thread history" aria-label="Thread history" onClick={() => useStore.getState().setPanel('history')}><Icon name="history" size={13} /></button>}
         <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
       <AgentDown />
