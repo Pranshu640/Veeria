@@ -6420,9 +6420,41 @@ pub fn extract_json(s: &str) -> Option<Value> {
     serde_json::from_str(&s[start..=end]).ok()
 }
 
+/// At most `max` bytes of `s`, cut on a char boundary, with a marker when cut.
+fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… (cut)", &s[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coach_names_match_however_the_person_qualifies_them() {
+        let fs = graph::parse(
+            "a.ts",
+            "export async function postLogin(req: any, res: any) { return 1; }\nclass Auth { check() { return 2; } }\n",
+        )
+        .unwrap();
+        assert!(Engine::coach_has(&fs, "postLogin"));
+        assert!(Engine::coach_has(&fs, "authController.postLogin"));
+        assert!(Engine::coach_has(&fs, "Auth.check"));
+        assert!(!Engine::coach_has(&fs, "postLogout"));
+    }
+
+    #[test]
+    fn clip_cuts_on_a_char_boundary() {
+        assert_eq!(clip("abc", 10), "abc");
+        let c = clip("ééé", 3);
+        assert!(c.starts_with('é') && c.ends_with("(cut)"));
+    }
 
     #[test]
     fn ask_chain_follows_the_active_service() {
@@ -7115,16 +7147,4 @@ mod tests {
         );
         assert_eq!(privacy_of("anthropic/claude", false), Privacy::Retained);
     }
-}
-
-/// At most `max` bytes of `s`, cut on a char boundary, with a marker when cut.
-fn clip(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n… (cut)", &s[..end])
 }

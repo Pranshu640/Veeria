@@ -1412,6 +1412,26 @@ mod tests {
     }
 
     #[test]
+    fn follow_step_goes_right_after_and_can_switch_mode() {
+        let (_d, mut g) = setup(&[("src/auth.ts", "")]);
+        let plan = plan2(&mut g);
+        let fin = g
+            .add_follow_step(
+                &plan.steps[0].id,
+                "Finish step 1".into(),
+                "asked".into(),
+                Some(ThreadMode::Coach),
+            )
+            .unwrap();
+        let p = g.plan(&plan.id).unwrap();
+        assert_eq!(p.steps.len(), 3);
+        assert_eq!(p.steps[1].id, fin.id);
+        assert_eq!(fin.order, 2);
+        assert_eq!(fin.mode, ThreadMode::Coach);
+        assert_eq!(fin.file, "src/auth.ts");
+    }
+
+    #[test]
     fn path_in_review_covers_files_and_their_folders() {
         let (_d, mut g) = setup(&[("src/auth.ts", "export function login() {}\n")]);
         let plan = plan2(&mut g);
