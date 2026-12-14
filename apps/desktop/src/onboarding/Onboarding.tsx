@@ -80,7 +80,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 {(['brief', 'detailed'] as const).map((d) => <button key={d} className={prefs.explanationDepth === d ? 'on' : ''} onClick={() => prefs.setPref('explanationDepth', d)}>{d === 'brief' ? 'Brief' : 'Detailed'}</button>)}
               </div>
             </div>
-            <p className="muted vx-onb-note">You can change this per project in Settings. Risky code is always shown hunk by hunk.</p>
+            <p className="muted vx-onb-note">You can change this per project in Settings.</p>
           </>
         )}
 

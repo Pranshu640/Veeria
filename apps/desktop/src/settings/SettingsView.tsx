@@ -113,7 +113,7 @@ export function SettingsView() {
                   </Row>
                 </Section>
 
-                <Section title="Review" note="How much of each change you look at. Risky code is always shown hunk by hunk.">
+                <Section title="Review" note="How much of each change you look at">
                   <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript and Python that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
                     <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
                   </Row>

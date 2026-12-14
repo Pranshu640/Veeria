@@ -56,11 +56,10 @@ export function CommandCard({ run, out }: { run: CommandRun; out: string }) {
 
       {run.status === 'pending' && !declining && (
         <div className="vx-block-actions">
-          <button className="btn primary sm" onClick={() => st().answerCommand(run.id, true)}>
+          <button className="btn primary sm" title="Runs once, exactly as shown. Typing a message declines it." onClick={() => st().answerCommand(run.id, true)}>
             <Icon name="play" size={12} /> Run it
           </button>
           <button className="btn ghost sm" onClick={() => setDeclining(true)}>Decline…</button>
-          <span className="muted vx-cmd-hint">Runs once, exactly as shown. Typing a message declines it.</span>
         </div>
       )}
       {run.status === 'pending' && declining && (
