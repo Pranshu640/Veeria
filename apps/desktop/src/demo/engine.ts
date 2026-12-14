@@ -1,4 +1,4 @@
-import type { ClientCalls, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
+import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
@@ -151,7 +151,8 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     setStep(s, { status: 'reviewing' });
     // Like the core: a coach-mode step arrives as hints only; a review step as a proposal.
     if (s.mode === 'coach') {
-      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: COACH[s.id] ?? [], task: { intent: s.intent, why: s.why, required: [], cases: [] } });
+      const sc = scaffold(before, COACH[s.id] ?? []);
+      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: sc.hints, task: { intent: s.intent, why: s.why, required: [], cases: [] }, scaffold: sc.text });
       // Like the core: the behaviour checks arrive a moment later.
       setTimeout(() => emit({ type: 'coach.cases', stepId: s.id, cases: COACH_CASES[s.id] ?? [] }), 700);
     }
@@ -607,7 +608,9 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         return COACH_LADDER[hintId]?.[level - 1] ?? 'Look at the line above it: the same shape fits here.';
       }
       case 'coach_submit': {
-        const { stepId, text, finishRest } = args as ClientCalls['coach_submit'];
+        const { stepId, text: raw, finishRest } = args as ClientCalls['coach_submit'];
+        // Clean up: veeria's guide comments never reach the file.
+        const text = stripTodos(raw);
         const s = plan.steps.find((x) => x.id === stepId);
         if (!s) return;
         status('working', 'awake', 'checking your code');
@@ -637,6 +640,24 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       default:
         return;
     }
+  }
+
+  /** Like the core: the file with a TODO(veeria) comment above each place the person writes. */
+  function scaffold(before: string, hints: CoachHint[]) {
+    const lines = before.split('\n');
+    const order = hints.map((h, i) => i).sort((x, y) => hints[y].line - hints[x].line);
+    for (const i of order) {
+      const h = hints[i];
+      const at = Math.min(Math.max(h.line, 1) - 1, lines.length);
+      const indent = (lines[at] ?? lines[at - 1] ?? '').match(/^\s*/)?.[0] ?? '';
+      lines.splice(at, 0, `${indent}// TODO(veeria): ${h.text.replace(/\.$/, '')}. ${h.reason}`.trimEnd());
+    }
+    const moved = hints.map((h, i) => ({ ...h, line: h.line + hints.filter((o, j) => o.line < h.line || (o.line === h.line && j < i)).length }));
+    return { text: lines.join('\n'), hints: moved };
+  }
+
+  function stripTodos(text: string) {
+    return text.split('\n').filter((l) => !l.includes('TODO(veeria)')).join('\n');
   }
 
   /** Rough syntax check for the demo: unbalanced brackets. */

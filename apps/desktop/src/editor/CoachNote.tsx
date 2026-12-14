@@ -2,7 +2,7 @@ import type { CoachHint } from '@veeria/contracts';
 import { Lumi } from '../lumi/Lumi';
 import { useStore, type CoachState } from '../state/store';
 
-const RUNGS = ['Nudge', 'The idea', 'Pseudocode', 'The code'];
+const RUNGS = ['Nudge', 'The idea', 'Pseudocode', 'Show me the code (last resort)'];
 
 /**
  * Coach mode task card, at the top of the file. The person writes the step their own way;
@@ -23,10 +23,11 @@ export function CoachNote({ coach, onCheck, onInsert }: { coach: CoachState; onC
           <span className="px" style={{ color: failed ? 'var(--removed)' : 'var(--accent-text)' }}>
             {checking ? 'checking' : failed ? 'not quite yet' : 'your step'}
           </span>
-          <span className="mono muted" style={{ fontSize: 11 }}>write it your way</span>
+          <span className="mono muted" style={{ fontSize: 11 }}>follow the TODO(veeria) comments</span>
         </div>
         <div style={{ fontWeight: 500 }}>{task.intent}</div>
         {task.why && <div className="soft">{task.why}</div>}
+        <div className="soft" style={{ fontSize: 12 }}>Write it your way: names, quotes and order are up to you. The TODO(veeria) comments are removed when you check.</div>
 
         {(required.length > 0 || syntax > 0) && (
           <div className="vx-coach-list" data-testid="coach-required">
@@ -80,7 +81,7 @@ export function CoachNote({ coach, onCheck, onInsert }: { coach: CoachState; onC
 
         {coach.hints.length > 0 && (
           <>
-            <div className="vx-coach-sub muted">Stuck? Help comes in steps</div>
+            <div className="vx-coach-sub muted">Stuck? Help comes one rung at a time</div>
             {coach.hints.map((h) => {
               const r = coach.ladder[h.id] ?? { level: 0, texts: [] };
               return (
@@ -115,7 +116,7 @@ export function CoachNote({ coach, onCheck, onInsert }: { coach: CoachState; onC
 
         <div className="vx-coach-keys" style={{ marginTop: 10 }}>
           <button className="btn primary sm" disabled={checking || syntax > 0} onClick={() => onCheck()} data-testid="coach-check">
-            {checking ? 'Checking…' : 'Check my step'} <kbd>⌘↵</kbd>
+            {checking ? 'Checking…' : 'Check and clean up'} <kbd>⌘↵</kbd>
           </button>
           {failed && !ungraded && (
             <button className="btn sm" disabled={checking} onClick={() => onCheck({ finishRest: true })} data-testid="coach-finish">

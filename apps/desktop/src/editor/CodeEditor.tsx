@@ -324,8 +324,14 @@ function CoachLayer({ editor }: { editor: Editor }) {
       editor.focus();
       return;
     }
-    const ln = Math.min(h.line, m.getLineCount());
-    const indent = m.getLineContent(ln).match(/^\s*/)?.[0] ?? '';
+    // A pure insertion goes right under its TODO(veeria) comment.
+    let ln = Math.min(h.line, m.getLineCount());
+    if (m.getLineContent(ln).includes('TODO(veeria)')) ln = Math.min(ln + 1, m.getLineCount() + 1);
+    if (ln > m.getLineCount()) {
+      const last = m.getLineCount();
+      editor.executeEdits('coach', [{ range: new monaco.Range(last, m.getLineMaxColumn(last), last, m.getLineMaxColumn(last)), text: '\n' }]);
+    }
+    const indent = m.getLineContent(Math.min(h.line, m.getLineCount())).match(/^\s*/)?.[0] ?? '';
     const text = h.ghost.split('\n').map((l, i) => (i === 0 ? indent + l.trimStart() : l)).join('\n') + '\n';
     editor.executeEdits('coach', [{ range: new monaco.Range(ln, 1, ln, 1), text }]);
     editor.setPosition({ lineNumber: ln, column: 1 });

@@ -44,6 +44,7 @@ await step('review steps applied until the coach step', async () => {
 });
 await step('task card shows the goal and the behaviour checks', async () => {
   await page.getByTestId('coach-card').waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => { const s = window.__store.getState(); return (s.files[s.coach.file] ?? '').includes('TODO(veeria)'); }, null, { timeout: 5000 });
   await page.getByTestId('coach-cases').waitFor({ timeout: 5000 });
 });
 await step('help ladder: nudge, then the idea', async () => {
@@ -63,11 +64,13 @@ await step('live check flags a syntax error while typing', async () => {
   await page.waitForFunction(() => window.__store.getState().coach?.live?.notes.length > 0, null, { timeout: 5000 });
 });
 await step('a version with other quotes, order and layout passes and is applied', async () => {
-  await setText(`import { Router } from "express";\nimport {\n  postRegister,\n  postLogin,\n} from "../controllers/authController";\n\nexport const authRouter = Router();\n\nauthRouter.post("/register", postRegister);\nauthRouter.post( "/login",postLogin );\n`);
+  await setText(`import { Router } from "express";\n// TODO(veeria): Import postLogin next to postRegister.\nimport {\n  postRegister,\n  postLogin,\n} from "../controllers/authController";\n\nexport const authRouter = Router();\n\nauthRouter.post("/register", postRegister);\nauthRouter.post( "/login",postLogin );\n`);
   await page.waitForTimeout(800);
   await page.getByTestId('coach-check').click();
   const sid = await ev(() => window.__store.getState().currentStepId);
   await page.waitForFunction((sid) => window.__store.getState().plan.steps.find((x) => x.id === sid)?.status === 'applied', sid, { timeout: 15000 });
+  // Clean up: the saved file has no guide comments left.
+  return ev((f) => !(window.__store.getState().files[f] ?? 'TODO(veeria)').includes('TODO(veeria)'), file);
 });
 check(`no page errors (${file})`, errs.length === 0);
 if (errs.length) console.log(errs.join('\n'));
