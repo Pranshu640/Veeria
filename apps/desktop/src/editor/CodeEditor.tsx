@@ -324,14 +324,17 @@ function CoachLayer({ editor }: { editor: Editor }) {
       editor.focus();
       return;
     }
-    // A pure insertion goes right under its TODO(veeria) comment.
-    let ln = Math.min(h.line, m.getLineCount());
+    // A pure insertion goes right under its TODO(veeria) comment, found by its text so edits elsewhere don't matter.
+    const mark = `TODO(veeria): ${h.text.trim().replace(/\.+$/, '')}.`;
+    const todo = m.findMatches(mark, false, false, true, null, false, 1)[0]?.range.startLineNumber;
+    const at = todo ?? Math.min(h.line, m.getLineCount());
+    let ln = at;
     if (m.getLineContent(ln).includes('TODO(veeria)')) ln = Math.min(ln + 1, m.getLineCount() + 1);
     if (ln > m.getLineCount()) {
       const last = m.getLineCount();
       editor.executeEdits('coach', [{ range: new monaco.Range(last, m.getLineMaxColumn(last), last, m.getLineMaxColumn(last)), text: '\n' }]);
     }
-    const indent = m.getLineContent(Math.min(h.line, m.getLineCount())).match(/^\s*/)?.[0] ?? '';
+    const indent = m.getLineContent(Math.min(at, m.getLineCount())).match(/^\s*/)?.[0] ?? '';
     const text = h.ghost.split('\n').map((l, i) => (i === 0 ? indent + l.trimStart() : l)).join('\n') + '\n';
     editor.executeEdits('coach', [{ range: new monaco.Range(ln, 1, ln, 1), text }]);
     editor.setPosition({ lineNumber: ln, column: 1 });

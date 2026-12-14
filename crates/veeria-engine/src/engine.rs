@@ -3325,6 +3325,10 @@ impl Engine {
         apply_ungraded: bool,
         finish_rest: bool,
     ) -> Result<CoachFeedback> {
+        // Clean up first: the guide comments never reach the file, and the
+        // checks below judge exactly the text that gets written.
+        let cleaned = strip_coach_todos(text);
+        let text = cleaned.as_str();
         let (pid, g) = self.gate_for_step(step_id)?;
         let p = g
             .lock()
@@ -3505,9 +3509,6 @@ impl Engine {
             });
         }
         let graded_pass = clean && (behavior_checked || apply_ungraded);
-        // Clean up: the guide comments never reach the file on disk.
-        let text = strip_coach_todos(text);
-        let text = text.as_str();
         let handed_rest = finish_rest && !graded_pass;
         let mut passed = graded_pass || handed_rest;
         let text = if text.ends_with('\n') {
@@ -4934,7 +4935,10 @@ impl Engine {
             (g.settings.clone(), g.root.clone())
         };
         let mut chain = Self::ask_chain(&settings);
-        if light {
+        // A model the person picked for explaining and grading stays first.
+        let picked =
+            settings.fast_model != veeria_protocol::FAST_AUTO && !settings.fast_model.is_empty();
+        if light && !picked {
             let mut c: Vec<String> = LIGHT_CHAIN.iter().map(|m| m.to_string()).collect();
             c.retain(|m| !chain.contains(m));
             c.extend(chain);
@@ -6512,12 +6516,13 @@ fn comment_style(file: &str) -> (&'static str, &'static str) {
 fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (String, Vec<CoachHint>) {
     let (open, close) = comment_style(file);
     let mut lines: Vec<String> = before.lines().map(str::to_string).collect();
-    // Bottom-up, so earlier insertions don't move later anchors.
+    // Top-down by original line (ties keep hint order); `added` counts comments
+    // already placed above, and each hint records where its comment really went.
     let mut order: Vec<usize> = (0..hints.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(hints[i].line));
-    for &i in &order {
+    order.sort_by_key(|&i| (hints[i].line.max(1), i));
+    for (added, &i) in order.iter().enumerate() {
         let h = &hints[i];
-        let at = (h.line.max(1) as usize - 1).min(lines.len());
+        let at = (h.line.max(1) as usize - 1 + added).min(lines.len());
         let indent: String = lines
             .get(at)
             .or_else(|| at.checked_sub(1).and_then(|p| lines.get(p)))
@@ -6532,16 +6537,7 @@ fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (Strin
         }
         text.push_str(close);
         lines.insert(at, text);
-    }
-    // New 1-based lines: each hint's comment, counting comments placed above it.
-    for i in 0..hints.len() {
-        let line = hints[i].line.max(1);
-        let above = hints
-            .iter()
-            .enumerate()
-            .filter(|(j, o)| o.line.max(1) < line || (o.line.max(1) == line && *j < i))
-            .count() as u32;
-        hints[i].line = line + above;
+        hints[i].line = at as u32 + 1;
     }
     let mut out = lines.join("\n");
     if before.ends_with('\n') || before.is_empty() {
@@ -6550,11 +6546,21 @@ fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (Strin
     (out, hints)
 }
 
+/// Whether a line is one of veeria's guide comments: nothing but a comment that
+/// opens with the marker. Code that mentions the marker is kept.
+fn is_coach_todo(line: &str) -> bool {
+    let t = line.trim_start();
+    ["//", "#", "<!--", "/*", "--"].iter().any(|open| {
+        t.strip_prefix(open)
+            .is_some_and(|rest| rest.trim_start().starts_with(COACH_TODO))
+    })
+}
+
 /// Drops veeria's guide comment lines.
 fn strip_coach_todos(text: &str) -> String {
     let mut out: String = text
         .lines()
-        .filter(|l| !l.contains(COACH_TODO))
+        .filter(|l| !is_coach_todo(l))
         .collect::<Vec<_>>()
         .join("\n");
     if text.ends_with('\n') {
@@ -6625,6 +6631,37 @@ mod tests {
         assert_eq!(strip_coach_todos(&s), before);
         let (s, _) = coach_scaffold("a.ts", "", vec![hint(1, "Add x")]);
         assert_eq!(s, "// TODO(veeria): Add x. why\n");
+        // Each hint points at its own comment: many places, and ties.
+        let src = (1..=10)
+            .map(|i| format!("l{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (s, hs) = coach_scaffold(
+            "a.ts",
+            &src,
+            [1, 3, 5, 7, 9]
+                .iter()
+                .map(|&l| hint(l, &format!("H{l}")))
+                .collect(),
+        );
+        let ls: Vec<&str> = s.lines().collect();
+        for h in &hs {
+            assert!(
+                ls[h.line as usize - 1].contains(&format!("{}.", h.text)),
+                "{h:?}"
+            );
+        }
+        let (s, hs) = coach_scaffold("a.ts", "", vec![hint(1, "A"), hint(1, "B")]);
+        let ls: Vec<&str> = s.lines().collect();
+        assert!(ls[hs[0].line as usize - 1].contains("A."));
+        assert!(ls[hs[1].line as usize - 1].contains("B."));
+        // Code that mentions the marker is the person's and stays.
+        let mine =
+            "const m = \"TODO(veeria)\";\nx(); // TODO(veeria) later\n  # TODO(veeria): go\n";
+        assert_eq!(
+            strip_coach_todos(mine),
+            "const m = \"TODO(veeria)\";\nx(); // TODO(veeria) later\n"
+        );
     }
 
     #[test]

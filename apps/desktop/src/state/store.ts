@@ -1316,7 +1316,8 @@ function reduce(ev: ServerEvent) {
         stepBefore: { ...s.stepBefore, [ev.stepId]: ev.before },
         // A replayed thread must not put old text over the file as it is now.
         // The person starts from veeria's scaffold: the file with TODO(veeria) comments where they write.
-        ...(replaying ? {} : { files: { ...s.files, [ev.file]: ev.scaffold || ev.before }, saved: { ...s.saved, [ev.file]: ev.scaffold || ev.before } }),
+        // It is not on disk, so the disk baseline stays `before`.
+        ...(replaying ? {} : { files: { ...s.files, [ev.file]: ev.scaffold || ev.before }, saved: { ...s.saved, [ev.file]: ev.before } }),
         coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, task: ev.task, index: 0, ladder: {} },
         feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
         tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),

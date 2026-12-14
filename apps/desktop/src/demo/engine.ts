@@ -645,19 +645,22 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   /** Like the core: the file with a TODO(veeria) comment above each place the person writes. */
   function scaffold(before: string, hints: CoachHint[]) {
     const lines = before.split('\n');
-    const order = hints.map((h, i) => i).sort((x, y) => hints[y].line - hints[x].line);
-    for (const i of order) {
+    // Top-down (ties keep hint order); each hint records where its comment really went.
+    const order = hints.map((h, i) => i).sort((x, y) => Math.max(hints[x].line, 1) - Math.max(hints[y].line, 1) || x - y);
+    const moved = hints.map((h) => ({ ...h }));
+    order.forEach((i, added) => {
       const h = hints[i];
-      const at = Math.min(Math.max(h.line, 1) - 1, lines.length);
+      const at = Math.min(Math.max(h.line, 1) - 1 + added, lines.length);
       const indent = (lines[at] ?? lines[at - 1] ?? '').match(/^\s*/)?.[0] ?? '';
       lines.splice(at, 0, `${indent}// TODO(veeria): ${h.text.replace(/\.$/, '')}. ${h.reason}`.trimEnd());
-    }
-    const moved = hints.map((h, i) => ({ ...h, line: h.line + hints.filter((o, j) => o.line < h.line || (o.line === h.line && j < i)).length }));
+      moved[i].line = at + 1;
+    });
     return { text: lines.join('\n'), hints: moved };
   }
 
   function stripTodos(text: string) {
-    return text.split('\n').filter((l) => !l.includes('TODO(veeria)')).join('\n');
+    // Only lines that are nothing but a guide comment; code that mentions the marker stays.
+    return text.split('\n').filter((l) => !/^\s*(\/\/|#|<!--|\/\*|--)\s*TODO\(veeria\)/.test(l)).join('\n');
   }
 
   /** Rough syntax check for the demo: unbalanced brackets. */
