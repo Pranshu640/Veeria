@@ -1,4 +1,5 @@
 import { SendAskCard } from '../shell/Unsaved';
+import { CoachCard } from './CoachCard';
 import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
@@ -525,26 +526,7 @@ function StepCard({ stepId }: { stepId: string }) {
       </div>
       <div>{step.intent}</div>
       {step.mode === 'coach' ? (
-        <div className="vx-units">
-          {(coach?.live?.required ?? coach?.task.required.map((name) => ({ name, done: false })) ?? []).map((r) => (
-            <div key={r.name} className="vx-unit auto">
-              <Icon name={r.done ? 'check' : 'ring'} size={13} color={r.done ? 'var(--added)' : 'var(--text-3)'} stroke={2} />
-              <span className="mono vx-ellipsis">{r.name}</span>
-            </div>
-          ))}
-          {coach?.checking ? (
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>veeria is checking your version…</p>
-          ) : coach?.feedback ? (
-            coach.feedback.notes.filter((n) => n.severity !== 'info').slice(0, 4).map((n, i) => (
-              <div key={i} className="vx-unit auto">
-                <Icon name={n.severity === 'warning' ? 'ring' : 'x'} size={13} color={n.severity === 'warning' ? 'var(--text-3)' : 'var(--removed)'} />
-                <span className="muted" style={{ whiteSpace: 'normal' }}>{n.text}</span>
-              </div>
-            ))
-          ) : (
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one, your way. The card at the top of {step.file} has the goal and help; press ⌘↵ to check.</p>
-          )}
-        </div>
+        coach?.stepId === step.id ? <CoachCard coach={coach} /> : <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one, your way.</p>
       ) : (
         <div className="vx-units">
           {units.map((u) => {

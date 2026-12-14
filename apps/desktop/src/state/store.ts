@@ -37,7 +37,7 @@ export interface CoachState {
   hints: CoachHint[];
   file: string;
   task: CoachTask;
-  /** The hint the person last asked about. */
+  /** The part the person is on: its TODO(veeria) is the only one in the file. */
   index: number;
   ladder: Record<string, CoachRung>;
   /** The behaviour checks arrived (possibly none). */
@@ -235,6 +235,8 @@ export interface State {
   ask(hunkId: string, question: string): void;
   applyStep(stepId: string): void;
   coachHelp(hintId: string): void;
+  /** Move to another part of the coach step (one TODO(veeria) in the file at a time). */
+  coachPart(index: number): void;
   coachLive(text: string): void;
   coachSubmit(text: string, opts?: { applyUngraded?: boolean; finishRest?: boolean }): void;
   coachHandoff(): void;
@@ -1070,12 +1072,17 @@ export const useStore = create<State>((set, get) => ({
   applyStep(stepId) {
     void safeCall('step_apply', { stepId });
   },
+  coachPart(index) {
+    const c = get().coach;
+    if (!c || !c.hints.length) return;
+    set({ coach: { ...c, index: Math.max(0, Math.min(index, c.hints.length - 1)) } });
+  },
   coachHelp(hintId) {
     const c = get().coach;
     if (!c) return;
     const r = c.ladder[hintId] ?? { level: 0, texts: [] };
     if (r.loading || r.level >= 4) return;
-    const index = Math.max(0, c.hints.findIndex((h) => h.id === hintId));
+    const index = c.index;
     const level = r.level + 1;
     if (level === 4) return set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, level } } } });
     set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, loading: true, error: undefined } } } });
@@ -1318,7 +1325,7 @@ function reduce(ev: ServerEvent) {
         // The person starts from veeria's scaffold: the file with TODO(veeria) comments where they write.
         // It is not on disk, so the disk baseline stays `before`.
         ...(replaying ? {} : { files: { ...s.files, [ev.file]: ev.scaffold || ev.before }, saved: { ...s.saved, [ev.file]: ev.before } }),
-        coach: { stepId: ev.stepId, file: ev.file, hints: ev.hints, task: ev.task, index: 0, ladder: {} },
+        coach: { stepId: ev.stepId, file: ev.file, hints: [...ev.hints].sort((a, b) => a.line - b.line), task: ev.task, index: 0, ladder: {} },
         feed: s.feed.some((f) => f.kind === 'step' && f.stepId === ev.stepId) ? s.feed : [...s.feed, { kind: 'step', id: nid('s'), stepId: ev.stepId }],
         tree: s.tree.includes(ev.file) ? s.tree : [...s.tree, ev.file].sort(),
       });

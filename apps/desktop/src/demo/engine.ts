@@ -151,8 +151,10 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     setStep(s, { status: 'reviewing' });
     // Like the core: a coach-mode step arrives as hints only; a review step as a proposal.
     if (s.mode === 'coach') {
-      const sc = scaffold(before, COACH[s.id] ?? []);
-      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints: sc.hints, task: { intent: s.intent, why: s.why, required: [], cases: [] }, scaffold: sc.text });
+      // Like the core: one part at a time, so the file opens with only the first part's comment.
+      const hints = [...(COACH[s.id] ?? [])].sort((a, b) => a.line - b.line);
+      const sc = scaffold(before, hints.slice(0, 1));
+      emit({ type: 'coach.hints', stepId: s.id, file: s.file, before, hints, task: { intent: s.intent, why: s.why, required: [], cases: [] }, scaffold: sc.text });
       // Like the core: the behaviour checks arrive a moment later.
       setTimeout(() => emit({ type: 'coach.cases', stepId: s.id, cases: COACH_CASES[s.id] ?? [] }), 700);
     }
@@ -652,7 +654,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       const h = hints[i];
       const at = Math.min(Math.max(h.line, 1) - 1 + added, lines.length);
       const indent = (lines[at] ?? lines[at - 1] ?? '').match(/^\s*/)?.[0] ?? '';
-      lines.splice(at, 0, `${indent}// TODO(veeria): ${h.text.replace(/\.$/, '')}. ${h.reason}`.trimEnd());
+      lines.splice(at, 0, `${indent}// TODO(veeria): ${h.text.replace(/\.$/, '')}.`);
       moved[i].line = at + 1;
     });
     return { text: lines.join('\n'), hints: moved };

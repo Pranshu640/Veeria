@@ -45,13 +45,27 @@ await step('review steps applied until the coach step', async () => {
 await step('task card shows the goal and the behaviour checks', async () => {
   await page.getByTestId('coach-card').waitFor({ timeout: 10000 });
   await page.waitForFunction(() => { const s = window.__store.getState(); return (s.files[s.coach.file] ?? '').includes('TODO(veeria)'); }, null, { timeout: 5000 });
-  await page.getByTestId('coach-cases').waitFor({ timeout: 5000 });
+  await page.getByTestId('coach-cases').waitFor({ state: 'attached', timeout: 5000 });
 });
-await step('help ladder: nudge, then the idea', async () => {
-  await page.getByTestId('coach-card').getByRole('button', { name: 'Nudge' }).first().click();
-  await page.getByText('The idea', { exact: true }).first().waitFor({ timeout: 5000 });
-  await page.getByTestId('coach-card').getByRole('button', { name: 'The idea' }).first().click();
-  await page.getByText('Express routers take a path').waitFor({ timeout: 5000 });
+const todos = () => ev(() => { const s = window.__store.getState(); return (s.files[s.coach.file] ?? '').split('\n').filter((l) => l.includes('TODO(veeria)')); });
+await step('the file has only the current part: one guide comment and a small strip', async () => {
+  await page.getByTestId('coach-strip').waitFor({ timeout: 5000 });
+  const t = await todos();
+  return t.length === 1 && t[0].includes('Import postLogin');
+});
+await step('help ladder in the chat, for the current part only', async () => {
+  await page.getByTestId('coach-card').getByRole('button', { name: /Nudge/ }).click();
+  await page.getByTestId('coach-card').getByRole('button', { name: 'The idea' }).click({ timeout: 5000 });
+  await page.getByText('Bring the login handler in').waitFor({ timeout: 5000 });
+});
+await step('next part moves the one guide comment to where that part goes', async () => {
+  await page.getByTestId('coach-next').click();
+  await page.waitForFunction(() => { const s = window.__store.getState(); return (s.files[s.coach.file] ?? '').includes('TODO(veeria): Register POST'); }, null, { timeout: 5000 });
+  const t = await todos();
+  const text = await ev(() => { const s = window.__store.getState(); return s.files[s.coach.file]; });
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.includes('TODO(veeria)'));
+  return t.length === 1 && lines[at - 1].includes("'/register'");
 });
 const file = await ev(() => window.__store.getState().coach.file);
 const setText = async (t) => {

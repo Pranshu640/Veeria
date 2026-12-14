@@ -7,7 +7,8 @@ import { viewStates, saveWorkspaceSoon } from '../state/workspace';
 import { compose } from '../core/compose';
 import { useZones, type ZoneSpec } from './zones';
 import { HunkCard } from './HunkCard';
-import { CoachNote } from './CoachNote';
+import { CoachStrip } from './CoachStrip';
+import { coachBridge, isCoachTodo, partLine, todoText } from './coachParts';
 import { TourNote } from '../walkthrough/TourNote';
 import { trackEditor } from './status';
 import { useGitGutter } from '../git/gutter';
@@ -237,37 +238,66 @@ function TourLayer({ editor }: { editor: Editor }) {
 
 function CoachLayer({ editor }: { editor: Editor }) {
   const coach = useStore((s) => s.coach)!;
+  const before = useStore((s) => s.stepBefore[coach.stepId] ?? '');
   const deco = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const shown = useRef<string | null>(null);
+  const [todoAt, setTodoAt] = useState(0);
+  const hint = coach.hints[coach.index];
 
-  // Mark where each hint goes. Decorations move with the text, so the marks stay put while the person types.
+  // Only the part the person is on has a guide comment in the file. Moving on removes it
+  // and places the next one where that part goes, worked out from the text as it is now.
   useEffect(() => {
     const m = editor.getModel()!;
-    deco.current?.clear();
-    deco.current = editor.createDecorationsCollection(
-      coach.hints
-        .filter((h) => h.line <= m.getLineCount() + 1)
-        .map((h) => {
-          const ln = Math.min(h.line, m.getLineCount());
-          return {
-            range: new monaco.Range(ln, 1, ln, 1),
-            options: {
-              isWholeLine: true,
-              stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-              glyphMarginClassName: 'vx-glyph-lumi',
-              linesDecorationsClassName: 'vx-gutter-lamp',
-              glyphMarginHoverMessage: { value: `**${h.text}**\n\n${h.reason}` },
-            },
-          };
-        }),
-    );
-    const first = coach.hints[0];
-    if (first) {
-      editor.revealLineInCenterIfOutsideViewport(Math.min(first.line, m.getLineCount()));
-      editor.setPosition({ lineNumber: Math.min(first.line, m.getLineCount()), column: 1 });
+    if (!hint) return;
+    const key = `${coach.stepId}:${hint.id}`;
+    const lines = m.getLinesContent();
+    const todos = lines.map((l, i) => (isCoachTodo(l) ? i + 1 : 0)).filter(Boolean);
+    const placed = todos.length === 1 && lines[todos[0] - 1].includes(todoText(coach.file, hint, '').trim());
+    if (shown.current !== key && !placed) {
+      const edits: monaco.editor.IIdentifiedSingleEditOperation[] = todos
+        .reverse()
+        .map((ln) => ({ range: ln < m.getLineCount() ? new monaco.Range(ln, 1, ln + 1, 1) : new monaco.Range(Math.max(1, ln - 1), m.getLineMaxColumn(Math.max(1, ln - 1)), ln, m.getLineMaxColumn(ln)), text: '' }));
+      if (edits.length) editor.executeEdits('coach', edits);
+      const now = m.getLinesContent();
+      const at = partLine(now, before.split('\n'), hint);
+      const indent = (now[at - 1] ?? now[at - 2] ?? '').match(/^\s*/)?.[0] ?? '';
+      const text = todoText(coach.file, hint, indent);
+      if (at > m.getLineCount()) {
+        const last = m.getLineCount();
+        editor.executeEdits('coach', [{ range: new monaco.Range(last, m.getLineMaxColumn(last), last, m.getLineMaxColumn(last)), text: (m.getLineContent(last) ? '\n' : '') + text }]);
+      } else {
+        editor.executeEdits('coach', [{ range: new monaco.Range(at, 1, at, 1), text: text + '\n' }]);
+      }
+    }
+    shown.current = key;
+    const ln = m.getLinesContent().findIndex(isCoachTodo) + 1;
+    if (ln > 0) {
+      editor.revealLineInCenterIfOutsideViewport(ln);
+      editor.setPosition({ lineNumber: ln, column: m.getLineMaxColumn(ln) });
     }
     editor.focus();
+  }, [editor, coach.stepId, hint?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Follow the guide comment as the person types: the gutter mark and the small strip sit on it.
+  useEffect(() => {
+    const m = editor.getModel()!;
+    const find = () => setTodoAt(m.getLinesContent().findIndex(isCoachTodo) + 1);
+    find();
+    const sub = m.onDidChangeContent(find);
+    return () => sub.dispose();
+  }, [editor, coach.stepId]);
+  useEffect(() => {
+    deco.current?.clear();
+    if (todoAt > 0 && hint) {
+      deco.current = editor.createDecorationsCollection([
+        {
+          range: new monaco.Range(todoAt, 1, todoAt, 1),
+          options: { isWholeLine: true, glyphMarginClassName: 'vx-glyph-lumi', linesDecorationsClassName: 'vx-gutter-lamp', glyphMarginHoverMessage: { value: `**${hint.text}**\n\n${hint.reason}` } },
+        },
+      ]);
+    }
     return () => deco.current?.clear();
-  }, [editor, coach.stepId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editor, todoAt, hint]);
 
   // Quick checks while typing (syntax and the names the plan needs), shortly after the person pauses.
   useEffect(() => {
@@ -327,7 +357,7 @@ function CoachLayer({ editor }: { editor: Editor }) {
     // A pure insertion goes right under its TODO(veeria) comment, found by its text so edits elsewhere don't matter.
     const mark = `TODO(veeria): ${h.text.trim().replace(/\.+$/, '')}.`;
     const todo = m.findMatches(mark, false, false, true, null, false, 1)[0]?.range.startLineNumber;
-    const at = todo ?? Math.min(h.line, m.getLineCount());
+    const at = todo ?? Math.min(partLine(m.getLinesContent(), before.split('\n'), h), m.getLineCount());
     let ln = at;
     if (m.getLineContent(ln).includes('TODO(veeria)')) ln = Math.min(ln + 1, m.getLineCount() + 1);
     if (ln > m.getLineCount()) {
@@ -341,6 +371,12 @@ function CoachLayer({ editor }: { editor: Editor }) {
     editor.focus();
   };
 
-  const zones: ZoneSpec[] = [{ id: `coach-${coach.stepId}`, afterLine: 0, className: 'vx-zone-card', node: <CoachNote coach={coach} onCheck={check} onInsert={insert} /> }];
-  return <>{useZones(editor, zones, zones[0].id)}</>;
+  // The chat card drives the editor through these while the file is open.
+  coachBridge.check = check;
+  coachBridge.insert = insert;
+  useEffect(() => () => { coachBridge.check = undefined; coachBridge.insert = undefined; }, []);
+
+  // A one-line strip above the part's guide comment; the details are in the chat.
+  const zones: ZoneSpec[] = todoAt > 0 ? [{ id: `coach-${coach.stepId}`, afterLine: todoAt - 1, className: 'vx-zone-strip', node: <CoachStrip coach={coach} /> }] : [];
+  return <>{useZones(editor, zones, `coach-${coach.stepId}:${todoAt}`)}</>;
 }

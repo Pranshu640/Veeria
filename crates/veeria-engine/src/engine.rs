@@ -5183,10 +5183,15 @@ impl Engine {
             .filter(|h| h.decision == HunkDecision::Pending)
             .count();
         if proposal.step.mode == ThreadMode::Coach && pending > 0 {
-            let (scaffold, hints) = coach_scaffold(
+            // One part at a time: the file opens with only the first part's guide
+            // comment. Hints keep their lines in `before`; the editor places the
+            // next part's comment when the person moves on.
+            let mut hints = Self::coach_hints(&proposal);
+            hints.sort_by_key(|h| h.line);
+            let (scaffold, _) = coach_scaffold(
                 &proposal.step.file,
                 &proposal.before,
-                Self::coach_hints(&proposal),
+                hints.iter().take(1).cloned().collect(),
             );
             let task = Self::coach_task(&proposal);
             self.0
@@ -6528,14 +6533,9 @@ fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (Strin
             .or_else(|| at.checked_sub(1).and_then(|p| lines.get(p)))
             .map(|l| l.chars().take_while(|c| c.is_whitespace()).collect())
             .unwrap_or_default();
+        // Short on purpose: the why and the help live in the chat.
         let what = h.text.trim().trim_end_matches('.');
-        let why = h.reason.trim();
-        let mut text = format!("{indent}{open} {COACH_TODO}: {what}.");
-        if !why.is_empty() {
-            text.push(' ');
-            text.push_str(why);
-        }
-        text.push_str(close);
+        let text = format!("{indent}{open} {COACH_TODO}: {what}.{close}");
         lines.insert(at, text);
         hints[i].line = at as u32 + 1;
     }
@@ -6624,13 +6624,13 @@ mod tests {
         );
         assert_eq!(
             s,
-            "# TODO(veeria): Import b. why\nimport a\n\ndef f():\n    # TODO(veeria): Return 2. why\n    return 1\n"
+            "# TODO(veeria): Import b.\nimport a\n\ndef f():\n    # TODO(veeria): Return 2.\n    return 1\n"
         );
         assert_eq!(hs[0].line, 5);
         assert_eq!(hs[1].line, 1);
         assert_eq!(strip_coach_todos(&s), before);
         let (s, _) = coach_scaffold("a.ts", "", vec![hint(1, "Add x")]);
-        assert_eq!(s, "// TODO(veeria): Add x. why\n");
+        assert_eq!(s, "// TODO(veeria): Add x.\n");
         // Each hint points at its own comment: many places, and ties.
         let src = (1..=10)
             .map(|i| format!("l{i}"))
