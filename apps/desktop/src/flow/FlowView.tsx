@@ -132,7 +132,6 @@ function TourFlow() {
           </div>
         )}
       </div>
-      <div className="vx-flow-foot muted">Yellow is the stop on screen, green the ones you have read. Click a function to jump there.</div>
     </div>
   );
 }
@@ -272,9 +271,6 @@ function PlanFlow({ compact }: { compact?: boolean }) {
           </div>
         )}
       </div>
-      {!compact && <div className="vx-flow-foot muted">
-        Calls through HTTP or callbacks are drawn dotted and marked maybe. The graph covers what veeria can see statically; it never claims to be complete.
-      </div>}
     </div>
   );
 }

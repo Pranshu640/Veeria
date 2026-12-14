@@ -67,7 +67,7 @@ export function AgentPanel({ center }: { center?: boolean } = {}) {
         <button className="btn ghost icon xs" title="New thread" aria-label="New thread" onClick={() => void useStore.getState().newThread()}><Icon name="plus" size={14} /></button>
       </header>
       <AgentDown />
-      {origin === 'history' && <div className="vx-history-banner"><Icon name="history" size={12} /> Opened from history. Send a message to carry on where it left off.</div>}
+      {origin === 'history' && <div className="vx-history-banner"><Icon name="history" size={12} /> Opened from history</div>}
       <div
         className="vx-feed"
         ref={scroller}
@@ -157,7 +157,6 @@ function EmptyThread() {
         <Lumi mood="sleep" scale={4} />
       </div>
       <h2 className="display">What are we building?</h2>
-      <p className="soft">veeria plans the change, writes one file at a time and stops you only where it needs your judgement.</p>
       <div className="vx-suggest">
         {ideas.map((s) => (
           <button key={s} className="vx-suggest-row" onClick={() => send(s)}>
@@ -438,7 +437,7 @@ function PlanCard() {
     <div className="card vx-block">
       <div className="vx-block-head">
         <span className="vx-block-title">Change plan</span>
-        <span className="muted">{plan.steps.length} steps · one file each</span>
+        <span className="muted">{plan.steps.length} steps</span>
       </div>
       <div className="vx-plan-goal">
         <span>{plan.goal}</span>
@@ -469,7 +468,7 @@ function PlanCard() {
                     </div>
                   ) : (
                     <span className="muted" style={{ fontSize: 11.5 }}>
-                      {st.mode === 'coach' ? 'you write, veeria checks' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
+                      {st.mode === 'coach' ? 'you write' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
                     </span>
                   )}
                   <span className="mono muted vx-step-syms" title={st.plannedSymbols.join(', ')}>{st.plannedSymbols.join(', ')}</span>
@@ -534,7 +533,7 @@ function StepCard({ stepId }: { stepId: string }) {
       </div>
       <div>{step.intent}</div>
       {step.mode === 'coach' ? (
-        coach?.stepId === step.id ? <CoachCard coach={coach} /> : <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>You write this one, your way.</p>
+        coach?.stepId === step.id ? <CoachCard coach={coach} /> : null
       ) : (
         <div className="vx-units">
           {units.map((u) => {
@@ -577,7 +576,7 @@ function StepCard({ stepId }: { stepId: string }) {
             </button>
           )}
           <span className="muted" style={{ fontSize: 12 }}>
-            {routineOpen > 0 && riskyOpen > 0 ? `${riskyOpen} risky to decide one by one` : open > 0 ? `${open} open` : 'All decided. Applying runs the checks.'}
+            {routineOpen > 0 && riskyOpen > 0 ? `${riskyOpen} risky left` : open > 0 ? `${open} open` : null}
           </span>
         </div>
       )}
@@ -650,7 +649,7 @@ function Composer() {
           ref={ref}
           rows={2}
           value={text}
-          placeholder={status === 'working' ? 'veeria is working. Add a note for the next step' : 'Ask veeria, or describe a change'}
+          placeholder={status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
