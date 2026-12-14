@@ -20,7 +20,7 @@ import { AgentMode } from './agent/AgentMode';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
-import { Splitter, usePanes, clamp } from './shell/panes';
+import { Splitter, usePanes, clamp, fitSide } from './shell/panes';
 import { Fragment, useRef } from 'react';
 import { TerminalPanel } from './terminal/Terminal';
 import { usePrefs } from './state/prefs';
@@ -88,15 +88,18 @@ export function App() {
 }
 
 function SideSplitter() {
+  const agentW = useStore((s) => (s.agentOpen ? s.agentWidth : 0));
   const side = usePanes((p) => p.side);
   const start = useRef(side);
+  // Start from the width on screen, which a narrow window may have cut down.
+  const shown = () => fitSide(window.innerWidth, usePanes.getState().side, agentW);
   return (
     <Splitter
       className="vx-split-edge"
       label="Resize side bar"
-      value={side}
-      onStart={() => { start.current = usePanes.getState().side; }}
-      onDrag={(dx) => usePanes.getState().set({ side: clamp(start.current + dx, 180, 640) })}
+      value={fitSide(window.innerWidth, side, agentW)}
+      onStart={() => { start.current = shown(); }}
+      onDrag={(dx) => usePanes.getState().set({ side: fitSide(window.innerWidth, start.current + dx, agentW) })}
       onReset={() => usePanes.getState().set({ side: 260 })}
     />
   );
@@ -113,10 +116,13 @@ function Groups() {
   const drag = (g: number, dx: number) => {
     const s = [...start.current];
     const total = s.reduce((a, b) => a + b, 0);
-    const width = box.current?.clientWidth ?? 1;
+    const width = box.current?.clientWidth ?? 0;
+    if (!width || !total) return;
     const d = (dx / width) * total;
-    const min = (160 / width) * total;
-    const a = clamp(s[g] + d, min, s[g] + s[g + 1] - min);
+    const pair = s[g] + s[g + 1];
+    // 160px each, but never more than half the pair, so neither side goes negative.
+    const min = Math.min((160 / width) * total, pair / 2);
+    const a = clamp(s[g] + d, min, pair - min);
     s[g + 1] = s[g] + s[g + 1] - a;
     s[g] = a;
     usePanes.getState().set({ groups: s });

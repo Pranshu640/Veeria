@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 
 /** Pane sizes you set by dragging, kept between launches. */
@@ -30,6 +31,40 @@ export const usePanes = create<Panes>((set, get) => ({
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+/** The window's width, kept current on resize. */
+export function useWinWidth() {
+  const [w, setW] = useState(window.innerWidth);
+  useEffect(() => {
+    const f = () => setW(window.innerWidth);
+    window.addEventListener('resize', f);
+    return () => window.removeEventListener('resize', f);
+  }, []);
+  return w;
+}
+
+/** Space the chat and the editor always keep, whatever the side panes ask for. */
+export const CHAT_MIN = 480;
+export const EDITOR_MIN = 360;
+const ACTIVITY_W = 48;
+/** At or below this width the thread list becomes a drawer over the chat. */
+export const RAIL_DRAWER_AT = 1180;
+
+/**
+ * The widths agent mode actually uses: saved sizes, cut down so the thread list
+ * and briefing together still leave the chat CHAT_MIN wide.
+ */
+export function fitAgent(w: number, rail: number, brief: number) {
+  const docked = w > RAIL_DRAWER_AT;
+  let r = clamp(rail, 180, 420);
+  const b = clamp(brief, 320, Math.max(320, w - (docked ? r : 0) - CHAT_MIN));
+  r = docked ? clamp(r, 180, Math.max(180, w - b - CHAT_MIN)) : Math.min(r, w - 40);
+  return { rail: r, brief: b, docked };
+}
+
+/** The side bar's width, cut down so the editor keeps EDITOR_MIN next to an open agent panel. */
+export const fitSide = (w: number, side: number, agentW: number) =>
+  clamp(side, 180, Math.max(180, Math.min(640, w - ACTIVITY_W - agentW - EDITOR_MIN)));
+
 /**
  * A drag handle on a pane's edge. onDrag gets the pointer's distance from where the
  * drag started; arrow keys nudge by 16px; double-click resets.
@@ -43,6 +78,9 @@ export function Splitter({ label, value, onStart, onDrag, onReset, className = '
   onReset?: () => void;
   className?: string;
 }) {
+  // Ends a drag in progress; also runs if the handle unmounts mid-drag.
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
   const down = (e: React.PointerEvent) => {
     e.preventDefault();
     onStart();
@@ -51,11 +89,16 @@ export function Splitter({ label, value, onStart, onDrag, onReset, className = '
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       document.body.classList.remove('vx-dragging');
+      stop.current = null;
     };
+    stop.current?.();
+    stop.current = up;
     document.body.classList.add('vx-dragging');
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
   const key = (e: React.KeyboardEvent) => {
     const d = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;

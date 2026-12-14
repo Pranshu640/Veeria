@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Splitter, usePanes, clamp } from '../shell/panes';
+import { Splitter, usePanes, useWinWidth, fitAgent } from '../shell/panes';
 import type { CheckResult, Hunk, ThreadSummary } from '@veeria/contracts';
 import { useStore, stepHunks, FLOW_TAB } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -31,15 +31,20 @@ export function AgentMode() {
 function PaneSplit({ pane }: { pane: 'rail' | 'brief' }) {
   const value = usePanes((p) => p[pane]);
   const start = useRef(value);
-  const [lo, hi, def] = pane === 'rail' ? [180, 420, 232] : [320, 960, 480];
+  // Every size goes through fitAgent, so the two panes together always leave the chat room.
+  const shown = (p = usePanes.getState()) => fitAgent(window.innerWidth, p.rail, p.brief)[pane];
   return (
     <Splitter
-      className={pane === 'rail' ? 'vx-split-edge right' : 'vx-split-edge'}
       label={pane === 'rail' ? 'Resize thread list' : 'Resize briefing'}
-      value={value}
-      onStart={() => { start.current = usePanes.getState()[pane]; }}
-      onDrag={(dx) => usePanes.getState().set({ [pane]: clamp(start.current + (pane === 'rail' ? dx : -dx), lo, Math.min(hi, window.innerWidth - 480)) })}
-      onReset={() => usePanes.getState().set({ [pane]: def })}
+      className={pane === 'rail' ? 'vx-split-edge right' : 'vx-split-edge'}
+      value={shown()}
+      onStart={() => { start.current = shown(); }}
+      onDrag={(dx) => {
+        const p = usePanes.getState();
+        const want = start.current + (pane === 'rail' ? dx : -dx);
+        p.set({ [pane]: shown({ ...p, [pane]: want }) });
+      }}
+      onReset={() => usePanes.getState().set({ [pane]: pane === 'rail' ? 232 : 480 })}
     />
   );
 }
@@ -55,7 +60,7 @@ function ThreadRail() {
   const [list, setList] = useState<ThreadSummary[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const railOpen = useBrief((b) => b.railOpen);
-  const railW = usePanes((p) => p.rail);
+  const railW = fitAgent(useWinWidth(), usePanes((p) => p.rail), usePanes((p) => p.brief)).rail;
 
   useEffect(() => {
     if (!project) return;
@@ -114,7 +119,7 @@ function tabKeys(e: React.KeyboardEvent) {
 
 function Briefing() {
   const tab = useBrief((b) => b.tab);
-  const briefW = usePanes((p) => p.brief);
+  const briefW = fitAgent(useWinWidth(), usePanes((p) => p.rail), usePanes((p) => p.brief)).brief;
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
   const currentStepId = useStore((s) => s.currentStepId);
@@ -287,13 +292,18 @@ function ReportTab() {
   const passed = checks.filter((c) => c.passed).length;
   const writeUp = () =>
     void useStore.getState().send('Write me a short report of this task: what you changed and why, the decisions you made for me, and what I should check before I ship it.');
-  const failed = checks.length - passed;
+  // The lead judges each check by its latest run, so a failure a later fix step cleared no longer counts.
+  const latest = new Map(checks.map((c) => [c.name, c.passed]));
+  const failing = [...latest.values()].filter((ok) => !ok).length;
+  const finished = plan.steps.every((x) => x.status === 'applied' || x.status === 'skipped');
   // One plain sentence first; the numbers and lists sit below it.
-  const lead = r.applied < plan.steps.length
+  const lead = !finished
     ? `${r.applied} of ${plan.steps.length} steps in so far.`
-    : failed
-      ? `Done, but ${failed} ${failed === 1 ? 'check fails' : 'checks fail'}.`
-      : checks.length ? 'Done, and the checks pass.' : 'Done.';
+    : working
+      ? 'Done. Checks are still running.'
+      : failing
+        ? `Done, but ${failing} ${failing === 1 ? 'check fails' : 'checks fail'}.`
+        : latest.size ? 'Done, and the checks pass.' : 'Done.';
   return (
     <div className="vx-brief-scroll">
       <p className="vx-brief-lead">{lead}</p>
