@@ -1,0 +1,19 @@
+# Repackages the official veeria .deb release for Arch Linux.
+pkgname=veeria-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A second pair of eyes for your code (AI coding IDE)"
+arch=('x86_64')
+url="https://github.com/Pranshu640/veeria"
+license=('custom')
+provides=('veeria')
+conflicts=('veeria' 'opencode' 'opencode-bin')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'glib2' 'cairo' 'gdk-pixbuf2' 'dbus' 'gcc-libs' 'glibc')
+optdepends=('git: source control panel')
+options=('!strip' '!debug')
+source=("https://github.com/Pranshu640/veeria/releases/download/v${pkgver}-prelaunch/veeria-${pkgver}-linux-amd64.deb")
+sha256sums=('97bffd5419602704957523eae6031073274143218575ddc166f0234419e95eeb')
+
+package() {
+  bsdtar -xf data.tar.* -C "$pkgdir"
+}
