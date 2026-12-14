@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Splitter, usePanes, useWinWidth, fitAgent } from '../shell/panes';
 import type { CheckResult, Hunk, ThreadSummary } from '@veeria/contracts';
 import { useStore, stepHunks, FLOW_TAB } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -26,6 +27,28 @@ export function AgentMode() {
   );
 }
 
+/** The edge of the thread list (drag right to widen) or of the briefing (drag left to widen). */
+function PaneSplit({ pane }: { pane: 'rail' | 'brief' }) {
+  const value = usePanes((p) => p[pane]);
+  const start = useRef(value);
+  // Every size goes through fitAgent, so the two panes together always leave the chat room.
+  const shown = (p = usePanes.getState()) => fitAgent(window.innerWidth, p.rail, p.brief)[pane];
+  return (
+    <Splitter
+      label={pane === 'rail' ? 'Resize thread list' : 'Resize briefing'}
+      className={pane === 'rail' ? 'vx-split-edge right' : 'vx-split-edge'}
+      value={shown()}
+      onStart={() => { start.current = shown(); }}
+      onDrag={(dx) => {
+        const p = usePanes.getState();
+        const want = start.current + (pane === 'rail' ? dx : -dx);
+        p.set({ [pane]: shown({ ...p, [pane]: want }) });
+      }}
+      onReset={() => usePanes.getState().set({ [pane]: pane === 'rail' ? 232 : 480 })}
+    />
+  );
+}
+
 /* ---------- Threads ---------- */
 
 function ThreadRail() {
@@ -37,6 +60,7 @@ function ThreadRail() {
   const [list, setList] = useState<ThreadSummary[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const railOpen = useBrief((b) => b.railOpen);
+  const railW = fitAgent(useWinWidth(), usePanes((p) => p.rail), usePanes((p) => p.brief)).rail;
 
   useEffect(() => {
     if (!project) return;
@@ -56,7 +80,8 @@ function ThreadRail() {
   const line = (t: ThreadSummary) => (t.id === threadId ? (status === 'working' ? 'Working' : status === 'awaiting-you' ? 'Needs you' : 'Open') : t.status === 'awaiting-you' ? 'Needs you' : ago(t.updatedAt));
 
   return (
-    <nav className={`vx-rail ${railOpen ? 'open' : ''}`} aria-label="Threads">
+    <nav className={`vx-rail ${railOpen ? 'open' : ''}`} aria-label="Threads" style={{ width: railW }}>
+      <PaneSplit pane="rail" />
       <button className="vx-rail-new" onClick={() => void useStore.getState().newThread()}>
         <Icon name="plus" size={14} /> New task
       </button>
@@ -94,6 +119,7 @@ function tabKeys(e: React.KeyboardEvent) {
 
 function Briefing() {
   const tab = useBrief((b) => b.tab);
+  const briefW = fitAgent(useWinWidth(), usePanes((p) => p.rail), usePanes((p) => p.brief)).brief;
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
   const currentStepId = useStore((s) => s.currentStepId);
@@ -118,7 +144,8 @@ function Briefing() {
   useEffect(() => { if (currentStepId && useBrief.getState().tab === 'report') useBrief.getState().setTab('map'); }, [currentStepId]);
 
   return (
-    <aside className="vx-brief" aria-label="Briefing">
+    <aside className="vx-brief" aria-label="Briefing" style={{ width: briefW }}>
+      <PaneSplit pane="brief" />
       <div className="vx-brief-tabs" role="tablist" aria-label="Briefing" onKeyDown={tabKeys}>
         {TABS.map(([id, label]) => (
           <button key={id} id={`vx-brief-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls="vx-brief-panel" tabIndex={tab === id ? 0 : -1} className={tab === id ? 'on' : ''} onClick={() => useBrief.getState().setTab(id)}>
@@ -265,9 +292,22 @@ function ReportTab() {
   const passed = checks.filter((c) => c.passed).length;
   const writeUp = () =>
     void useStore.getState().send('Write me a short report of this task: what you changed and why, the decisions you made for me, and what I should check before I ship it.');
+  // The lead judges each check by its latest run, so a failure a later fix step cleared no longer counts.
+  const latest = new Map(checks.map((c) => [c.name, c.passed]));
+  const failing = [...latest.values()].filter((ok) => !ok).length;
+  const finished = plan.steps.every((x) => x.status === 'applied' || x.status === 'skipped');
+  // One plain sentence first; the numbers and lists sit below it.
+  const lead = !finished
+    ? `${r.applied} of ${plan.steps.length} steps in so far.`
+    : working
+      ? 'Done. Checks are still running.'
+      : failing
+        ? `Done, but ${failing} ${failing === 1 ? 'check fails' : 'checks fail'}.`
+        : latest.size ? 'Done, and the checks pass.' : 'Done.';
   return (
     <div className="vx-brief-scroll">
-      <h2 className="vx-brief-title">{plan.goal}</h2>
+      <p className="vx-brief-lead">{lead}</p>
+      <h2 className="vx-brief-goal">{plan.goal}</h2>
       <p className="vx-brief-meta">
         {r.files} {r.files === 1 ? 'file' : 'files'} · {r.functions} {r.functions === 1 ? 'function' : 'functions'} · <span style={{ color: 'var(--added)' }}>+{r.added}</span> <span style={{ color: 'var(--removed)' }}>−{r.removed}</span> · {r.applied} of {plan.steps.length} steps applied
       </p>

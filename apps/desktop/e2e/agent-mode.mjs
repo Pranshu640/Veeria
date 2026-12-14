@@ -83,10 +83,40 @@ await step('finishing the task opens the report', async () => {
   await page.waitForTimeout(1000);
   return (await page.getByRole('tab', { name: 'Report' }).getAttribute('aria-selected')) === 'true' && (await page.locator('.vx-brief-stats').count()) === 1;
 });
+await step('the report leads with one plain sentence', async () => ((await page.locator('.vx-brief-lead').textContent()) ?? '').startsWith('Done'));
+const drag = async (sel, dx) => {
+  const b = await page.locator(sel).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.up();
+};
+await step('the briefing and thread list resize by dragging', async () => {
+  const w0 = (await page.locator('.vx-brief').boundingBox()).width;
+  const r0 = (await page.locator('.vx-rail').boundingBox()).width;
+  await drag('[role=separator][aria-label="Resize briefing"]', -120);
+  await drag('[role=separator][aria-label="Resize thread list"]', 60);
+  const w1 = (await page.locator('.vx-brief').boundingBox()).width;
+  const r1 = (await page.locator('.vx-rail').boundingBox()).width;
+  return Math.abs(w1 - w0 - 120) < 4 && Math.abs(r1 - r0 - 60) < 4;
+});
 await step('switching back to the editor keeps the work', async () => {
   await page.getByRole('radio', { name: 'Editor' }).click();
   await page.locator('.vx-activity').waitFor({ timeout: 3000 });
   return (await page.locator('.vx-agent:not(.center)').count()) === 1;
+});
+await step('the side bar resizes by dragging', async () => {
+  const w0 = (await page.locator('.vx-side').boundingBox()).width;
+  await drag('[role=separator][aria-label="Resize side bar"]', 80);
+  return Math.abs((await page.locator('.vx-side').boundingBox()).width - w0 - 80) < 4;
+});
+await step('split editors resize by dragging', async () => {
+  await ev(() => window.__store.getState().splitRight());
+  const sep = page.locator('[role=separator][aria-label="Resize editors 1 and 2"]');
+  await sep.waitFor({ timeout: 3000 });
+  const w0 = (await page.locator('.vx-group').first().boundingBox()).width;
+  await drag('[role=separator][aria-label="Resize editors 1 and 2"]', 100);
+  return Math.abs((await page.locator('.vx-group').first().boundingBox()).width - w0 - 100) < 6;
 });
 check('no page errors', errs.length === 0);
 if (errs.length) console.log(errs.join('\n'));

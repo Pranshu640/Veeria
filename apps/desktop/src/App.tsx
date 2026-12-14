@@ -20,6 +20,8 @@ import { AgentMode } from './agent/AgentMode';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
+import { Splitter, usePanes, clamp, fitSide } from './shell/panes';
+import { Fragment, useRef } from 'react';
 import { TerminalPanel } from './terminal/Terminal';
 import { usePrefs } from './state/prefs';
 import { Onboarding } from './onboarding/Onboarding';
@@ -63,6 +65,8 @@ export function App() {
         <ActivityBar />
         <SidePanel />
         <main className="vx-main">
+          {/* Inside main so it sits in a landmark; it overlays the side bar's edge. */}
+          <SideSplitter />
           <h1 className="sr-only">{projectName ? `${projectName} in veeria` : 'veeria'}</h1>
           <Groups />
           {/* New project, new shells: terminals start in the project folder. */}
@@ -83,14 +87,61 @@ export function App() {
   );
 }
 
+function SideSplitter() {
+  const agentW = useStore((s) => (s.agentOpen ? s.agentWidth : 0));
+  const side = usePanes((p) => p.side);
+  const start = useRef(side);
+  // Start from the width on screen, which a narrow window may have cut down.
+  const shown = () => fitSide(window.innerWidth, usePanes.getState().side, agentW);
+  return (
+    <Splitter
+      className="vx-split-edge"
+      label="Resize side bar"
+      value={fitSide(window.innerWidth, side, agentW)}
+      onStart={() => { start.current = shown(); }}
+      onDrag={(dx) => usePanes.getState().set({ side: fitSide(window.innerWidth, start.current + dx, agentW) })}
+      onReset={() => usePanes.getState().set({ side: 260 })}
+    />
+  );
+}
+
 function Groups() {
   const count = useStore((s) => s.groups.length);
   const focus = useStore((s) => s.focus);
+  const saved = usePanes((p) => p.groups);
+  const sizes = saved.length === count ? saved : Array.from({ length: count }, () => 1);
+  const box = useRef<HTMLDivElement>(null);
+  const start = useRef<number[]>(sizes);
+  // Dragging the edge between two editors moves space between just those two.
+  const drag = (g: number, dx: number) => {
+    const s = [...start.current];
+    const total = s.reduce((a, b) => a + b, 0);
+    const width = box.current?.clientWidth ?? 0;
+    if (!width || !total) return;
+    const d = (dx / width) * total;
+    const pair = s[g] + s[g + 1];
+    // 160px each, but never more than half the pair, so neither side goes negative.
+    const min = Math.min((160 / width) * total, pair / 2);
+    const a = clamp(s[g] + d, min, pair - min);
+    s[g + 1] = s[g] + s[g + 1] - a;
+    s[g] = a;
+    usePanes.getState().set({ groups: s });
+  };
   return (
-    <div className="vx-groups">
+    <div className="vx-groups" ref={box}>
       {Array.from({ length: count }, (_, g) => (
+        <Fragment key={g}>
+        {g > 0 && (
+          <Splitter
+            label={`Resize editors ${g} and ${g + 1}`}
+            value={(box.current?.clientWidth ?? 0) * (sizes[g - 1] / sizes.reduce((a, b) => a + b, 0))}
+            onStart={() => { start.current = sizes; }}
+            onDrag={(dx) => drag(g - 1, dx)}
+            onReset={() => usePanes.getState().set({ groups: [] })}
+          />
+        )}
         <section
-          key={g}
+          style={{ flexGrow: sizes[g] }}
           className={`vx-group ${count > 1 && g === focus ? 'focused' : ''}`}
           onPointerDownCapture={() => useStore.getState().focusGroup(g)}
           onFocusCapture={() => useStore.getState().focusGroup(g)}
@@ -99,6 +150,7 @@ function Groups() {
           <EditorHeader g={g} />
           <div className="vx-center"><Center g={g} /></div>
         </section>
+        </Fragment>
       ))}
     </div>
   );

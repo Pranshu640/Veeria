@@ -5,6 +5,7 @@ import { Icon, type IconName } from './Icon';
 import { Lumi } from '../lumi/Lumi';
 import { ModelChip, ModelList } from '../models/ModelPicker';
 import { usePrefs } from '../state/prefs';
+import { usePanes, useWinWidth, fitSide } from './panes';
 import { SearchPanel } from '../search/SearchPanel';
 import { Explorer, fileIcon } from './Explorer';
 import { SourceControl, DIFF_PREFIX } from '../git/SourceControl';
@@ -116,8 +117,11 @@ export function ActivityBar() {
 
 export function SidePanel() {
   const panel = useStore((s) => s.panel);
+  const saved = usePanes((p) => p.side);
+  const agentW = useStore((s) => (s.agentOpen ? s.agentWidth : 0));
+  const side = fitSide(useWinWidth(), saved, agentW);
   return (
-    <aside className="vx-side">
+    <aside className="vx-side" style={{ width: side }}>
       {panel === 'files' || panel === 'flow' ? <Explorer /> : panel === 'changes' ? <SourceControl /> : panel === 'search' ? <SearchPanel /> : panel === 'models' ? <div className="vx-models-panel"><ModelList /></div> : panel === 'learn' ? <LearnPanel /> : panel === 'history' ? <HistoryPanel /> : <Placeholder panel={panel} />}
     </aside>
   );
