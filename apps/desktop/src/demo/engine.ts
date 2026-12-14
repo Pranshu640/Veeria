@@ -613,22 +613,25 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         status('working', 'awake', 'checking your code');
         await tool(`Checking your version of ${s.file}`, 600);
         // The demo judges behaviour loosely, like the core: any name, quotes or order are fine.
-        const route = /\.post\(\s*['"`]\/login['"`]\s*,\s*\w+/.test(text);
-        const imported = /import[^;]*\bpostLogin\b[^;]*from/.test(text);
-        const cases = (COACH_CASES[s.id] ?? []).map((c, i) => ({ case: c, passed: i === 0 ? route : imported, note: i === 0 ? (route ? '' : 'no POST /login route yet') : (imported ? '' : 'postLogin is not imported') }));
+        // Only the login route step has scripted checks; any other step passes on syntax alone.
+        const checks = s.id === 's4'
+          ? [
+            { ok: /\.post\(\s*['"`]\/login['"`]\s*,\s*\w+/.test(text), why: 'no POST /login route yet' },
+            { ok: /import[^;]*\bpostLogin\b[^;]*from/.test(text), why: 'postLogin is not imported' },
+          ]
+          : [];
+        const cases = (COACH_CASES[s.id] ?? []).map((c, i) => ({ case: c, passed: checks[i]?.ok ?? true, note: checks[i]?.ok === false ? checks[i].why : '' }));
         const syntax = unbalanced(text);
-        const passed = route && imported && syntax.length === 0;
+        const passed = checks.every((c) => c.ok) && syntax.length === 0;
         const notes = passed
           ? [{ line: 1, text: 'Does what the step needs. Express runs routes in order, and nothing earlier matches /login.', severity: 'info' as const }]
           : [...syntax, { line: 1, text: 'Not quite yet: see the checks above.', severity: 'error' as const }];
         const handedRest = !passed && !!finishRest;
         emit({ type: 'coach.feedback', feedback: { stepId, passed: passed || handedRest, notes, behaviorChecked: true, stale: false, cases, handedRest } });
         if (passed) await applied(s, text);
-        else if (handedRest) {
-          // veeria finishes the rest: the demo just uses its own version.
-          const hs = [...hunks.values()].filter((h) => h.stepId === s.id);
-          await applied(s, compose(befores.get(s.id) ?? '', hs).text);
-        } else status('awaiting-you', 'look', 'your turn');
+        // Handed back: the person's version is written as it is (the core then adds a Review step to finish it).
+        else if (handedRest) await applied(s, text);
+        else status('awaiting-you', 'look', 'your turn');
         return;
       }
       default:
@@ -641,9 +644,17 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
     const stack: { c: string; line: number }[] = [];
     let line = 1;
-    for (const ch of text) {
-      if (ch === '\n') line++;
-      else if ('([{'.includes(ch)) stack.push({ c: ch, line });
+    let quote = '';
+    let comment = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\n') { line++; if (comment === '//') comment = ''; continue; }
+      // Skip strings and comments.
+      if (comment) { if (comment === '/*' && ch === '*' && text[i + 1] === '/') { comment = ''; i++; } continue; }
+      if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; continue; }
+      if (ch === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) { comment = '/' + text[i + 1]; i++; continue; }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+      if ('([{'.includes(ch)) stack.push({ c: ch, line });
       else if (ch in pairs) {
         if (stack.pop()?.c !== pairs[ch]) return [{ line, text: 'Syntax error here.', severity: 'error' as const }];
       }

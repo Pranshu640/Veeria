@@ -30,7 +30,7 @@ export const SETTINGS_TAB = 'veeria://settings';
 export const isViewTab = (t: string) => t.includes('://');
 
 /** One hint's place on the help ladder: 0 none yet, 1 nudge, 2 idea, 3 pseudocode, 4 the code. */
-export interface CoachRung { level: number; texts: string[]; loading?: boolean }
+export interface CoachRung { level: number; texts: string[]; loading?: boolean; error?: string }
 
 export interface CoachState {
   stepId: string;
@@ -40,6 +40,8 @@ export interface CoachState {
   /** The hint the person last asked about. */
   index: number;
   ladder: Record<string, CoachRung>;
+  /** The behaviour checks arrived (possibly none). */
+  casesDone?: boolean;
   /** Quick checks of the text as it is now. */
   live?: CoachLive;
   /** A check is running. */
@@ -315,6 +317,9 @@ const DEMO_PROJECT: OpenProject = { id: 'demo', name: 'taskly', rootPath: '/demo
 
 /** Calls the core and reports failures in the thread instead of dropping them. */
 export type Attachment = { id: string; label: string; text: string; path?: string };
+
+/** Sequence of live coach checks; only the newest result is used. */
+let liveSeq = 0;
 
 function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
   return call(name, args).catch((err: unknown) => {
@@ -1073,24 +1078,27 @@ export const useStore = create<State>((set, get) => ({
     const index = Math.max(0, c.hints.findIndex((h) => h.id === hintId));
     const level = r.level + 1;
     if (level === 4) return set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, level } } } });
-    set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, loading: true } } } });
+    set({ coach: { ...c, index, ladder: { ...c.ladder, [hintId]: { ...r, loading: true, error: undefined } } } });
     void call('coach_hint_ask', { stepId: c.stepId, hintId, level })
-      .then((t) => ({ level, text: String(t) }))
-      .catch((err: unknown) => ({ level: r.level, text: `veeria could not write that hint just now (${String(err)}).` }))
-      .then(({ level: lv, text }) => {
+      .then((t) => ({ ok: true, text: String(t) }))
+      .catch((err: unknown) => ({ ok: false, text: `veeria could not write that hint just now (${String(err).replace(/^Error: /, '')}). Try again.` }))
+      .then(({ ok, text }) => {
         const cur = get().coach;
         if (!cur || cur.stepId !== c.stepId) return;
         const now = cur.ladder[hintId] ?? { level: 0, texts: [] };
-        set({ coach: { ...cur, ladder: { ...cur.ladder, [hintId]: { level: lv, texts: lv > now.level ? [...now.texts, text] : now.texts, loading: false } } } });
+        const rung = ok && level > now.level ? { level, texts: [...now.texts, text] } : { level: now.level, texts: now.texts, error: ok ? undefined : text };
+        set({ coach: { ...cur, ladder: { ...cur.ladder, [hintId]: { ...rung, loading: false } } } });
       });
   },
   coachLive(text) {
     const c = get().coach;
     if (!c) return;
+    const seq = ++liveSeq;
     void call('coach_check', { stepId: c.stepId, text })
       .then((live) => {
         const cur = get().coach;
-        if (cur && cur.stepId === c.stepId) set({ coach: { ...cur, live: live as CoachLive } });
+        // Only the newest check counts; an older one can finish later.
+        if (seq === liveSeq && cur && cur.stepId === c.stepId) set({ coach: { ...cur, live: live as CoachLive } });
       })
       .catch(() => undefined);
   },
@@ -1128,8 +1136,18 @@ export const useStore = create<State>((set, get) => ({
     });
     const risky = pending.some((h) => h.tier !== 'routine');
     void Promise.all(symbols.map((symbol) => safeCall('hunk_confirm_symbol', { stepId, symbol }))).then((rs) => {
+      const failed = isDemo ? [] : symbols.filter((_, i) => rs[i] === undefined);
+      if (failed.length) {
+        // The core did not take these: show them as open again so ⇧↵ can retry.
+        set((s) => {
+          const hunks = { ...s.hunks };
+          for (const h of pending) if (h.tier === 'routine' && failed.includes(h.symbol) && hunks[h.id]?.decision === 'accepted') hunks[h.id] = { ...hunks[h.id], decision: 'pending' };
+          return { hunks };
+        });
+        return;
+      }
       // Apply only once the core has every confirm, and only if nothing else is open.
-      if (risky || rs.some((r) => r === undefined && !isDemo)) return;
+      if (risky) return;
       const left = Object.values(get().hunks).some((h) => h.stepId === stepId && h.decision === 'pending');
       if (!left) get().applyStep(stepId);
     });
@@ -1309,7 +1327,7 @@ function reduce(ev: ServerEvent) {
       if (s.coach?.stepId === ev.feedback.stepId) set({ coach: { ...s.coach, feedback: ev.feedback, checking: false } });
       break;
     case 'coach.cases':
-      if (s.coach?.stepId === ev.stepId) set({ coach: { ...s.coach, task: { ...s.coach.task, cases: ev.cases } } });
+      if (s.coach?.stepId === ev.stepId) set({ coach: { ...s.coach, task: { ...s.coach.task, cases: ev.cases }, casesDone: true } });
       break;
     case 'hunk.answered':
       set({ asks: { ...s.asks, [ev.hunkId]: { question: ev.question, answer: ev.answer, done: true } } });

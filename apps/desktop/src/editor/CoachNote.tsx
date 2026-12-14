@@ -47,7 +47,9 @@ export function CoachNote({ coach, onCheck, onInsert }: { coach: CoachState; onC
 
         <div className="vx-coach-sub muted">Done when</div>
         {task.cases.length === 0 ? (
-          <div className="muted" style={{ fontSize: 12 }}>veeria is writing the behaviour checks…</div>
+          <div className="muted" style={{ fontSize: 12 }}>
+            {coach.casesDone ? 'No behaviour checks this time: veeria judges your version by the goal above.' : 'veeria is writing the behaviour checks…'}
+          </div>
         ) : (
           <div className="vx-coach-list" data-testid="coach-cases">
             {task.cases.map((c, i) => {
@@ -92,6 +94,7 @@ export function CoachNote({ coach, onCheck, onInsert }: { coach: CoachState; onC
                       </button>
                     )}
                   </div>
+                  {r.error && <div className="vx-coach-rung" style={{ color: 'var(--removed)' }}>{r.error}</div>}
                   {r.texts.map((t, i) => (
                     <div key={i} className="vx-coach-rung">
                       <span className="muted">{RUNGS[i]}: </span>

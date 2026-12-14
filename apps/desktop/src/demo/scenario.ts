@@ -224,12 +224,14 @@ export const COACH: Record<string, CoachHint[]> = {
       text: 'Register POST /login and point it at postLogin.',
       reason: 'Same shape as the /register line above it.',
       ghost: "authRouter.post('/login', postLogin);",
+      old: '',
     },
     {
       id: 'c2', stepId: 's4', line: 2, symbol: 'imports',
       text: 'Import postLogin next to postRegister.',
       reason: 'The route uses postLogin now, but nothing imports it yet.',
       ghost: "import { postLogin, postRegister } from '../controllers/authController';",
+      old: "import { postRegister } from '../controllers/authController';\n",
     },
   ],
 };

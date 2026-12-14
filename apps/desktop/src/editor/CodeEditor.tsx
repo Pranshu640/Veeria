@@ -312,9 +312,18 @@ function CoachLayer({ editor }: { editor: Editor }) {
     return () => sub.dispose();
   }, [editor]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // "The code" rung: put the hint's code at its line, keeping the line's indent.
+  // "The code" rung: replace the lines the hint changes when they are still there, else insert at its line.
   const insert = (h: CoachHint) => {
     const m = editor.getModel()!;
+    const old = h.old.replace(/\n$/, '');
+    const found = old.trim() ? m.findMatches(old, false, false, true, null, false, 1)[0] : undefined;
+    if (found) {
+      const r = found.range;
+      editor.executeEdits('coach', [{ range: new monaco.Range(r.startLineNumber, 1, r.endLineNumber, m.getLineMaxColumn(r.endLineNumber)), text: h.ghost.replace(/\n$/, '') }]);
+      editor.setPosition({ lineNumber: r.startLineNumber, column: 1 });
+      editor.focus();
+      return;
+    }
     const ln = Math.min(h.line, m.getLineCount());
     const indent = m.getLineContent(ln).match(/^\s*/)?.[0] ?? '';
     const text = h.ghost.split('\n').map((l, i) => (i === 0 ? indent + l.trimStart() : l)).join('\n') + '\n';
