@@ -1023,6 +1023,10 @@ pub enum ServerEvent {
         /// Absent in events saved before VEE-094.
         #[serde(default)]
         task: CoachTask,
+        /// The file as the person starts it: `before` with a `TODO(veeria)` comment
+        /// where each part goes (hint lines point into this text). Empty in old events.
+        #[serde(default)]
+        scaffold: String,
     },
     /// The behaviour cases of a coach step, written after its hints arrived.
     #[serde(rename = "coach.cases")]

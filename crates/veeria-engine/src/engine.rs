@@ -3426,7 +3426,7 @@ impl Engine {
                     .join("\n")
             };
             let prompt = format!(
-                "A developer wrote one step of a plan themselves (coach mode). Judge whether their version does what the step needs.\n\nJudge behaviour, not style. These are all FINE and must never fail the step: different names for locals or parameters, a different order of imports or statements, different but equivalent logic or APIs, formatting, quotes, comments. Fail the step only for a real bug, a behaviour case that does not hold, or a name that other code needs being absent.\n\nFile: {}\nGoal: {}\nWhy: {}\nFunctions other code expects by name: {}\nBehaviour cases:\n{cases_txt}\n\nThe file before the step:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nFor each behaviour case, decide by reading their code whether it holds. Reply with JSON only: {{\"passed\": true|false, \"cases\": [{{\"n\": <case number>, \"passed\": true|false, \"note\": \"<short reason>\"}}], \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}. Use error only for what makes the step fail, warning for working but risky code, info for tips.",
+                "A developer wrote one step of a plan themselves (coach mode). Judge whether their version does what the step needs.\n\nJudge behaviour, not style. These are all FINE and must never fail the step: different names for locals or parameters, a different order of imports or statements, different but equivalent logic or APIs, formatting, quotes, comments. Lines with TODO(veeria) are guide comments from veeria; ignore them. Fail the step only for a real bug, a behaviour case that does not hold, or a name that other code needs being absent.\n\nFile: {}\nGoal: {}\nWhy: {}\nFunctions other code expects by name: {}\nBehaviour cases:\n{cases_txt}\n\nThe file before the step:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nFor each behaviour case, decide by reading their code whether it holds. Reply with JSON only: {{\"passed\": true|false, \"cases\": [{{\"n\": <case number>, \"passed\": true|false, \"note\": \"<short reason>\"}}], \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}. Use error only for what makes the step fail, warning for working but risky code, info for tips.",
                 step.file,
                 step.intent,
                 step.why,
@@ -3505,6 +3505,9 @@ impl Engine {
             });
         }
         let graded_pass = clean && (behavior_checked || apply_ungraded);
+        // Clean up: the guide comments never reach the file on disk.
+        let text = strip_coach_todos(text);
+        let text = text.as_str();
         let handed_rest = finish_rest && !graded_pass;
         let mut passed = graded_pass || handed_rest;
         let text = if text.ends_with('\n') {
@@ -5176,7 +5179,11 @@ impl Engine {
             .filter(|h| h.decision == HunkDecision::Pending)
             .count();
         if proposal.step.mode == ThreadMode::Coach && pending > 0 {
-            let hints = Self::coach_hints(&proposal);
+            let (scaffold, hints) = coach_scaffold(
+                &proposal.step.file,
+                &proposal.before,
+                Self::coach_hints(&proposal),
+            );
             let task = Self::coach_task(&proposal);
             self.0
                 .st
@@ -5190,6 +5197,7 @@ impl Engine {
                 before: proposal.before.clone(),
                 hints,
                 task: task.clone(),
+                scaffold,
             });
             let (e, pid, sid) = (self.clone(), pid.clone(), step_id.clone());
             let (file, before) = (proposal.step.file.clone(), proposal.before.clone());
@@ -6483,6 +6491,78 @@ pub fn extract_json(s: &str) -> Option<Value> {
     serde_json::from_str(&s[start..=end]).ok()
 }
 
+/// Marks veeria's guide comments in a coach scaffold.
+const COACH_TODO: &str = "TODO(veeria)";
+
+/// Line comment for a file, by extension: (open, close).
+fn comment_style(file: &str) -> (&'static str, &'static str) {
+    let ext = file.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "py" | "rb" | "sh" | "bash" | "zsh" | "yml" | "yaml" | "toml" | "r" | "pl" | "ex"
+        | "exs" => ("#", ""),
+        "html" | "htm" | "xml" | "svg" | "md" | "vue" | "svelte" => ("<!--", " -->"),
+        "css" => ("/*", " */"),
+        "sql" | "lua" | "hs" => ("--", ""),
+        _ => ("//", ""),
+    }
+}
+
+/// The coach starting file: `before` with a guide comment above each place the person
+/// writes, and the hints moved to point at those comments.
+fn coach_scaffold(file: &str, before: &str, mut hints: Vec<CoachHint>) -> (String, Vec<CoachHint>) {
+    let (open, close) = comment_style(file);
+    let mut lines: Vec<String> = before.lines().map(str::to_string).collect();
+    // Bottom-up, so earlier insertions don't move later anchors.
+    let mut order: Vec<usize> = (0..hints.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(hints[i].line));
+    for &i in &order {
+        let h = &hints[i];
+        let at = (h.line.max(1) as usize - 1).min(lines.len());
+        let indent: String = lines
+            .get(at)
+            .or_else(|| at.checked_sub(1).and_then(|p| lines.get(p)))
+            .map(|l| l.chars().take_while(|c| c.is_whitespace()).collect())
+            .unwrap_or_default();
+        let what = h.text.trim().trim_end_matches('.');
+        let why = h.reason.trim();
+        let mut text = format!("{indent}{open} {COACH_TODO}: {what}.");
+        if !why.is_empty() {
+            text.push(' ');
+            text.push_str(why);
+        }
+        text.push_str(close);
+        lines.insert(at, text);
+    }
+    // New 1-based lines: each hint's comment, counting comments placed above it.
+    for i in 0..hints.len() {
+        let line = hints[i].line.max(1);
+        let above = hints
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| o.line.max(1) < line || (o.line.max(1) == line && *j < i))
+            .count() as u32;
+        hints[i].line = line + above;
+    }
+    let mut out = lines.join("\n");
+    if before.ends_with('\n') || before.is_empty() {
+        out.push('\n');
+    }
+    (out, hints)
+}
+
+/// Drops veeria's guide comment lines.
+fn strip_coach_todos(text: &str) -> String {
+    let mut out: String = text
+        .lines()
+        .filter(|l| !l.contains(COACH_TODO))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// Free OpenCode models for coach helpers, lightest first.
 const LIGHT_CHAIN: &[&str] = &[
     "opencode/deepseek-v4.1-flash-free",
@@ -6516,6 +6596,35 @@ mod tests {
         assert!(Engine::coach_has(&fs, "authController.postLogin"));
         assert!(Engine::coach_has(&fs, "Auth.check"));
         assert!(!Engine::coach_has(&fs, "postLogout"));
+    }
+
+    #[test]
+    fn coach_scaffold_marks_each_place_and_cleans_up() {
+        let hint = |line: u32, text: &str| CoachHint {
+            id: text.into(),
+            step_id: "s".into(),
+            line,
+            text: text.into(),
+            reason: "why".into(),
+            ghost: String::new(),
+            symbol: String::new(),
+            old: String::new(),
+        };
+        let before = "import a\n\ndef f():\n    return 1\n";
+        let (s, hs) = coach_scaffold(
+            "x.py",
+            before,
+            vec![hint(4, "Return 2"), hint(1, "Import b")],
+        );
+        assert_eq!(
+            s,
+            "# TODO(veeria): Import b. why\nimport a\n\ndef f():\n    # TODO(veeria): Return 2. why\n    return 1\n"
+        );
+        assert_eq!(hs[0].line, 5);
+        assert_eq!(hs[1].line, 1);
+        assert_eq!(strip_coach_todos(&s), before);
+        let (s, _) = coach_scaffold("a.ts", "", vec![hint(1, "Add x")]);
+        assert_eq!(s, "// TODO(veeria): Add x. why\n");
     }
 
     #[test]

@@ -825,7 +825,12 @@ export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "typ
 /**
  * Absent in events saved before VEE-094.
  */
-task: CoachTask, } | { "type": "coach.cases", stepId: string, cases: Array<string>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+task: CoachTask, 
+/**
+ * The file as the person starts it: `before` with a `TODO(veeria)` comment
+ * where each part goes (hint lines point into this text). Empty in old events.
+ */
+scaffold: string, } | { "type": "coach.cases", stepId: string, cases: Array<string>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 
