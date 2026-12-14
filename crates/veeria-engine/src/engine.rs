@@ -147,6 +147,12 @@ struct State {
     counted_messages: HashSet<String>,
     reasoning_parts: HashSet<String>,
     coach_attempts: HashMap<Id, u32>,
+    /// Behaviour cases per coach step, written from the goal (not the agent's code).
+    coach_cases: HashMap<Id, Vec<String>>,
+    /// Hint ladder rungs already written: (hint id, level) -> text.
+    coach_ladder: HashMap<(Id, u8), String>,
+    /// The hints last sent for each coach step.
+    coach_hint_list: HashMap<Id, Vec<CoachHint>>,
     /// Last OpenCode activity per thread (ms), for the stall watchdog.
     last_activity: HashMap<Id, u64>,
     watchdogs: HashSet<Id>,
@@ -1007,7 +1013,8 @@ impl Engine {
                             p.hunk_step.get(hunk_id).cloned()
                         }
                         ServerEvent::StepApplied { step_id, .. }
-                        | ServerEvent::CoachHints { step_id, .. } => Some(step_id.clone()),
+                        | ServerEvent::CoachHints { step_id, .. }
+                        | ServerEvent::CoachCases { step_id, .. } => Some(step_id.clone()),
                         ServerEvent::CheckResult { result } => Some(result.step_id.clone()),
                         ServerEvent::CoachFeedback { feedback } => Some(feedback.step_id.clone()),
                         _ => None,
@@ -3119,28 +3126,115 @@ impl Engine {
             .collect()
     }
 
-    /// The person submits their own version of a coach-mode step.
-    pub async fn coach_submit(
+    /// The functions a coach step must define: the plan's named symbols, or else
+    /// the new ones in the agent's version. Only names, never their code.
+    fn coach_required(p: &crate::gate::Proposal) -> Vec<String> {
+        let planned: Vec<String> = p
+            .step
+            .planned_symbols
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != TOP_LEVEL && s != "imports")
+            .collect();
+        if !planned.is_empty() {
+            return planned;
+        }
+        let target = graph::parse(&p.step.file, &p.after).unwrap_or_default();
+        let before = graph::parse(&p.step.file, &p.before).unwrap_or_default();
+        let mut out = vec![];
+        for s in &target.symbols {
+            if s.qualified != TOP_LEVEL
+                && !before.symbols.iter().any(|b| b.qualified == s.qualified)
+                && !out.contains(&s.qualified)
+            {
+                out.push(s.qualified.clone());
+            }
+        }
+        out
+    }
+
+    fn coach_task(p: &crate::gate::Proposal) -> CoachTask {
+        CoachTask {
+            intent: p.step.intent.clone(),
+            why: p.step.why.clone(),
+            required: Self::coach_required(p),
+            cases: vec![],
+        }
+    }
+
+    /// The words of a hint the person was shown ("what to write").
+    fn coach_hint_text(&self, step_id: &str, hint_id: &str) -> Option<String> {
+        let st = self.0.st.lock().unwrap();
+        st.coach_hint_list
+            .get(step_id)?
+            .iter()
+            .find(|h| h.id == hint_id)
+            .map(|h| format!("{} ({}, near line {})", h.text, h.symbol, h.line))
+    }
+
+    /// Whether `fs` defines `name` (qualified, short, or as the last part of a dotted name).
+    fn coach_has(fs: &graph::symbols::FileSymbols, name: &str) -> bool {
+        let last = name.rsplit(['.', ':', ' ']).next().unwrap_or(name);
+        fs.symbols
+            .iter()
+            .any(|m| m.qualified == name || m.short == name || m.short == last)
+    }
+
+    /// Writes the behaviour cases for a coach step from its goal, in the background.
+    async fn coach_write_cases(
         &self,
+        pid: &str,
         step_id: &str,
-        text: &str,
-        apply_ungraded: bool,
-    ) -> Result<CoachFeedback> {
-        let (pid, g) = self.gate_for_step(step_id)?;
-        let (step, target, before) = {
-            let gg = g.lock().unwrap();
-            let p = gg.proposal(step_id).map_err(gate_err)?;
-            (p.step.clone(), p.after.clone(), p.before.clone())
+        file: &str,
+        before: &str,
+        task: &CoachTask,
+    ) {
+        let prompt = format!(
+            "A developer is about to write one step of a change themselves. Write 2 to 5 behaviour checks that any correct version of this step must pass, whatever names, order or style they choose. Each check is one short plain sentence about behaviour (inputs and expected result), not about how the code is written.\n\nFile: {file}\nGoal: {}\nWhy: {}\nFunctions other code expects by name: {}\n\nThe file before the step:\n```\n{}\n```\n\nReply with JSON only: {{\"cases\": [\"...\"]}}",
+            task.intent,
+            task.why,
+            if task.required.is_empty() { "none".into() } else { task.required.join(", ") },
+            clip(before, 12_000),
+        );
+        let Some(cases) = self
+            .oneshot(pid, &prompt)
+            .await
+            .ok()
+            .as_deref()
+            .and_then(extract_json)
+            .and_then(|v| v["cases"].as_array().cloned())
+        else {
+            return;
         };
-        let attempt = {
-            let mut st = self.0.st.lock().unwrap();
-            let a = st.coach_attempts.entry(step_id.into()).or_insert(0);
-            *a += 1;
-            *a
-        };
+        let cases: Vec<String> = cases
+            .iter()
+            .filter_map(|c| c.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .take(5)
+            .collect();
+        if cases.is_empty() {
+            return;
+        }
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .coach_cases
+            .insert(step_id.into(), cases.clone());
+        self.emit(ServerEvent::CoachCases {
+            step_id: step_id.into(),
+            cases,
+        });
+    }
+
+    /// Quick checks while the person types: syntax and the required functions. No model call.
+    pub fn coach_check(&self, step_id: &str, text: &str) -> Result<CoachLive> {
+        let (_, g) = self.gate_for_step(step_id)?;
+        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let required = Self::coach_required(&p);
         let mut notes = vec![];
-        // 1. Syntax (tree-sitter).
-        if let Some(fs) = graph::parse(&step.file, text) {
+        let fs = graph::parse(&p.step.file, text);
+        if let Some(fs) = &fs {
             for l in fs.syntax_errors.iter().take(3) {
                 notes.push(CoachNote {
                     line: *l,
@@ -3148,36 +3242,142 @@ impl Engine {
                     severity: Severity::Error,
                 });
             }
-            // 2. Every function the proposal adds must exist.
-            let target_syms = graph::parse(&step.file, &target).unwrap_or_default();
-            let before_syms = graph::parse(&step.file, &before).unwrap_or_default();
-            for s in &target_syms.symbols {
-                let new = !before_syms
-                    .symbols
-                    .iter()
-                    .any(|b| b.qualified == s.qualified);
-                if new
-                    && s.qualified != TOP_LEVEL
-                    && !fs
-                        .symbols
-                        .iter()
-                        .any(|m| m.qualified == s.qualified || m.short == s.short)
-                {
+        }
+        let required = required
+            .into_iter()
+            .map(|name| CoachRequirement {
+                done: match &fs {
+                    Some(fs) => Self::coach_has(fs, &name),
+                    // Basic-support language: no parser, so look for the name.
+                    None => text.contains(name.rsplit(['.', ':', ' ']).next().unwrap_or(&name)),
+                },
+                name,
+            })
+            .collect();
+        Ok(CoachLive {
+            step_id: step_id.into(),
+            notes,
+            required,
+        })
+    }
+
+    /// One rung of the hint ladder: 1 nudge, 2 the idea, 3 pseudocode. Never the code itself.
+    pub async fn coach_hint_ask(&self, step_id: &str, hint_id: &str, level: u8) -> Result<String> {
+        let level = level.clamp(1, 3);
+        if let Some(t) = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .coach_ladder
+            .get(&(hint_id.to_string(), level))
+        {
+            return Ok(t.clone());
+        }
+        let (pid, g) = self.gate_for_step(step_id)?;
+        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let ask = match level {
+            1 => "a one-sentence nudge: what to think about first. No code, no names from the answer.",
+            2 => "the idea behind it in two or three sentences: which approach or API fits and why. No code.",
+            _ => "short pseudocode (3 to 8 lines, plain words, not the real language) for this part.",
+        };
+        let prompt = format!(
+            "A developer is writing one part of a step themselves and asked for help. Give {ask}\n\nStep goal: {}\nFile: {}\nThe part they are on: {}\n\nOne correct version, for your eyes only (do not quote it, and do not require its names or style):\n```\n{}\n```\n\nReply with the hint text only.",
+            p.step.intent,
+            p.step.file,
+            self.coach_hint_text(step_id, hint_id).unwrap_or_else(|| p.step.intent.clone()),
+            clip(&p.after, 12_000),
+        );
+        let t = self.oneshot(&pid, &prompt).await?.trim().to_string();
+        if t.is_empty() {
+            bail!("veeria could not write a hint just now; try again");
+        }
+        self.0
+            .st
+            .lock()
+            .unwrap()
+            .coach_ladder
+            .insert((hint_id.into(), level), t.clone());
+        Ok(t)
+    }
+
+    /// The person submits their own version of a coach-mode step. It is judged
+    /// against the step's goal, required names and behaviour cases, not against
+    /// the agent's own version (names, order and style are theirs to choose).
+    pub async fn coach_submit(
+        &self,
+        step_id: &str,
+        text: &str,
+        apply_ungraded: bool,
+        finish_rest: bool,
+    ) -> Result<CoachFeedback> {
+        let (pid, g) = self.gate_for_step(step_id)?;
+        let p = g.lock().unwrap().proposal(step_id).map_err(gate_err)?.clone();
+        let step = p.step.clone();
+        let required = Self::coach_required(&p);
+        let attempt = {
+            let mut st = self.0.st.lock().unwrap();
+            let a = st.coach_attempts.entry(step_id.into()).or_insert(0);
+            *a += 1;
+            *a
+        };
+        let cases_now = self
+            .0
+            .st
+            .lock()
+            .unwrap()
+            .coach_cases
+            .get(step_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut notes = vec![];
+        let mut syntax_ok = true;
+        // 1. Syntax (tree-sitter).
+        if let Some(fs) = graph::parse(&step.file, text) {
+            for l in fs.syntax_errors.iter().take(3) {
+                syntax_ok = false;
+                notes.push(CoachNote {
+                    line: *l,
+                    text: "Syntax error here.".into(),
+                    severity: Severity::Error,
+                });
+            }
+            // 2. Names other code expects. A warning: the grader decides if it matters.
+            for name in &required {
+                if !Self::coach_has(&fs, name) {
                     notes.push(CoachNote {
                         line: 1,
-                        text: format!("{} is missing; the plan needs it.", s.qualified),
-                        severity: Severity::Error,
+                        text: format!(
+                            "{name} is not defined. The plan names it, so other steps may call it by that name."
+                        ),
+                        severity: Severity::Warning,
                     });
                 }
             }
         }
-        // 3. veeria reviews behaviour against the agent's version. A missing or
-        // unreadable answer is "ungraded", never "passed" (audit #18).
+        // 3. Behaviour: goal + cases + their code. A missing or unreadable answer is
+        // "ungraded", never "passed" (audit #18).
         let mut behavior_checked = false;
-        if notes.iter().all(|n| n.severity != Severity::Error) {
+        let mut case_results: Vec<CoachCaseResult> = vec![];
+        if syntax_ok {
+            let cases_txt = if cases_now.is_empty() {
+                "(none written yet: judge by the goal)".to_string()
+            } else {
+                cases_now
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| format!("{}. {c}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             let prompt = format!(
-                "A developer wrote this step themselves in coach mode. Step: {} ({}).\n\nReference version from the agent:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nDoes their version do what the step needs? Small style differences are fine. Reply with JSON only: {{\"passed\": true|false, \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}",
-                step.intent, step.file, target, text
+                "A developer wrote one step of a plan themselves (coach mode). Judge whether their version does what the step needs.\n\nJudge behaviour, not style. These are all FINE and must never fail the step: different names for locals or parameters, a different order of imports or statements, different but equivalent logic or APIs, formatting, quotes, comments. Fail the step only for a real bug, a behaviour case that does not hold, or a name that other code needs being absent.\n\nFile: {}\nGoal: {}\nWhy: {}\nFunctions other code expects by name: {}\nBehaviour cases:\n{cases_txt}\n\nThe file before the step:\n```\n{}\n```\n\nTheir version:\n```\n{}\n```\n\nFor each behaviour case, decide by reading their code whether it holds. Reply with JSON only: {{\"passed\": true|false, \"cases\": [{{\"n\": <case number>, \"passed\": true|false, \"note\": \"<short reason>\"}}], \"notes\": [{{\"line\": <line in their version>, \"text\": \"<short note>\", \"severity\": \"info\"|\"warning\"|\"error\"}}]}}. Use error only for what makes the step fail, warning for working but risky code, info for tips.",
+                step.file,
+                step.intent,
+                step.why,
+                if required.is_empty() { "none".into() } else { required.join(", ") },
+                clip(&p.before, 12_000),
+                clip(text, 16_000),
             );
             let ans = self.oneshot(&pid, &prompt).await.ok();
             if let Some(v) = ans
@@ -3186,33 +3386,59 @@ impl Engine {
                 .filter(|v| v["passed"].is_boolean())
             {
                 behavior_checked = true;
+                for n in v["notes"].as_array().cloned().unwrap_or_default() {
+                    let severity = match n["severity"].as_str() {
+                        Some("error") => Severity::Error,
+                        Some("warning") => Severity::Warning,
+                        _ => Severity::Info,
+                    };
+                    let t = n["text"].as_str().unwrap_or("").trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    notes.push(CoachNote {
+                        line: n["line"].as_u64().unwrap_or(1).max(1) as u32,
+                        text: t.into(),
+                        severity,
+                    });
+                }
+                let answered = v["cases"].as_array().cloned().unwrap_or_default();
+                for (i, c) in cases_now.iter().enumerate() {
+                    let a = answered
+                        .iter()
+                        .find(|a| a["n"].as_u64() == Some(i as u64 + 1))
+                        .or_else(|| answered.get(i));
+                    case_results.push(CoachCaseResult {
+                        case: c.clone(),
+                        passed: a.and_then(|a| a["passed"].as_bool()),
+                        note: a
+                            .and_then(|a| a["note"].as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string(),
+                    });
+                }
+                let failed_cases = case_results
+                    .iter()
+                    .filter(|c| c.passed == Some(false))
+                    .count();
+                if (v["passed"] == Value::Bool(false) || failed_cases > 0)
+                    && !notes.iter().any(|n| n.severity == Severity::Error)
                 {
-                    for n in v["notes"].as_array().cloned().unwrap_or_default() {
-                        let severity = match n["severity"].as_str() {
-                            Some("error") => Severity::Error,
-                            Some("warning") => Severity::Warning,
-                            _ => Severity::Info,
-                        };
-                        notes.push(CoachNote {
-                            line: n["line"].as_u64().unwrap_or(1) as u32,
-                            text: n["text"].as_str().unwrap_or("").into(),
-                            severity,
-                        });
-                    }
-                    if v["passed"] == Value::Bool(false)
-                        && !notes.iter().any(|n| n.severity == Severity::Error)
-                    {
-                        notes.push(CoachNote {
-                            line: 1,
-                            text: "Not quite yet; see the notes above.".into(),
-                            severity: Severity::Error,
-                        });
-                    }
+                    notes.push(CoachNote {
+                        line: 1,
+                        text: if failed_cases > 0 {
+                            format!("Not quite yet: {failed_cases} behaviour check(s) do not hold.")
+                        } else {
+                            "Not quite yet; see the notes.".into()
+                        },
+                        severity: Severity::Error,
+                    });
                 }
             }
         }
         let clean = !notes.iter().any(|n| n.severity == Severity::Error);
-        if clean && !behavior_checked {
+        if clean && !behavior_checked && !finish_rest {
             notes.push(CoachNote {
                 line: 1,
                 text: if apply_ungraded {
@@ -3223,7 +3449,9 @@ impl Engine {
                 severity: Severity::Warning,
             });
         }
-        let mut passed = clean && (behavior_checked || apply_ungraded);
+        let graded_pass = clean && (behavior_checked || apply_ungraded);
+        let handed_rest = finish_rest && !graded_pass;
+        let mut passed = graded_pass || handed_rest;
         let text = if text.ends_with('\n') {
             text.to_string()
         } else {
@@ -3265,6 +3493,8 @@ impl Engine {
             notes,
             behavior_checked,
             stale,
+            cases: case_results,
+            handed_rest: handed_rest && passed,
         };
         self.emit(ServerEvent::CoachFeedback {
             feedback: fb.clone(),
@@ -3275,6 +3505,7 @@ impl Engine {
                 let mut fb = fb.clone();
                 fb.passed = false;
                 fb.stale = true;
+                fb.handed_rest = false;
                 fb.notes.push(CoachNote {
                     line: 1,
                     text: format!(
@@ -3288,10 +3519,39 @@ impl Engine {
                 });
                 return Ok(fb);
             }
-            let note = format!(
+            let mut note = format!(
                 "The person wrote step {} ({}) themselves in coach mode (attempt {attempt}). Their version is now on disk:\n```\n{}\n```\nTreat it as the source of truth; it may differ from yours.",
                 step.order, step.file, text
             );
+            if fb.handed_rest {
+                let left = fb
+                    .notes
+                    .iter()
+                    .filter(|n| n.severity != Severity::Info)
+                    .map(|n| format!("- line {}: {}", n.line, n.text))
+                    .chain(
+                        fb.cases
+                            .iter()
+                            .filter(|c| c.passed == Some(false))
+                            .map(|c| format!("- not yet: {} ({})", c.case, c.note)),
+                    )
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let fix = g
+                    .lock()
+                    .unwrap()
+                    .add_follow_step(
+                        step_id,
+                        format!("Finish step {}: {}", step.order, step.intent),
+                        "the person wrote most of it and asked veeria to finish the rest".into(),
+                        Some(ThreadMode::Review),
+                    )
+                    .map_err(gate_err)?;
+                note.push_str(&format!(
+                    "\n\nThey asked you to finish what is left. Keep their names and structure; change only what is needed. Open issues:\n{left}\nThe finishing step is stepId {} on {}.",
+                    fix.id, fix.file
+                ));
+            }
             self.after_write(&pid, &g, step_id, &text, before_ref, Some(note))
                 .await?;
         }
@@ -4839,12 +5099,23 @@ impl Engine {
             .count();
         if proposal.step.mode == ThreadMode::Coach && pending > 0 {
             let hints = Self::coach_hints(&proposal);
+            let task = Self::coach_task(&proposal);
+            self.0
+                .st
+                .lock()
+                .unwrap()
+                .coach_hint_list
+                .insert(step_id.clone(), hints.clone());
             self.emit(ServerEvent::CoachHints {
                 step_id: step_id.clone(),
                 file: proposal.step.file.clone(),
                 before: proposal.before.clone(),
                 hints,
+                task: task.clone(),
             });
+            let (e, pid, sid) = (self.clone(), pid.clone(), step_id.clone());
+            let (file, before) = (proposal.step.file.clone(), proposal.before.clone());
+            tokio::spawn(async move { e.coach_write_cases(&pid, &sid, &file, &before, &task).await });
             self.status(
                 thread_id,
                 ThreadStatus::AwaitingYou,
@@ -6827,4 +7098,16 @@ mod tests {
         );
         assert_eq!(privacy_of("anthropic/claude", false), Privacy::Retained);
     }
+}
+
+/// At most `max` bytes of `s`, cut on a char boundary, with a marker when cut.
+fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… (cut)", &s[..end])
 }

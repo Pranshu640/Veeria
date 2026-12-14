@@ -835,6 +835,26 @@ impl Gate {
 
     /// After a failed check: a new step for the same file, right after `step_id`.
     pub fn add_fix_step(&mut self, step_id: &str, problem: &str) -> R<Step> {
+        let intent = format!(
+            "Fix the failed check: {}",
+            problem.lines().next().unwrap_or(problem)
+        );
+        self.add_follow_step(
+            step_id,
+            intent,
+            "a check failed after the previous step".into(),
+            None,
+        )
+    }
+
+    /// A step right after `step_id`, on the same file. `mode` defaults to the base step's.
+    pub fn add_follow_step(
+        &mut self,
+        step_id: &str,
+        intent: String,
+        why: String,
+        mode: Option<ThreadMode>,
+    ) -> R<Step> {
         let pid = self
             .step_plan
             .get(step_id)
@@ -855,15 +875,12 @@ impl Gate {
             plan_id: pid.clone(),
             order: 0,
             file: base.file.clone(),
-            intent: format!(
-                "Fix the failed check: {}",
-                problem.lines().next().unwrap_or(problem)
-            ),
-            why: "a check failed after the previous step".into(),
+            intent,
+            why,
             planned_symbols: vec![],
             tier: Tier::Routine,
             status: StepStatus::Planned,
-            mode: base.mode,
+            mode: mode.unwrap_or(base.mode),
         };
         plan.steps.insert(pos + 1, fix.clone());
         for (i, s) in plan.steps.iter_mut().enumerate() {

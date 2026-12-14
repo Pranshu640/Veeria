@@ -123,6 +123,20 @@ export type ClarifyAnswer = { threadId: string, answers: { [key in string]: stri
 
 export type ClarifyQuestion = { id: string, question: string, suggestions: Array<string>, };
 
+/**
+ * How the person's version did on one behaviour case.
+ */
+export type CoachCaseResult = { case: string, 
+/**
+ * None when the grader did not say.
+ */
+passed: boolean | null, note: string, };
+
+/**
+ * Coach mode: quick checks of the current text while the person types.
+ */
+export type CoachCheck = { stepId: string, text: string, };
+
 export type CoachFeedback = { stepId: string, passed: boolean, notes: Array<CoachNote>, 
 /**
  * False when veeria could not check behaviour (no model answer, or an
@@ -134,7 +148,16 @@ behaviorChecked: boolean,
  * True when the file changed on disk while veeria was checking: nothing
  * was written and the person's version is kept.
  */
-stale: boolean, };
+stale: boolean, 
+/**
+ * One entry per behaviour case of the task.
+ */
+cases: Array<CoachCaseResult>, 
+/**
+ * The person's version was written although it did not pass, and veeria
+ * was asked to finish the rest as a fix step.
+ */
+handedRest: boolean, };
 
 /**
  * Coach mode: let the agent write this step after all (becomes a normal review).
@@ -158,14 +181,52 @@ text: string, reason: string,
  */
 ghost: string, symbol: string, };
 
+/**
+ * Coach mode: one rung of the hint ladder. Level 1 is a nudge, 2 the idea
+ * behind it, 3 pseudocode. (The code itself is the hint's `ghost`.)
+ */
+export type CoachHintAsk = { stepId: string, hintId: string, level: number, };
+
+/**
+ * Coach mode: quick checks while the person types (no model call).
+ */
+export type CoachLive = { stepId: string, 
+/**
+ * Syntax errors in the current text.
+ */
+notes: Array<CoachNote>, required: Array<CoachRequirement>, };
+
 export type CoachNote = { line: number, text: string, severity: Severity, };
+
+export type CoachRequirement = { name: string, done: boolean, };
 
 export type CoachSubmit = { stepId: string, text: string, 
 /**
  * The person chose to apply their version although veeria could not
  * check its behaviour.
  */
-applyUngraded: boolean | null, };
+applyUngraded: boolean | null, 
+/**
+ * Write the person's version even if it does not pass, and have veeria
+ * finish what is left as a fix step.
+ */
+finishRest: boolean | null, };
+
+/**
+ * Coach mode: what the whole step needs, shown as a task card. Written from the
+ * plan and the goal, never from the agent's own code.
+ */
+export type CoachTask = { intent: string, why: string, 
+/**
+ * Functions the plan expects in this file. Other steps may call them, so
+ * a missing one is flagged, but how they are written is up to the person.
+ */
+required: Array<string>, 
+/**
+ * Behaviour the step must have, in plain words ("an unknown email gets 401").
+ * Filled in by a `coach.cases` event once veeria has written them.
+ */
+cases: Array<string>, };
 
 /**
  * Python files only for now. Send the whole text on open and on each change.
@@ -756,7 +817,7 @@ glob: string | null, };
 /**
  * Events pushed from the core to the UI over the Tauri event `veeria://event`.
  */
-export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "thread.deleted", threadId: string, projectId: string, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
+export type ServerEvent = { "type": "thread.updated", thread: Thread, } | { "type": "thread.deleted", threadId: string, projectId: string, } | { "type": "agent.delta", threadId: string, messageId: string, text: string, done?: boolean, } | { "type": "agent.tool", threadId: string, activity: ToolActivity, } | { "type": "agent.status", threadId: string, status: ThreadStatus, mood: LumiMood, line: string, } | { "type": "agent.error", threadId: string, message: string, } | { "type": "clarify.asked", threadId: string, questions: Array<ClarifyQuestion>, } | { "type": "plan.proposed", plan: Plan, graph: GraphDelta, } | { "type": "plan.updated", plan: Plan, } | { "type": "step.proposed", step: Step, hunks: Array<Hunk>, before: string, graph: GraphDelta, } | { "type": "hunk.updated", hunk: Hunk, } | { "type": "hunk.answered", hunkId: string, question: string, answer: string, } | { "type": "step.applied", stepId: string, after: string, } | { "type": "check.result", result: CheckResult, } | { "type": "coach.hints", stepId: string, file: string, before: string, hints: Array<CoachHint>, task: CoachTask, } | { "type": "coach.cases", stepId: string, cases: Array<string>, } | { "type": "coach.feedback", feedback: CoachFeedback, } | { "type": "questions.asked", set: QuestionSet, } | { "type": "questions.graded", setId: string, feedback: Array<AnswerFeedback>, cleared: boolean, } | { "type": "usage.updated", usage: UsageInfo, } | { "type": "provider.limited", provider: string, resetAt: number, } | { "type": "fs.changed", projectId: string, paths: Array<string>, } | { "type": "command.requested", run: CommandRun, } | { "type": "command.output", threadId: string, runId: string, stream: CommandStream, chunk: string, } | { "type": "command.updated", run: CommandRun, } | { "type": "lsp.diagnostics", projectId: string, path: string, diagnostics: Array<LspDiagnostic>, } | { "type": "walkthrough.updated", walkthrough: Walkthrough, } | { "type": "log.line", line: LogLine, } | { "type": "settings.changed", projectId?: string, settings: SettingsSnapshot, };
 
 export type SettingsGet = { projectId: string | null, };
 
