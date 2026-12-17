@@ -698,7 +698,7 @@ async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
 /// Sends `sig` to the process group led by `pid`. Never to group 0 or 1, or to a
 /// pid that doesn't fit, which would mean our own group or every process.
 #[cfg(unix)]
-fn signal_group(pid: u32, sig: libc::c_int) {
+pub(crate) fn signal_group(pid: u32, sig: libc::c_int) {
     let Ok(pgid) = libc::pid_t::try_from(pid) else {
         return;
     };
