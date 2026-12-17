@@ -587,7 +587,7 @@ export const useStore = create<State>((set, get) => ({
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
-      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, preview: s.preview && gone(s.preview) ? null : s.preview, pinned: s.pinned.filter((p) => !gone(p)), closed: s.closed.filter((p) => !gone(p)), groups: s.groups.map((g) => { const t = g.tabs.filter((x) => !gone(x)); return { tabs: t, active: g.active && gone(g.active) ? t[t.length - 1] ?? null : g.active, preview: g.preview && gone(g.preview) ? null : g.preview, pinned: g.pinned.filter((x) => !gone(x)) }; }), files: keep(s.files), saved: keep(s.saved) };
+      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, preview: s.preview && gone(s.preview) ? null : s.preview, pinned: s.pinned.filter((p) => !gone(p)), closed: s.closed.filter((p) => !gone(p)), groups: s.groups.map((g) => { const t = g.tabs.filter((x) => !gone(x)); return { tabs: t, active: g.active && gone(g.active) ? t[t.length - 1] ?? null : g.active, preview: g.preview && gone(g.preview) ? null : g.preview, pinned: g.pinned.filter((x) => !gone(x)) }; }), files: keep(s.files), saved: keep(s.saved), conflicts: keep(s.conflicts), binary: keep(s.binary) };
     });
   },
   setTheme(theme) {
