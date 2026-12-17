@@ -2,7 +2,6 @@
 //! batched over a short window, filtered by .gitignore, sent as project-relative
 //! paths.
 
-use crate::LockExt;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
@@ -97,6 +96,7 @@ pub fn relevant(root: &Path, ignore: &Gitignore, p: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LockExt;
     use std::sync::{Arc, Mutex};
 
     #[test]
