@@ -6,12 +6,16 @@ import { Icon } from '../shell/Icon';
 import { ago } from './HistoryPanel';
 import { lineDiff, lineOps } from './lineDiff';
 
-/** Files changed by a rewind or its undo: reload them from disk, and the tree if files came or went. */
-async function reload(paths: string[]) {
+/** Files changed by a rewind or its undo: reload them from disk, and the tree if files came or went.
+ *  A file the rewind deleted (`deleted`, from the preview) and that is gone from disk loses its tab
+ *  and buffer, so the old text is not left open where a save would write it back. */
+async function reload(paths: string[], deleted: string[]) {
   const st = useStore.getState();
+  const gone: string[] = [];
   for (const p of paths) {
-    try { st.setDisk(p, (await call('fs_read', { projectId: projectId(), path: p })) as string); } catch { /* deleted by the rewind */ }
+    try { st.setDisk(p, (await call('fs_read', { projectId: projectId(), path: p })) as string); } catch { if (deleted.includes(p)) gone.push(p); }
   }
+  if (gone.length) st.forgetPaths(gone);
   await st.loadTree();
 }
 
@@ -70,7 +74,8 @@ export function Timeline() {
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true); setErr(null);
-    try { const paths = (await fn()) as string[]; await reload(paths); setOpen(null); setGen((n) => n + 1); }
+    const deleted = preview?.files.filter((f) => f.restored == null).map((f) => f.path) ?? [];
+    try { const paths = (await fn()) as string[]; await reload(paths, deleted); setOpen(null); setGen((n) => n + 1); }
     catch (e) { setErr(String(e).replace(/^Error: /, '')); }
     finally { setBusy(false); }
   };
