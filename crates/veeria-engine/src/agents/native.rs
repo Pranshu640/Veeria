@@ -11,6 +11,7 @@
 
 use super::{AgentEvent, Start};
 use crate::attach::FilePart;
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -381,7 +382,7 @@ impl Native {
             .push(user_message(self.api.style(), text, files));
         let _ = turn.events.send((turn.session.clone(), AgentEvent::Busy));
         // Held across the spawn so a Stop can't slip in before the handle is stored.
-        let mut run = self.run.lock().unwrap();
+        let mut run = self.run.lk();
         let task = tokio::spawn(async move {
             if let Err(e) = turn.run().await {
                 let _ = turn
@@ -395,7 +396,7 @@ impl Native {
     }
 
     pub async fn abort(&self) {
-        if let Some(h) = self.run.lock().unwrap().take() {
+        if let Some(h) = self.run.lk().take() {
             if !h.is_finished() {
                 h.abort();
                 let _ = self
@@ -776,7 +777,7 @@ impl Turn {
     async fn call_model(&self, message_id: &str) -> Result<Reply> {
         let style = self.api.style();
         let body = {
-            let h = self.history.lock().unwrap();
+            let h = self.history.lk();
             request_body(style, &self.model, &self.instructions, &h)
         };
         let url = format!("{}{}", self.api.base_url(), self.api.chat_path());

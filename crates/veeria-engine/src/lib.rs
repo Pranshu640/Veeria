@@ -20,3 +20,16 @@ pub mod watch;
 
 pub use engine::{Engine, EngineConfig};
 pub use veeria_protocol as protocol;
+
+/// Locks a mutex even if a thread panicked while holding it. One panic (a bug in one
+/// request) must not turn every later call into a panic too: the data is still usable.
+pub(crate) trait LockExt<T: ?Sized> {
+    fn lk(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T: ?Sized> LockExt<T> for std::sync::Mutex<T> {
+    fn lk(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}

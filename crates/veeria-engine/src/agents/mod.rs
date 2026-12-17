@@ -20,6 +20,7 @@ pub mod native;
 pub mod rpc;
 
 use crate::attach::FilePart;
+use crate::LockExt;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -520,7 +521,7 @@ pub fn tail_stderr(stderr: Option<tokio::process::ChildStderr>) -> Arc<std::sync
             let mut lines = tokio::io::BufReader::new(err).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 tracing::debug!("agent stderr: {line}");
-                let mut s = t.lock().unwrap();
+                let mut s = t.lk();
                 s.push_str(&line);
                 s.push('\n');
                 if s.len() > 4000 {

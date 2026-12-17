@@ -1,6 +1,7 @@
 //! Newline-delimited JSON-RPC 2.0 over a child's stdin and stdout, as spoken by
 //! `codex app-server` and by ACP agents (`gemini --acp`, `agy acp`).
 
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -77,7 +78,7 @@ impl Peer {
                         });
                     }
                     (None, Some(id)) => {
-                        let waiter = id.as_u64().and_then(|n| pending.lock().unwrap().remove(&n));
+                        let waiter = id.as_u64().and_then(|n| pending.lk().remove(&n));
                         if let Some(w) = waiter {
                             let r = match v.get("error").filter(|e| !e.is_null()) {
                                 Some(e) => Err(e.clone()),
@@ -90,7 +91,7 @@ impl Peer {
                 }
             }
             // Fail whatever still waits: the process is gone.
-            pending.lock().unwrap().clear();
+            pending.lk().clear();
             let _ = tx.send(Incoming::Closed);
         });
         (peer, rx)
@@ -110,12 +111,12 @@ impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lk().insert(id, tx);
         if let Err(e) = self
             .write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await
         {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lk().remove(&id);
             return Err(e);
         }
         match rx.await {

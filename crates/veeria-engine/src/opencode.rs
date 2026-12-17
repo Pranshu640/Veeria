@@ -5,6 +5,7 @@
 //! and permissions that deny OpenCode's own write tools), then talks to it over
 //! the HTTP API and follows its SSE event stream.
 
+use crate::LockExt;
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -92,7 +93,7 @@ pub async fn check_version(bin: &Path) -> Result<String> {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
-    if let Some(v) = seen.lock().unwrap().get(bin) {
+    if let Some(v) = seen.lk().get(bin) {
         return Ok(v.clone());
     }
     let out = tokio::time::timeout(
@@ -126,7 +127,7 @@ pub async fn check_version(bin: &Path) -> Result<String> {
     if v.is_empty() || !v.chars().next().unwrap().is_ascii_digit() {
         bail!("`opencode --version` printed no version");
     }
-    seen.lock().unwrap().insert(bin.to_path_buf(), v.clone());
+    seen.lk().insert(bin.to_path_buf(), v.clone());
     Ok(v)
 }
 

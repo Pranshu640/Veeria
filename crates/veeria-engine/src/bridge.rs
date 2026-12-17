@@ -6,6 +6,7 @@
 //! POST /mcp/:token/:session for agent CLIs such as Codex and Claude Code
 //! (VEE-064). A tools/call request stays open until the engine answers.
 
+use crate::LockExt;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -87,7 +88,7 @@ impl Bridge {
 
     /// Delivers the answer to a pending call.
     pub fn resolve(&self, id: &str, output: String) {
-        if let Some(tx) = self.calls.lock().unwrap().get(id) {
+        if let Some(tx) = self.calls.lk().get(id) {
             // send_replace stores the value even when no poller is currently waiting.
             tx.send_replace(Some(output));
         }
@@ -114,7 +115,7 @@ async fn call(
     }
     let id = format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let (wtx, _) = watch::channel(None);
-    s.bridge.calls.lock().unwrap().insert(id.clone(), wtx);
+    s.bridge.calls.lk().insert(id.clone(), wtx);
     let _ = s.tx.send(ToolCall {
         id: id.clone(),
         tool: body.tool,
@@ -144,14 +145,14 @@ async fn wait(
     };
     let done = |v: &Option<String>| v.clone();
     if let Some(out) = done(&rx.borrow()) {
-        s.bridge.calls.lock().unwrap().remove(&id);
+        s.bridge.calls.lk().remove(&id);
         return Ok(Json(json!({ "done": true, "output": out })));
     }
     match tokio::time::timeout(Duration::from_secs(25), rx.changed()).await {
         Ok(Ok(())) => {
             let out = rx.borrow().clone();
             if out.is_some() {
-                s.bridge.calls.lock().unwrap().remove(&id);
+                s.bridge.calls.lk().remove(&id);
             }
             Ok(Json(json!({ "done": out.is_some(), "output": out })))
         }
@@ -244,7 +245,7 @@ async fn mcp(
             let args = req["params"]["arguments"].clone();
             let call_id = format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
             let (wtx, mut rx) = watch::channel(None);
-            s.bridge.calls.lock().unwrap().insert(call_id.clone(), wtx);
+            s.bridge.calls.lk().insert(call_id.clone(), wtx);
             let mut guard = CancelOnDrop {
                 id: call_id.clone(),
                 tx: s.cancel_tx.clone(),
@@ -265,7 +266,7 @@ async fn mcp(
                 }
             };
             guard.done = true;
-            s.bridge.calls.lock().unwrap().remove(&call_id);
+            s.bridge.calls.lk().remove(&call_id);
             reply(json!({"content": [{"type": "text", "text": out}], "isError": false}))
                 .into_response()
         }

@@ -8,6 +8,7 @@
 use super::rpc::{Incoming, Peer};
 use super::{AgentEvent, Found, Start};
 use crate::attach::FilePart;
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -58,7 +59,7 @@ async fn spawn(
         )
         .await
         .map_err(|e| {
-            let tail = stderr.lock().unwrap().clone();
+            let tail = stderr.lk().clone();
             anyhow!("Codex did not start: {e}. {}", tail.trim())
         })?;
     tracing::debug!("codex app-server: {init}");
@@ -196,9 +197,9 @@ impl Codex {
     }
 
     pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
-        *self.turn.lock().unwrap() = TurnState::default();
+        *self.turn.lk() = TurnState::default();
         let thread = self.thread_id(model).await?;
-        if self.turn.lock().unwrap().stop {
+        if self.turn.lk().stop {
             // Stopped before Codex had the turn: don't start it.
             return Ok(());
         }
@@ -215,7 +216,7 @@ impl Codex {
             .await?;
         if let Some(id) = r["turn"]["id"].as_str() {
             let stop = {
-                let mut t = self.turn.lock().unwrap();
+                let mut t = self.turn.lk();
                 t.id = Some(id.to_string());
                 t.stop
             };
@@ -229,7 +230,7 @@ impl Codex {
     /// Stops the running turn, or the one being started (as soon as it has an id).
     pub async fn abort(&self) {
         let id = {
-            let mut t = self.turn.lock().unwrap();
+            let mut t = self.turn.lk();
             t.stop = true;
             t.id.clone()
         };
@@ -270,7 +271,7 @@ async fn pump(
         match msg {
             Incoming::Closed => {
                 if busy {
-                    let tail = stderr.lock().unwrap().clone();
+                    let tail = stderr.lk().clone();
                     send(AgentEvent::Error(format!("Codex stopped. {}", tail.trim())));
                     send(AgentEvent::Idle);
                 }
@@ -298,7 +299,7 @@ async fn pump(
                             busy = true;
                             if let Some(id) = params["turn"]["id"].as_str() {
                                 let stop = {
-                                    let mut t = turn.lock().unwrap();
+                                    let mut t = turn.lk();
                                     t.id = Some(id.to_string());
                                     t.stop
                                 };
@@ -312,7 +313,7 @@ async fn pump(
                         }
                         AgentEvent::Idle => {
                             busy = false;
-                            turn.lock().unwrap().id = None;
+                            turn.lk().id = None;
                         }
                         _ => {}
                     }

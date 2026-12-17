@@ -5,6 +5,7 @@
 //! checkpoints, comprehension questions, usage, and the event log. OpenCode is
 //! run as inference only and keeps nothing between runs (see opencode::Isolation).
 
+use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
@@ -170,7 +171,7 @@ impl Store {
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lk();
         Ok(f(&db)?)
     }
 
