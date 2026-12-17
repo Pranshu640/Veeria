@@ -451,8 +451,14 @@ impl LspClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .await?;
+        if let Err(e) = self
+            .write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await
+        {
+            // Nothing will answer a request that was never sent.
+            self.pending.lock().unwrap().remove(&id);
+            return Err(e);
+        }
         match tokio::time::timeout(Duration::from_secs(20), rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             Ok(Ok(Err(e))) => bail!("{method}: {e}"),
