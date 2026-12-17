@@ -2,7 +2,6 @@
 //! OpenCode sidecar per open project, answers veeria's tool calls, and pushes
 //! `ServerEvent`s to the UI.
 
-use crate::LockExt;
 use crate::attach::FilePart;
 use crate::bridge::{Bridge, ToolCall};
 use crate::checks;
@@ -13,6 +12,7 @@ use crate::opencode::{self, Client, ModelRef};
 use crate::risk;
 use crate::search;
 use crate::store::Store;
+use crate::LockExt;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -7490,10 +7490,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|t| t.thread.id == b.id));
-        assert_eq!(
-            g.lk().plan(&pb.id).unwrap().status,
-            PlanStatus::Abandoned
-        );
+        assert_eq!(g.lk().plan(&pb.id).unwrap().status, PlanStatus::Abandoned);
         let mut saw_deleted = false;
         while let Ok(ev) = rx.try_recv() {
             if let ServerEvent::ThreadDeleted {

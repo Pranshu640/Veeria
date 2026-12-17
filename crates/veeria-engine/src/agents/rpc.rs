@@ -80,9 +80,9 @@ impl Peer {
                         });
                     }
                     (None, Some(id)) => {
-                        let waiter = id.as_u64().and_then(|n| {
-                            pending.lk().as_mut().and_then(|m| m.remove(&n))
-                        });
+                        let waiter = id
+                            .as_u64()
+                            .and_then(|n| pending.lk().as_mut().and_then(|m| m.remove(&n)));
                         if let Some(w) = waiter {
                             let r = match v.get("error").filter(|e| !e.is_null()) {
                                 Some(e) => Err(e.clone()),
