@@ -4590,6 +4590,25 @@ impl Engine {
         items.sort_by_key(|i| match i {
             FeedItem::Message { at, .. } | FeedItem::Event { at, .. } => *at,
         });
+        // A command that was waiting or running when veeria last closed has no live run any
+        // more: its card would offer "Run it" or spin forever, and both buttons fail. Its last
+        // saved state is shown as stopped instead.
+        let live: HashSet<Id> = self.0.st.lock().unwrap().commands.keys().cloned().collect();
+        let mut seen: HashSet<Id> = HashSet::new();
+        for item in items.iter_mut().rev() {
+            if let FeedItem::Event {
+                event: ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run },
+                ..
+            } = item
+            {
+                if seen.insert(run.id.clone())
+                    && !live.contains(&run.id)
+                    && matches!(run.status, CommandStatus::Pending | CommandStatus::Running)
+                {
+                    run.status = CommandStatus::Cancelled;
+                }
+            }
+        }
         let pid = summary.thread.project_id.clone();
         let plan = match self.gate(&pid) {
             Ok(g) => g.lock().unwrap().latest_plan(thread_id),
@@ -6850,6 +6869,95 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn reloaded_thread_shows_a_dead_command_as_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let p = Project {
+            id: "proj_c".into(),
+            name: "proj".into(),
+            root_path: root.to_string_lossy().into(),
+            languages: vec![],
+            branch: "main".into(),
+        };
+        e.0.store.upsert_project(&p, 1).unwrap();
+        let t = Thread {
+            id: "thr_c".into(),
+            project_id: "proj_c".into(),
+            title: "t".into(),
+            mode: ThreadMode::Review,
+            status: ThreadStatus::Idle,
+        };
+        e.0.store.upsert_thread(&t, 1).unwrap();
+        let run = |id: &str, status: CommandStatus| CommandRun {
+            id: id.into(),
+            thread_id: "thr_c".into(),
+            project_id: "proj_c".into(),
+            command: "npm test".into(),
+            cwd: String::new(),
+            reason: String::new(),
+            status,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: 1,
+        };
+        let add = |at: u64, ev: ServerEvent| e.0.store.add_event(Some("thr_c"), at, &ev).unwrap();
+        add(
+            2,
+            ServerEvent::CommandRequested {
+                run: run("waiting", CommandStatus::Pending),
+            },
+        );
+        add(
+            3,
+            ServerEvent::CommandRequested {
+                run: run("running", CommandStatus::Pending),
+            },
+        );
+        add(
+            4,
+            ServerEvent::CommandUpdated {
+                run: run("running", CommandStatus::Running),
+            },
+        );
+        add(
+            5,
+            ServerEvent::CommandRequested {
+                run: run("finished", CommandStatus::Pending),
+            },
+        );
+        add(
+            6,
+            ServerEvent::CommandUpdated {
+                run: run("finished", CommandStatus::Done),
+            },
+        );
+
+        let feed = e.thread_load("thr_c").unwrap();
+        let mut last: HashMap<String, CommandStatus> = HashMap::new();
+        for item in &feed.items {
+            if let FeedItem::Event {
+                event: ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run },
+                ..
+            } = item
+            {
+                last.insert(run.id.clone(), run.status);
+            }
+        }
+        assert_eq!(last["waiting"], CommandStatus::Cancelled);
+        assert_eq!(last["running"], CommandStatus::Cancelled);
+        assert_eq!(last["finished"], CommandStatus::Done);
+    }
+
     #[tokio::test]
     async fn project_opens_when_the_agent_cannot_start() {
         use std::os::unix::fs::PermissionsExt;
