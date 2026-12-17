@@ -231,7 +231,36 @@ pub fn find_python_server() -> Option<ServerCmd> {
     None
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type Answer = oneshot::Sender<Result<Value, String>>;
+type Pending = Arc<Mutex<Waiters>>;
+
+/// Callers waiting on an answer, by request id. Once the server's output has
+/// ended nobody is left to answer, so a later `insert` drops the sender at once
+/// and the request fails as "the language server stopped" instead of waiting
+/// out its timeout.
+#[derive(Default)]
+struct Waiters {
+    map: HashMap<u64, Answer>,
+    closed: bool,
+}
+
+impl Waiters {
+    fn insert(&mut self, id: u64, tx: Answer) {
+        if !self.closed {
+            self.map.insert(id, tx);
+        }
+    }
+
+    fn remove(&mut self, id: &u64) -> Option<Answer> {
+        self.map.remove(id)
+    }
+
+    /// Refuses later requests and hands back the ones still waiting.
+    fn close(&mut self) -> Vec<Answer> {
+        self.closed = true;
+        self.map.drain().map(|(_, tx)| tx).collect()
+    }
+}
 type OnDiagnostics = Arc<dyn Fn(String, Vec<LspDiagnostic>) + Send + Sync>;
 /// The server's own diagnostics per file, as sent, for code action requests.
 type RawDiagnostics = Arc<Mutex<HashMap<String, Vec<Value>>>>;
@@ -355,8 +384,8 @@ impl LspClient {
                     _ => {}
                 }
             }
-            // Server gone: fail whatever is still waiting.
-            for (_, tx) in pending.lock().unwrap().drain() {
+            // Server gone: fail whatever is still waiting, and whatever asks later.
+            for tx in pending.lock().unwrap().close() {
                 let _ = tx.send(Err("the language server stopped".into()));
             }
         });
@@ -1717,5 +1746,34 @@ mod tests {
                 .any(|d| d.start.line == 4 && d.severity == Severity::Error),
             "{all:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_after_the_server_stopped_fails_at_once() {
+        // Answers `initialize`, then closes its output but keeps reading input,
+        // so later writes still succeed and only the reader knows it is gone.
+        let body = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let script = format!(
+            "head -c 1 >/dev/null; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec >&-; cat >/dev/null",
+            body.len()
+        );
+        let cmd = ServerCmd {
+            program: "sh".into(),
+            args: vec!["-c".into(), script],
+            name: "fake".into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let client = LspClient::start(&cmd, dir.path(), |_, _| {}).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let r = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.request("shutdown", json!(null)),
+        )
+        .await
+        .expect("a request after the server stopped must not wait for the timeout");
+        assert!(r
+            .unwrap_err()
+            .to_string()
+            .contains("the language server stopped"));
     }
 }
