@@ -184,6 +184,14 @@ impl Claude {
                     _ = &mut stop_rx => stopped = true,
                 }
             }
+            // Its output can end (or fail to read) while Claude Code still runs,
+            // so a stop must still be heard while waiting for it to exit.
+            if !stopped {
+                stopped = tokio::select! {
+                    _ = child.wait() => false,
+                    _ = &mut stop_rx => true,
+                };
+            }
             if stopped {
                 let _ = child.start_kill();
             }
@@ -411,5 +419,40 @@ mod tests {
             t.map(&json!({"type": "result", "subtype": "success", "is_error": true, "result": "Claude AI usage limit reached"})),
             vec![AgentEvent::Error("Claude AI usage limit reached".into())]
         );
+    }
+
+    /// Output Claude Code cannot be read from (here: not UTF-8) must not leave
+    /// the turn deaf to a stop while the process keeps running.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn abort_kills_the_process_after_its_output_fails_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-claude");
+        std::fs::write(&bin, "#!/bin/sh\nprintf '\\377\\n'\nexec sleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let start = Start {
+            session: "cli_1".into(),
+            cwd: dir.path().into(),
+            model: "sonnet".into(),
+            instructions: String::new(),
+            mcp_url: "http://127.0.0.1:1/mcp/t/cli_1".into(),
+            events: tx,
+            key: None,
+        };
+        let c = Claude::new(bin, start);
+        c.prompt("sonnet", "hi", &[]).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        c.abort().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some((_, ev)) = rx.recv().await {
+                if ev == AgentEvent::Idle {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("a stop must end the turn");
     }
 }
