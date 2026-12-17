@@ -14,7 +14,9 @@ import { HistoryPanel } from '../history/HistoryPanel';
 import { LearnPanel } from '../learn/LearnPanel';
 import { useProblemCounts } from '../terminal/BottomViews';
 import { EditorStatusItems } from '../editor/status';
-import { runCommand, shortcutOf } from '../commands/registry';
+import { runCommand, shortcutOf, showChord } from '../commands/registry';
+
+const paletteKey = () => shortcutOf('view.commands') ?? showChord('mod+k');
 
 export function Wordmark() {
   return (
@@ -52,8 +54,8 @@ export function TitleBar() {
       <button className="btn ghost icon sm" aria-label="Switch theme" onClick={toggleTheme}>
         <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
       </button>
-      <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label="⌘K, open command palette" title="Command palette">
-        ⌘K
+      <button className="vx-kbd-btn mono" onClick={() => setPalette(true, '>')} aria-label={`${paletteKey()}, open command palette`} title="Command palette">
+        {paletteKey()}
       </button>
     </header>
   );
@@ -106,7 +108,7 @@ export function ActivityBar() {
         </button>
       ))}
       <div style={{ flex: 1 }} />
-      <button className={`vx-act ${active === SETTINGS_TAB ? 'on' : ''}`} aria-label="Settings" title="Settings (⌘,)" onClick={() => useStore.getState().open(SETTINGS_TAB)}>
+      <button className={`vx-act ${active === SETTINGS_TAB ? 'on' : ''}`} aria-label="Settings" title={`Settings (${shortcutOf('file.settings') ?? showChord('mod+,')})`} onClick={() => useStore.getState().open(SETTINGS_TAB)}>
         <Icon name="settings" size={20} />
       </button>
     </nav>
@@ -129,7 +131,7 @@ export function SidePanel() {
 
 function Placeholder({ panel }: { panel: Panel }) {
   const text: Record<string, string> = {
-    search: 'Search across files and symbols. Press ⌘K for the palette.',
+    search: `Search across files and symbols. Press ${paletteKey()} for the palette.`,
     learn: 'Saved walkthroughs, the code map and the ownership meter live here.',
     models: 'Free models are ready: OpenCode free pool, with OpenRouter, Groq and Gemini as fallbacks.',
   };

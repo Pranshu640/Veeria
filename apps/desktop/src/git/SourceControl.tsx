@@ -3,6 +3,7 @@ import { useStore, stepHunks, projectId, dirtyPaths } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
+import { showChord } from '../commands/registry';
 
 export const DIFF_PREFIX = 'diff://';
 
@@ -107,7 +108,7 @@ export function SourceControl() {
               </button>
             )}
             <button className="btn primary sm" disabled={!msg.trim() || busy || files.length === 0} onClick={() => void commit()}>
-              {busy ? 'Committing…' : staged.length ? 'Commit staged' : 'Commit all'} <kbd>⌘↵</kbd>
+              {busy ? 'Committing…' : staged.length ? 'Commit staged' : 'Commit all'} <kbd>{showChord('mod+enter')}</kbd>
             </button>
             {note && <span className="muted vx-scm-note"><Icon name="check" size={12} color="var(--added)" /> {note}</span>}
             {opErr && <span className="vx-scm-err">{opErr}</span>}
