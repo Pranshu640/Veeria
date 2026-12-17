@@ -454,7 +454,12 @@ export const useStore = create<State>((set, get) => ({
         if (last && last.status === 'idle' && (last.messageCount === 0 || (last.title === 'New thread' && last.updatedAt <= last.createdAt))) reuse = last.id;
       } catch { /* an older core: make a new one */ }
       const mode = get().defaultMode;
-      const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id;
+      // A thread that cannot be made now does not stop the project opening: the editor works,
+      // and the first message tries again (send).
+      let threadId = reuse;
+      if (!threadId) {
+        try { threadId = ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id; } catch { /* send retries */ }
+      }
       set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
@@ -1016,6 +1021,19 @@ export const useStore = create<State>((set, get) => ({
         // Nothing is sent: the draft and the attachments stay for another try.
         const left = dirtyPaths(get());
         set({ sendAsk: { text, files: left, conflicted: left.filter((p) => get().conflicts[p] != null), error: `Nothing was sent. ${bad.map((b) => b.message).join(' ')}` } });
+        return 'failed';
+      }
+    }
+    // No thread yet (making one failed when the project opened): make it now. If that fails too,
+    // nothing is sent and the draft stays, so the next send tries again.
+    if (get().core && !get().threadId && pid) {
+      try {
+        const made = ((await call('thread_create', { projectId: pid, title: null, mode: get().thread.mode })) as { id: string }).id;
+        if (get().project?.id !== pid) return 'failed';
+        if (!get().threadId) set({ threadId: made, threadOrigin: 'new' });
+      } catch (err) {
+        if (get().project?.id !== pid) return 'failed';
+        set((s) => ({ sendAsk: null, feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Your message was not sent: veeria could not start a thread (${String(err)}). Send it again to retry.`, done: true }] }));
         return 'failed';
       }
     }
