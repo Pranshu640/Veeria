@@ -4176,17 +4176,7 @@ impl Engine {
     /// names never read or write each other's files (VEE-074).
     fn project_path(&self, project_id: &str, path: &str) -> Result<PathBuf> {
         let root = self.project_root(project_id)?;
-        let p = Path::new(path);
-        let full = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            root.join(p)
-        };
-        let canon = std::fs::canonicalize(&full).unwrap_or(full);
-        if !canon.starts_with(&root) {
-            bail!("{path} is outside this project");
-        }
-        Ok(canon)
+        resolve_in_root(&root, path)
     }
 
     fn project_root(&self, project_id: &str) -> Result<PathBuf> {
@@ -6405,6 +6395,46 @@ fn import_paths<F: FnOnce()>(
     Ok(out)
 }
 
+/// `path` (relative to `root`, or absolute) resolved to a real location, refused
+/// when it lands outside `root`. Symlinks in the part that exists are followed; the
+/// part that does not exist yet may not climb with `..`, so a path through a missing
+/// folder can't step out of the project.
+fn resolve_in_root(root: &Path, path: &str) -> Result<PathBuf> {
+    use std::path::Component;
+    let p = Path::new(path);
+    let full = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    };
+    let mut base = full.as_path();
+    let mut rest: Vec<Component> = vec![];
+    let canon = loop {
+        match std::fs::canonicalize(base) {
+            Ok(c) => break c,
+            Err(_) => {
+                let Some(parent) = base.parent() else {
+                    bail!("{path} is outside this project");
+                };
+                rest.extend(base.components().next_back());
+                base = parent;
+            }
+        }
+    };
+    let mut out = canon;
+    for c in rest.into_iter().rev() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            _ => bail!("{path} is outside this project"),
+        }
+    }
+    if !out.starts_with(root) {
+        bail!("{path} is outside this project");
+    }
+    Ok(out)
+}
+
 /// `name`, or "stem 2.ext", "stem 3.ext"... whichever is free in `dir`; mapped through `rel`.
 fn free_name(dir: &Path, name: &str, rel: impl Fn(&str) -> String) -> String {
     if !dir.join(name).exists() {
@@ -6715,6 +6745,32 @@ mod tests {
         let c = Engine::ask_chain(&s);
         assert_eq!(&c[..2], ["codex/gpt-6.2-mini", "claude-code/sonnet"]);
         assert_eq!(c.iter().filter(|m| *m == "claude-code/sonnet").count(), 1);
+    }
+
+    #[test]
+    fn project_paths_through_missing_folders_stay_inside() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "").unwrap();
+        assert_eq!(
+            resolve_in_root(&root, "src/a.ts").unwrap(),
+            root.join("src/a.ts")
+        );
+        assert_eq!(
+            resolve_in_root(&root, "new/dir/b.ts").unwrap(),
+            root.join("new/dir/b.ts")
+        );
+        assert_eq!(
+            resolve_in_root(&root, "src/../src").unwrap(),
+            root.join("src")
+        );
+        // Existing folders are resolved, so `..` through them is judged on the real path.
+        assert!(resolve_in_root(&root, "src/../../x.txt").is_err());
+        // A missing folder used to let `..` through unresolved.
+        assert!(resolve_in_root(&root, "nope/../../outside/x.txt").is_err());
+        assert!(resolve_in_root(&root, "nope/../../outside").is_err());
+        assert!(resolve_in_root(&root, "/etc/passwd").is_err());
     }
 
     #[test]
