@@ -652,7 +652,9 @@ function Composer() {
           placeholder={status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter that confirms an IME composition (Chinese, Japanese, Korean input) picks
+            // the text; it must not send. WebKit reports that Enter with keyCode 229.
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               submit();
             }
