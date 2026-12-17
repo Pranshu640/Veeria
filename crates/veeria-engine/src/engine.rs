@@ -6943,7 +6943,7 @@ mod tests {
                 ..
             } = item
             {
-                last.insert(run.id.clone(), run.status.clone());
+                last.insert(run.id.clone(), run.status);
             }
         }
         assert_eq!(last["waiting"], CommandStatus::Cancelled);
