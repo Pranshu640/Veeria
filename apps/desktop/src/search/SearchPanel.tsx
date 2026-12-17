@@ -73,8 +73,12 @@ export function SearchPanel() {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
+  // The "Replaced N" note answers the last replace; a new search shows its own count.
+  useEffect(() => setNote(null), [q, regex, cs, glob, project]);
+
   useEffect(() => {
-    if (!q.trim() || !project) { setHits([]); setErr(null); return; }
+    // A search cancelled by clearing the box never reaches its finally, so reset busy here.
+    if (!q.trim() || !project) { setHits([]); setErr(null); setBusy(false); setTruncated(false); return; }
     const signal = { stop: false };
     const t = setTimeout(async () => {
       setBusy(true); setErr(null);
