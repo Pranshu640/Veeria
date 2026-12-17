@@ -173,7 +173,20 @@ function FileGroup({ title, files, staged, onAll, onOne, onDiscard, locked }: {
         const dir = f.path.split('/').slice(0, -1).join('/');
         return (
           <div key={f.path}>
-          <div className="vx-tree-row vx-scm-row" onClick={() => useStore.getState().open(l === 'D' ? DIFF_PREFIX + f.path : DIFF_PREFIX + f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
+          <div
+            className="vx-tree-row vx-scm-row"
+            role="button"
+            tabIndex={0}
+            aria-label={`Open changes to ${f.path}`}
+            onClick={() => useStore.getState().open(DIFF_PREFIX + f.path)}
+            onKeyDown={(e) => {
+              // The row's own Enter or Space opens the diff; keys on its buttons are theirs.
+              if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+              e.preventDefault();
+              useStore.getState().open(DIFF_PREFIX + f.path);
+            }}
+            title={f.from ? `${f.from} → ${f.path}` : f.path}
+          >
             <span className={`vx-ellipsis ${l === 'D' ? 'vx-scm-deleted' : ''}`}>{name}</span>
             <span className="muted vx-scm-dir">{dir}</span>
             <span style={{ flex: 1 }} />
