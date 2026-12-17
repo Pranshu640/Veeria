@@ -16,6 +16,7 @@ import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
+import { showChord } from '../commands/registry';
 
 /** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
 export function AgentPanel({ center }: { center?: boolean } = {}) {
@@ -349,7 +350,7 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
         <span style={{ flex: 1 }} />
         <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
         <button className={`btn sm ${step === n - 1 ? 'primary' : ''}`} onClick={() => useStore.getState().answerClarify(id, pick)}>
-          Answer and plan <kbd>⌘↵</kbd>
+          Answer and plan <kbd>{showChord('mod+enter')}</kbd>
         </button>
       </div>
     </div>
@@ -498,7 +499,7 @@ function PlanCard() {
       <div className="vx-block-actions">
         {draft ? (
           <>
-            <button className="btn primary sm" onClick={approvePlan}>Approve plan <kbd>⌘↵</kbd></button>
+            <button className="btn primary sm" onClick={approvePlan}>Approve plan <kbd>{showChord('mod+enter')}</kbd></button>
             <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
           </>
         ) : (
@@ -589,7 +590,7 @@ function StepCard({ stepId }: { stepId: string }) {
             </button>
           ) : (
             <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
-              Apply step <kbd>⌘↵</kbd>
+              Apply step <kbd>{showChord('mod+enter')}</kbd>
             </button>
           )}
           <span className="muted" style={{ fontSize: 12 }}>

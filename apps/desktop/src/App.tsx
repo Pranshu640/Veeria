@@ -4,7 +4,7 @@ import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from './state/
 import { SettingsView } from './settings/SettingsView';
 import { ShortcutsView } from './commands/ShortcutsView';
 import { CodeMap, LEARN_TAB } from './learn/CodeMap';
-import { SHORTCUTS_TAB } from './commands/registry';
+import { SHORTCUTS_TAB, showChord, shortcutOf } from './commands/registry';
 import { DiffView } from './git/DiffView';
 import { DIFF_PREFIX } from './git/SourceControl';
 import { wireGitRefresh } from './git/git';
@@ -162,7 +162,7 @@ function Center({ g }: { g: number }) {
   if (!active) {
     return (
       <div className="vx-flow-empty">
-        <p className="muted">Open a file from the tree, or press <kbd>⌘K</kbd>.</p>
+        <p className="muted">Open a file from the tree, or press <kbd>{shortcutOf('view.commands') ?? showChord('mod+k')}</kbd>.</p>
       </div>
     );
   }
@@ -203,7 +203,7 @@ function EditorHeader({ g }: { g: number }) {
           <span className="muted vx-crumbs-step" title={step.intent}>Step {step.order} of {total} · {step.intent}</span>
           <span className="px" style={{ color: open ? 'var(--accent-text)' : 'var(--added)' }}>{open ? `${open} open` : 'all decided'}</span>
           <button className="btn primary sm" disabled={open > 0} onClick={() => useStore.getState().applyStep(step.id)}>
-            Apply <kbd>⌘↵</kbd>
+            Apply <kbd>{showChord('mod+enter')}</kbd>
           </button>
         </>
       )}
