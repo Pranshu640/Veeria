@@ -16,7 +16,7 @@ import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
-import { showChord } from '../commands/registry';
+import { showChord, useShortcut } from '../commands/registry';
 
 /** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
 export function AgentPanel({ center }: { center?: boolean } = {}) {
@@ -431,6 +431,7 @@ function QuestionsCard({ item }: { item: Extract<FeedItem, { kind: 'questions' }
 function PlanCard() {
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
+  const applyKey = useShortcut('lumi.apply');
   if (!plan) return null;
   const draft = plan.status === 'draft';
   const { updateStep, approvePlan, open } = useStore.getState();
@@ -482,7 +483,7 @@ function PlanCard() {
       <div className="vx-block-actions">
         {draft ? (
           <>
-            <button className="btn primary sm" onClick={approvePlan}>Approve plan <kbd>{showChord('mod+enter')}</kbd></button>
+            <button className="btn primary sm" onClick={approvePlan}>Approve plan {applyKey && <kbd>{applyKey}</kbd>}</button>
             <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
           </>
         ) : (
@@ -503,6 +504,7 @@ function StepCard({ stepId }: { stepId: string }) {
   const total = useStore((s) => s.plan?.steps.length ?? 0);
   const hunks = useStore((s) => s.hunks);
   const focused = useStore((s) => s.focusedHunk);
+  const applyKey = useShortcut('lumi.apply');
   const coach = useStore((s) => s.coach);
   if (!step) return null;
   const hs = stepHunks(hunks, stepId);
@@ -573,7 +575,7 @@ function StepCard({ stepId }: { stepId: string }) {
             </button>
           ) : (
             <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
-              Apply step <kbd>{showChord('mod+enter')}</kbd>
+              Apply step {applyKey && <kbd>{applyKey}</kbd>}
             </button>
           )}
           <span className="muted" style={{ fontSize: 12 }}>
