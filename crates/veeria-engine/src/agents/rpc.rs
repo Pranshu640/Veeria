@@ -28,7 +28,9 @@ pub enum Incoming {
     Local(Value),
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>>;
+/// Callers waiting on an answer, by request id. `None` once stdout has closed:
+/// nobody is left to answer, so later requests fail at once instead of waiting.
+type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>>>;
 
 pub struct Peer {
     stdin: tokio::sync::Mutex<ChildStdin>,
@@ -44,7 +46,7 @@ impl Peer {
         stdin: ChildStdin,
         stdout: ChildStdout,
     ) -> (Arc<Peer>, mpsc::UnboundedReceiver<Incoming>) {
-        let pending: Pending = Default::default();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
         let (tx, rx) = mpsc::unbounded_channel();
         let peer = Arc::new(Peer {
             stdin: tokio::sync::Mutex::new(stdin),
@@ -77,7 +79,9 @@ impl Peer {
                         });
                     }
                     (None, Some(id)) => {
-                        let waiter = id.as_u64().and_then(|n| pending.lock().unwrap().remove(&n));
+                        let waiter = id.as_u64().and_then(|n| {
+                            pending.lock().unwrap().as_mut().and_then(|m| m.remove(&n))
+                        });
                         if let Some(w) = waiter {
                             let r = match v.get("error").filter(|e| !e.is_null()) {
                                 Some(e) => Err(e.clone()),
@@ -89,8 +93,8 @@ impl Peer {
                     (None, None) => {}
                 }
             }
-            // Fail whatever still waits: the process is gone.
-            pending.lock().unwrap().clear();
+            // Fail whatever still waits, and whatever asks later: the process is gone.
+            pending.lock().unwrap().take();
             let _ = tx.send(Incoming::Closed);
         });
         (peer, rx)
@@ -110,12 +114,17 @@ impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        match self.pending.lock().unwrap().as_mut() {
+            Some(m) => m.insert(id, tx),
+            None => return Err(anyhow!("the agent stopped before answering {method}")),
+        };
         if let Err(e) = self
             .write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await
         {
-            self.pending.lock().unwrap().remove(&id);
+            if let Some(m) = self.pending.lock().unwrap().as_mut() {
+                m.remove(&id);
+            }
             return Err(e);
         }
         match rx.await {
@@ -226,5 +235,26 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_after_stdout_closed_fails_at_once() {
+        // Closes its stdout but keeps reading stdin, so writes still succeed.
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "exec >&-; cat >/dev/null"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (peer, mut rx) = Peer::start(child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        assert!(matches!(rx.recv().await.unwrap(), Incoming::Closed));
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            peer.request("ping", json!({})),
+        )
+        .await
+        .expect("request after close must not hang");
+        assert!(r.is_err());
     }
 }

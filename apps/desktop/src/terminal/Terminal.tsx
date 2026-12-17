@@ -300,8 +300,13 @@ function Term({ id, visible, focusOnShow, onTitle }: { id: number; visible: bool
   }, [termFont]);
   useEffect(() => {
     if (!visible) return;
-    typeIntoVisible = (s) => { if (pty.current == null) return false; void invoke('pty_write', { id: pty.current, data: s }); return true; };
+    const type = (s: string) => { if (pty.current == null) return false; void invoke('pty_write', { id: pty.current, data: s }); return true; };
+    typeIntoVisible = type;
+    // Text that arrived while no terminal was on screen ("Open in terminal" with the panel hidden).
+    if (pending && type(pending)) pending = null;
     requestAnimationFrame(() => { try { fit.current?.fit(); } catch { /* */ } if (focusOnShow) term.current?.focus(); });
+    // A hidden or closed terminal must not take the text: it would go to a shell no one sees, or one already closed.
+    return () => { if (typeIntoVisible === type) typeIntoVisible = null; };
   }, [visible]);
 
   useEffect(() => {

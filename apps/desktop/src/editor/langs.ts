@@ -168,6 +168,16 @@ monaco.editor.registerEditorOpener({
   },
 });
 
+/** Disposes a file's model once no editor shows it. The tab of a deleted file closes on the
+ *  next render, so a model still on screen is tried again shortly after. */
+function dropModel(path: string, tries = 20) {
+  const m = monaco.editor.getModel(monaco.Uri.from({ scheme: 'file', path: '/' + path }));
+  if (!m || m.isDisposed()) return;
+  if (useStore.getState().tree.includes(path)) return; // it came back
+  if (!m.isAttachedToEditor()) { m.dispose(); return; }
+  if (tries > 0) setTimeout(() => dropModel(path, tries - 1), 50);
+}
+
 export function wireLangs() {
   let prev = useStore.getState();
   const kick = () => { if (useStore.getState().project && useStore.getState().tree.length) void loadProjectIntoWorker(); };
@@ -179,6 +189,12 @@ export function wireLangs() {
         // Files that showed up later (created in the explorer or a terminal) join the worker.
         const fresh = s.tree.filter((p) => SOURCE.test(p) && !prev.tree.includes(p));
         for (const p of fresh) void readText(p).then((t) => { if (t != null) modelFor(p, t); });
+      }
+      // Files that left the tree (deleted or renamed away) leave the worker too, so their old text
+      // is no longer type-checked and a new file at the same path starts from what is on disk.
+      if (loadedFor === s.project?.rootPath && s.project?.rootPath === prev.project?.rootPath) {
+        const now = new Set(s.tree);
+        for (const p of prev.tree) if (!now.has(p)) dropModel(p);
       }
     }
     // Text from disk or the core keeps closed files' models current; the bound editor writes its own.

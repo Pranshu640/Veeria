@@ -341,31 +341,10 @@ impl Isolation {
     /// New lines in OpenCode's log after `offset` (advances it). Lines are
     /// returned whole; a partial last line waits for the next call.
     pub fn read_log(&self, offset: &mut u64) -> Vec<String> {
-        use std::io::{Read, Seek, SeekFrom};
         let Some(path) = self.log_file() else {
             return vec![];
         };
-        let Ok(mut f) = std::fs::File::open(&path) else {
-            return vec![];
-        };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if len < *offset {
-            *offset = 0;
-        }
-        if len == *offset {
-            return vec![];
-        }
-        let mut buf = Vec::new();
-        if f.seek(SeekFrom::Start(*offset)).is_err()
-            || f.by_ref().take(1 << 20).read_to_end(&mut buf).is_err()
-        {
-            return vec![];
-        }
-        let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
-            return vec![];
-        };
-        *offset += end as u64 + 1;
-        String::from_utf8_lossy(&buf[..end])
+        read_whole_lines(&path, offset, 1 << 20)
             .lines()
             .map(String::from)
             .collect()
@@ -383,22 +362,10 @@ impl Isolation {
     /// providers (OpenCode's free tier among them) fail a stream without telling
     /// the API client, so this is the only place the reason shows up.
     pub fn stream_errors(&self, session: &str, offset: &mut u64) -> Vec<String> {
-        use std::io::{Read, Seek, SeekFrom};
         let Some(path) = self.log_file() else {
             return vec![];
         };
-        let Ok(mut f) = std::fs::File::open(&path) else {
-            return vec![];
-        };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if len < *offset {
-            *offset = 0; // rotated
-        }
-        let mut buf = String::new();
-        if f.seek(SeekFrom::Start(*offset)).is_err() || f.read_to_string(&mut buf).is_err() {
-            return vec![];
-        }
-        *offset = len;
+        let buf = read_whole_lines(&path, offset, 4 << 20);
         let needle = format!("session.id={session}");
         buf.lines()
             .filter(|l| l.contains("level=ERROR") && l.contains(&needle))
@@ -409,6 +376,54 @@ impl Isolation {
             })
             .collect()
     }
+}
+
+/// The whole lines of the file at `path` after `offset`, reading at most `cap`
+/// bytes, and advances `offset` past them. A line OpenCode is still writing (or
+/// a character split across two reads) waits for the next call instead of being
+/// skipped. A single line longer than `cap` is skipped up to its end, so it
+/// cannot hold the reader in place forever. The offset goes back to 0 when the
+/// file got shorter (rotated).
+fn read_whole_lines(path: &Path, offset: &mut u64, cap: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if len < *offset {
+        *offset = 0;
+    }
+    if len == *offset || f.seek(SeekFrom::Start(*offset)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    if f.by_ref().take(cap).read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    if let Some(end) = buf.iter().rposition(|b| *b == b'\n') {
+        *offset += end as u64 + 1;
+        return String::from_utf8_lossy(&buf[..end]).into_owned();
+    }
+    if (buf.len() as u64) < cap {
+        return String::new(); // a partial line: wait for the rest
+    }
+    // One line fills the whole chunk: drop it, up to its end if that is written.
+    *offset += cap;
+    loop {
+        buf.clear();
+        if f.by_ref().take(cap).read_to_end(&mut buf).is_err() {
+            break;
+        }
+        if let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            *offset += i as u64 + 1;
+            break;
+        }
+        *offset += buf.len() as u64;
+        if (buf.len() as u64) < cap {
+            break;
+        }
+    }
+    String::new()
 }
 
 impl Drop for Isolation {
@@ -843,6 +858,54 @@ pub fn is_provider_wide_limit(msg: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_longer_than_the_chunk_is_skipped_not_stuck() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("run.log");
+        let long = "x".repeat(40);
+        std::fs::write(&path, format!("{long}\nnext\n")).unwrap();
+        let mut at = 0;
+        assert_eq!(read_whole_lines(&path, &mut at, 16), "");
+        assert_eq!(at, 41);
+        assert_eq!(read_whole_lines(&path, &mut at, 16), "next");
+        assert_eq!(read_whole_lines(&path, &mut at, 16), "");
+        // A partial short line still waits for its end.
+        std::fs::write(&path, "abc").unwrap();
+        let mut at = 0;
+        assert_eq!(read_whole_lines(&path, &mut at, 16), "");
+        assert_eq!(at, 0);
+    }
+
+    #[test]
+    fn stream_errors_wait_for_whole_lines() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let iso = Isolation {
+            runtime: d.path().join("rt"),
+            cache: d.path().join("cache"),
+        };
+        let dir = iso.runtime.join("data/opencode/log");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("run.log");
+        let line = "level=ERROR session.id=ses_1 error.error=\"Rate limit — try later\"\n";
+        let (head, tail) = line.as_bytes().split_at(line.find("error.error").unwrap());
+        std::fs::write(&path, b"level=INFO session.id=ses_1 started\n").unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        // Half a line, as OpenCode is writing it.
+        f.write_all(head).unwrap();
+        let mut at = 0;
+        assert!(iso.stream_errors("ses_1", &mut at).is_empty());
+        f.write_all(tail).unwrap();
+        assert_eq!(
+            iso.stream_errors("ses_1", &mut at),
+            vec!["Rate limit — try later".to_string()]
+        );
+        assert!(iso.stream_errors("ses_1", &mut at).is_empty());
+    }
 
     #[test]
     fn seeds_plugin_deps_once() {

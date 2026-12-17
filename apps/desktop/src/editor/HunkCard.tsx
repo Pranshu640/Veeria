@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStore, dependentsOf, type ReviewUnit } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
+import { showChord } from '../commands/registry';
 
 const DECIDED_LABEL: Record<Hunk['decision'], string> = {
   pending: 'open',
@@ -224,7 +225,7 @@ function EditBox({ initial, onSave, onCancel }: { initial: string; onSave: (t: s
         }}
       />
       <div className="vx-card-actions">
-        <button className="btn primary sm" onClick={() => onSave(t)}>Use my version <kbd>⌘↵</kbd></button>
+        <button className="btn primary sm" onClick={() => onSave(t)}>Use my version <kbd>{showChord('mod+enter')}</kbd></button>
         <button className="btn ghost sm" onClick={onCancel}>Cancel</button>
       </div>
     </div>

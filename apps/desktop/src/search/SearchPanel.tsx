@@ -73,8 +73,12 @@ export function SearchPanel() {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
+  // The "Replaced N" note answers the last replace; a new search shows its own count.
+  useEffect(() => setNote(null), [q, regex, cs, glob, project]);
+
   useEffect(() => {
-    if (!q.trim() || !project) { setHits([]); setErr(null); return; }
+    // A search cancelled by clearing the box never reaches its finally, so reset busy here.
+    if (!q.trim() || !project) { setHits([]); setErr(null); setBusy(false); setTruncated(false); return; }
     const signal = { stop: false };
     const t = setTimeout(async () => {
       setBusy(true); setErr(null);
@@ -122,18 +126,20 @@ export function SearchPanel() {
     let n = 0;
     const r = new RegExp(re.source, re.flags);
     const targets = only ? [only.line - 1] : lines.map((_, i) => i);
+    // Replace against the whole line, not the matched text alone, so lookarounds, anchors and
+    // \b still see their context (re-matching just the match missed them and left it as it was).
     for (const i of targets) {
       if (lines[i] == null) continue;
       if (only) {
-        r.lastIndex = only.col - 1;
-        const sticky = new RegExp(re.source, re.flags.replace('g', '') + 'y');
-        sticky.lastIndex = only.col - 1;
-        const m = sticky.exec(lines[i]);
-        if (!m) continue;
-        lines[i] = lines[i].slice(0, m.index) + m[0].replace(new RegExp(re.source, re.flags.replace('g', '')), repl) + lines[i].slice(m.index + m[0].length);
+        const one = replaceAt(lines[i], re, only.col - 1, repl);
+        if (!one) continue;
+        lines[i] = one.text;
         n++;
       } else {
-        lines[i] = lines[i].replace(r, (...args) => { n++; return args[0].replace(new RegExp(re.source, re.flags.replace('g', '')), repl); });
+        const count = [...lines[i].matchAll(r)].length;
+        if (!count) continue;
+        lines[i] = lines[i].replace(r, repl);
+        n += count;
       }
     }
     if (!n) return 0;
@@ -221,6 +227,19 @@ export function SearchPanel() {
   );
 }
 
+/** Replaces the one match that starts at `at`, with the rest of the string around it as context
+ *  ($1, lookarounds, ^ and \b work as in a full replace). `out` is what the match became. */
+function replaceAt(s: string, re: RegExp, at: number, repl: string): { text: string; out: string } | null {
+  const y = new RegExp(re.source, re.flags.replace(/[gy]/g, '') + 'y');
+  y.lastIndex = at;
+  const m = y.exec(s);
+  if (!m) return null;
+  y.lastIndex = at;
+  const text = s.replace(y, repl);
+  const tail = s.length - (at + m[0].length);
+  return { text, out: text.slice(at, text.length - tail) };
+}
+
 function highlight(text: string, col: number, re: RegExp | null, repl: string | null = null) {
   const t = text.replace(/\t/g, '  ');
   // Show the match near the start when the line is long.
@@ -234,8 +253,7 @@ function highlight(text: string, col: number, re: RegExp | null, repl: string | 
   let guard = 0;
   while ((m = re.exec(shown)) && guard++ < 50) {
     if (m[0] === '') { re.lastIndex++; continue; }
-    const single = new RegExp(re.source, re.flags.replace('g', ''));
-    parts.push(shown.slice(last, m.index), repl == null ? <mark key={m.index}>{m[0]}</mark> : <span key={m.index}><del>{m[0]}</del><ins>{m[0].replace(single, repl)}</ins></span>);
+    parts.push(shown.slice(last, m.index), repl == null ? <mark key={m.index}>{m[0]}</mark> : <span key={m.index}><del>{m[0]}</del><ins>{replaceAt(shown, re, m.index, repl)?.out ?? m[0]}</ins></span>);
     last = m.index + m[0].length;
   }
   parts.push(shown.slice(last));

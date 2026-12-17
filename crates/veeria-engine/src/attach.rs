@@ -120,13 +120,20 @@ pub fn read(paths: &[String]) -> Result<Attachments> {
                 bail!("{name} isn't text, an image or a PDF, so veeria can't send it to the model")
             }
         };
-        let fence = if text.contains("```") { "````" } else { "```" };
+        let fence = fence_for(&text);
         out.inline.push_str(&format!(
             "\n\nAttached file {name} (from {p}):\n{fence}{ext}\n{}\n{fence}",
             text.trim_end_matches('\n')
         ));
     }
     Ok(out)
+}
+
+/// A backtick fence longer than any run of backticks in `text`, so the file's own
+/// fences (```` included) can't close the block early.
+fn fence_for(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(longest.max(2) + 1)
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -169,6 +176,13 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    #[test]
+    fn fence_is_longer_than_any_backtick_run() {
+        assert_eq!(fence_for("plain"), "```");
+        assert_eq!(fence_for("a ``` b"), "````");
+        assert_eq!(fence_for("x\n````\ny\n````"), "`````");
     }
 
     #[test]

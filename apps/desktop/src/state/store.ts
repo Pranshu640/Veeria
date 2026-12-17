@@ -325,8 +325,10 @@ export type Attachment = { id: string; label: string; text: string; path?: strin
 /** Sequence of live coach checks; only the newest result is used. */
 let liveSeq = 0;
 
-function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
+/** Calls the core; a failure is said in the chat. `undo` first puts back what the caller showed ahead of the answer. */
+function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1], undo?: () => void) {
   return call(name, args).catch((err: unknown) => {
+    undo?.();
     const s = useStore.getState();
     useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (${name}): ${String(err)}`, done: true }] });
     return undefined;
@@ -437,6 +439,7 @@ export const useStore = create<State>((set, get) => ({
 
   async openProject(rootPath) {
     set({ opening: true, openError: null });
+    threadSeq++;
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
@@ -444,7 +447,7 @@ export const useStore = create<State>((set, get) => ({
       // attachments, the thread) survives into this one (VEE-074).
       fsPending = [];
       clearTimeout(fsTimer);
-      set({ ...freshProject(get().defaultMode), project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
+      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
@@ -453,7 +456,12 @@ export const useStore = create<State>((set, get) => ({
         if (last && last.status === 'idle' && (last.messageCount === 0 || (last.title === 'New thread' && last.updatedAt <= last.createdAt))) reuse = last.id;
       } catch { /* an older core: make a new one */ }
       const mode = get().defaultMode;
-      const threadId = reuse ?? ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id;
+      // A thread that cannot be made now does not stop the project opening: the editor works,
+      // and the first message tries again (send).
+      let threadId = reuse;
+      if (!threadId) {
+        try { threadId = ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id; } catch { /* send retries */ }
+      }
       set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
@@ -539,8 +547,17 @@ export const useStore = create<State>((set, get) => ({
   },
   async renamePath(from, to) {
     await call('fs_rename', { projectId: projectId(), from, to });
-    const move = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
+    const movePath = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
+    // Diff tabs carry the path after a prefix; they follow the file too.
+    const move = (p: string) => (p.startsWith('diff://') ? 'diff://' + movePath(p.slice(7)) : movePath(p));
     const remap = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [move(k), v]));
+    // Cursor and scroll go with the file, so the renamed tab opens where it was. Moved before the
+    // tabs change, so the editor finds them when it switches to the new path.
+    const { viewStates, saveWorkspaceSoon } = await import('./workspace');
+    for (const [p, v] of [...viewStates]) {
+      const q = move(p);
+      if (q !== p) { viewStates.delete(p); viewStates.set(q, v); }
+    }
     set((s) => ({
       tree: s.tree.map(move).sort(),
       dirs: s.dirs.map(move).sort(),
@@ -552,7 +569,11 @@ export const useStore = create<State>((set, get) => ({
       groups: s.groups.map((g) => ({ tabs: g.tabs.map(move), active: g.active ? move(g.active) : null, preview: g.preview ? move(g.preview) : null, pinned: g.pinned.map(move) })),
       files: remap(s.files),
       saved: remap(s.saved),
+      conflicts: remap(s.conflicts),
+      binary: remap(s.binary),
+      revealLine: s.revealLine ? { ...s.revealLine, path: move(s.revealLine.path) } : null,
     }));
+    saveWorkspaceSoon();
   },
   async checkDisk(paths) {
     const { core, tabs, currentStepId, plan, project } = get();
@@ -587,7 +608,7 @@ export const useStore = create<State>((set, get) => ({
     const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone(k)));
     set((s) => {
       const tabs = s.tabs.filter((t) => !gone(t));
-      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, preview: s.preview && gone(s.preview) ? null : s.preview, pinned: s.pinned.filter((p) => !gone(p)), closed: s.closed.filter((p) => !gone(p)), groups: s.groups.map((g) => { const t = g.tabs.filter((x) => !gone(x)); return { tabs: t, active: g.active && gone(g.active) ? t[t.length - 1] ?? null : g.active, preview: g.preview && gone(g.preview) ? null : g.preview, pinned: g.pinned.filter((x) => !gone(x)) }; }), files: keep(s.files), saved: keep(s.saved) };
+      return { tree: s.tree.filter((p) => !gone(p)), dirs: s.dirs.filter((p) => !gone(p)), tabs, active: s.active && gone(s.active) ? tabs[tabs.length - 1] ?? null : s.active, preview: s.preview && gone(s.preview) ? null : s.preview, pinned: s.pinned.filter((p) => !gone(p)), closed: s.closed.filter((p) => !gone(p)), groups: s.groups.map((g) => { const t = g.tabs.filter((x) => !gone(x)); return { tabs: t, active: g.active && gone(g.active) ? t[t.length - 1] ?? null : g.active, preview: g.preview && gone(g.preview) ? null : g.preview, pinned: g.pinned.filter((x) => !gone(x)) }; }), files: keep(s.files), saved: keep(s.saved), conflicts: keep(s.conflicts), binary: keep(s.binary) };
     });
   },
   setTheme(theme) {
@@ -926,14 +947,20 @@ export const useStore = create<State>((set, get) => ({
     const p = get().project;
     if (!p) return;
     const mode = get().defaultMode;
+    const seq = ++threadSeq;
     const thread = (await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string };
-    set({ ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
+    if (seq !== threadSeq || get().project?.id !== p.id) return;
+    set({ loadingThread: false, ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
   },
   async loadThread(id) {
     if (id === get().threadId) return;
+    const seq = ++threadSeq;
+    const pid = get().project?.id;
     set({ loadingThread: true });
     try {
       const tf = (await call('thread_load', { threadId: id })) as ThreadFeed;
+      // Another thread, a new thread or another project was opened meanwhile: that one wins.
+      if (seq !== threadSeq || get().project?.id !== pid) return;
       const t = tf.thread;
       set({
         ...FRESH_THREAD,
@@ -956,13 +983,20 @@ export const useStore = create<State>((set, get) => ({
       const title = t.title === 'New thread' && first?.kind === 'message' ? titleFrom(stripContext(first.text)) : t.title;
       set((s) => ({ feed: settleTools(s.feed), thread: { ...s.thread, title, status: t.status, mode: t.mode } }));
     } finally {
-      set({ loadingThread: false });
+      if (seq === threadSeq) set({ loadingThread: false });
     }
   },
   async send(text, opts = {}) {
     const typed = text.trim();
     const atts = get().attachments;
     if (!typed && !atts.length) return 'empty';
+    // A message is already parked on the unsaved-files card. Another send (a suggestion, Explain,
+    // the palette, an edited draft, a walkthrough) must not silently replace it: the card gets answered first.
+    const parked = get().sendAsk;
+    if (parked && !opts.save && parked.text !== text) {
+      set({ sendAsk: { ...parked, error: 'Choose what happens to the unsaved files for the waiting message first, or cancel it.' } });
+      return 'asked';
+    }
     // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
     const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
     if (walk) {
@@ -989,6 +1023,19 @@ export const useStore = create<State>((set, get) => ({
         // Nothing is sent: the draft and the attachments stay for another try.
         const left = dirtyPaths(get());
         set({ sendAsk: { text, files: left, conflicted: left.filter((p) => get().conflicts[p] != null), error: `Nothing was sent. ${bad.map((b) => b.message).join(' ')}` } });
+        return 'failed';
+      }
+    }
+    // No thread yet (making one failed when the project opened): make it now. If that fails too,
+    // nothing is sent and the draft stays, so the next send tries again.
+    if (get().core && !get().threadId && pid) {
+      try {
+        const made = ((await call('thread_create', { projectId: pid, title: null, mode: get().thread.mode })) as { id: string }).id;
+        if (get().project?.id !== pid) return 'failed';
+        if (!get().threadId) set({ threadId: made, threadOrigin: 'new' });
+      } catch (err) {
+        if (get().project?.id !== pid) return 'failed';
+        set((s) => ({ sendAsk: null, feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Your message was not sent: veeria could not start a thread (${String(err)}). Send it again to retry.`, done: true }] }));
         return 'failed';
       }
     }
@@ -1021,8 +1068,11 @@ export const useStore = create<State>((set, get) => ({
   },
   answerCommand(runId, approve, note) {
     // Show the choice at once; the core's command.updated confirms it.
-    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === 'pending' ? { ...f, run: { ...f.run, status: approve ? 'running' : 'rejected' } } : f)) }));
-    void safeCall('command_answer', { runId, approve, note: note?.trim() || null });
+    const shown = approve ? 'running' : 'rejected';
+    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === 'pending' ? { ...f, run: { ...f.run, status: shown } } : f)) }));
+    // If the core never took the answer, the card asks again instead of staying on "Running".
+    void safeCall('command_answer', { runId, approve, note: note?.trim() || null }, () =>
+      set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === shown ? { ...f, run: { ...f.run, status: 'pending' } } : f)) })));
   },
   cancelCommand(runId) {
     void safeCall('command_cancel', { runId });
@@ -1035,9 +1085,19 @@ export const useStore = create<State>((set, get) => ({
     set({ revealLine: { path, line: start, end, n: Date.now() } });
   },
   answerClarify(feedId, answers) {
-    set((s) => ({ feed: s.feed.map((f) => (f.id === feedId && f.kind === 'clarify' ? { ...f, answers } : f)) }));
     const threadId = get().threadId;
-    if (threadId) void safeCall('clarify_answer', { threadId, answers });
+    if (!threadId) {
+      // Nowhere to send it: say so instead of showing the card as answered.
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: 'That answer was not sent: there is no open thread. Start a new thread and ask again.', done: true }] }));
+      return;
+    }
+    const before = get().feed.find((f) => f.id === feedId && f.kind === 'clarify');
+    if (!before || before.kind !== 'clarify') return;
+    const shown = { ...before, answers };
+    set((s) => ({ feed: s.feed.map((f) => (f === before ? shown : f)) }));
+    // If the core did not take the answers, the card asks again.
+    void safeCall('clarify_answer', { threadId, answers }, () =>
+      set((s) => ({ feed: s.feed.map((f) => (f === shown ? before : f)) })));
   },
   updateStep(stepId, patch) {
     const plan = get().plan;
@@ -1051,19 +1111,30 @@ export const useStore = create<State>((set, get) => ({
     const plan = get().plan;
     if (!plan) return;
     set({ plan: { ...plan, status: 'approved' } });
-    void safeCall('plan_approve', { planId: plan.id });
+    void safeCall('plan_approve', { planId: plan.id }, () => {
+      const now = get().plan;
+      if (now?.id === plan.id && now.status === 'approved') set({ plan: { ...now, status: plan.status } });
+    });
   },
   decide(hunkId, decision, extra) {
     const h = get().hunks[hunkId];
     if (!h) return;
-    set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
-    void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
+    const shown: Hunk = { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason };
+    set((s) => ({ hunks: { ...s.hunks, [hunkId]: shown } }));
+    // Put the card back as it was if the core did not take the decision (unless something newer replaced it).
+    void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null }, () => {
+      if (get().hunks[hunkId] === shown) set((s) => ({ hunks: { ...s.hunks, [hunkId]: h } }));
+    });
   },
   rejectWithDependents(hunkIds, reason) {
     const s = get();
     const gone = new Set([...hunkIds, ...dependentsOf(s.hunks, hunkIds).map((d) => d.hunk.id)]);
-    set({ hunks: Object.fromEntries(Object.entries(s.hunks).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h])) });
-    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null });
+    const was = s.hunks;
+    const hunks = Object.fromEntries(Object.entries(was).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h]));
+    set({ hunks });
+    // Cards the core did not reject go back as they were (unless something newer replaced them).
+    const undo = () => set((now) => ({ hunks: Object.fromEntries(Object.entries(now.hunks).map(([id, h]) => [id, gone.has(id) && h === hunks[id] && was[id] ? was[id] : h])) }));
+    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null }, undo);
   },
   raise(hunkId) {
     void safeCall('hunk_raise', { hunkId });
@@ -1207,6 +1278,10 @@ function freshProject(mode: ThreadMode): Partial<State> {
 
 let fsPending: string[] = [];
 let fsTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Bumped by every thread switch (new thread, opened thread, opened project). A switch whose
+ *  core call finishes after a later one started is dropped, so the last click wins. */
+let threadSeq = 0;
 
 /** True while a saved thread is replayed, so replayed events skip side effects such as opening tabs. */
 let replaying = false;

@@ -167,22 +167,41 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
     } else {
         ("sh", "-c")
     };
-    let run = Command::new(shell.0)
-        .arg(shell.1)
+    let mut c = Command::new(shell.0);
+    c.arg(shell.1)
         .arg(cmd)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .output();
-    let (passed, detail) = match tokio::time::timeout(timeout, run).await {
-        Err(_) => (
-            false,
-            format!("`{cmd}` timed out after {} s", timeout.as_secs()),
-        ),
-        Ok(Err(e)) => (false, format!("could not run `{cmd}`: {e}")),
-        Ok(Ok(o)) => {
+        .kill_on_drop(true);
+    // Its own process group, so a timeout stops the test runner the shell started
+    // too, not only the shell.
+    #[cfg(unix)]
+    c.process_group(0);
+    let run = async {
+        let child = c.spawn()?;
+        let pid = child.id();
+        Ok::<_, std::io::Error>((
+            pid,
+            tokio::time::timeout(timeout, child.wait_with_output()).await,
+        ))
+    };
+    let (passed, detail) = match run.await {
+        Ok((pid, Err(_))) => {
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                crate::commands::signal_group(pid, libc::SIGKILL);
+            }
+            #[cfg(not(unix))]
+            let _ = pid;
+            (
+                false,
+                format!("`{cmd}` timed out after {} s", timeout.as_secs()),
+            )
+        }
+        Err(e) | Ok((_, Ok(Err(e)))) => (false, format!("could not run `{cmd}`: {e}")),
+        Ok((_, Ok(Ok(o)))) => {
             let mut out = String::from_utf8_lossy(&o.stdout).to_string();
             out.push_str(&String::from_utf8_lossy(&o.stderr));
             let tail: String = out
@@ -896,6 +915,28 @@ mod tests {
         .await;
         assert!(!bad.passed);
         assert!(bad.detail.unwrap().contains("broken"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn command_timeout_stops_what_the_shell_started() {
+        let d = tempfile::tempdir().unwrap();
+        let r = command(
+            "s",
+            d.path(),
+            "sleep 30 & echo $! > pid; wait",
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(!r.passed && r.detail.unwrap().contains("timed out"));
+        let pid = std::fs::read_to_string(d.path().join("pid")).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // Gone, or a zombie waiting for a reaper: either way no longer running.
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+        if let Ok(stat) = stat {
+            let state = stat.rsplit(')').next().unwrap().split_whitespace().next();
+            assert_eq!(state, Some("Z"), "sleep still running: {stat}");
+        }
     }
 
     fn diag(line: u32, msg: &str, code: &str, sev: Severity) -> LspDiagnostic {

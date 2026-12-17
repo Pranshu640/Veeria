@@ -167,6 +167,9 @@ async fn cancel(
     if !s.bridge.authorised(&headers) {
         return StatusCode::UNAUTHORIZED;
     }
+    // The OpenCode tools stop polling /wait once they cancel, so nothing would
+    // ever collect this call's entry.
+    s.bridge.calls.lock().unwrap().remove(&id);
     let _ = s.cancel_tx.send(id);
     StatusCode::OK
 }
@@ -180,15 +183,18 @@ async fn mcp_get() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-/// Sends a cancel for a tool call whose HTTP request went away before it was answered.
+/// Forgets a tool call once its HTTP request ends, and sends a cancel for it if
+/// the request went away before it was answered.
 struct CancelOnDrop {
     id: String,
     tx: mpsc::UnboundedSender<String>,
+    calls: Arc<Mutex<HashMap<String, watch::Sender<Option<String>>>>>,
     done: bool,
 }
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
+        self.calls.lock().unwrap().remove(&self.id);
         if !self.done {
             let _ = self.tx.send(self.id.clone());
         }
@@ -248,6 +254,7 @@ async fn mcp(
             let mut guard = CancelOnDrop {
                 id: call_id.clone(),
                 tx: s.cancel_tx.clone(),
+                calls: s.bridge.calls.clone(),
                 done: false,
             };
             let _ = s.tx.send(ToolCall {
@@ -265,7 +272,7 @@ async fn mcp(
                 }
             };
             guard.done = true;
-            s.bridge.calls.lock().unwrap().remove(&call_id);
+            drop(guard);
             reply(json!({"content": [{"type": "text", "text": out}], "isError": false}))
                 .into_response()
         }
@@ -276,6 +283,22 @@ async fn mcp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_mcp_call_is_forgotten_and_cancelled() {
+        let calls: Arc<Mutex<HashMap<String, watch::Sender<Option<String>>>>> = Default::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (wtx, _) = watch::channel(None);
+        calls.lock().unwrap().insert("call_a".into(), wtx);
+        drop(CancelOnDrop {
+            id: "call_a".into(),
+            tx,
+            calls: calls.clone(),
+            done: false,
+        });
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(rx.try_recv().unwrap(), "call_a");
+    }
 
     #[test]
     fn mcp_tools_match_the_opencode_tools() {
@@ -367,5 +390,32 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(cancelled, call.id);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_is_forgotten() {
+        let (bridge, mut calls, mut cancels) = Bridge::start().await.unwrap();
+        let http = reqwest::Client::new();
+        let r: Value = http
+            .post(format!("{}/call", bridge.url))
+            .header("x-veeria-token", &bridge.token)
+            .json(&json!({"tool": "veeria_run", "sessionID": "sess_1", "args": {}}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        assert_eq!(calls.recv().await.unwrap().id, id);
+        let c = http
+            .post(format!("{}/cancel/{id}", bridge.url))
+            .header("x-veeria-token", &bridge.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+        assert_eq!(cancels.recv().await.unwrap(), id);
+        assert!(bridge.calls.lock().unwrap().is_empty());
     }
 }

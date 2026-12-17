@@ -53,6 +53,7 @@ export function SettingsView() {
           <input
             ref={search}
             className="vx-input"
+            aria-label="Search settings"
             placeholder="Search settings"
             value={q}
             spellCheck={false}
@@ -303,6 +304,7 @@ function TextField({ value, placeholder, mono, onCommit }: { value: string; plac
 
 function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; placeholder: string; mono?: boolean; onChange: (items: string[]) => void }) {
   const [draft, setDraft] = useState('');
+  const name = useContext(RowLabel);
   const add = () => {
     const v = draft.trim();
     if (!v || items.includes(v)) return;
@@ -315,13 +317,13 @@ function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; p
         <div key={it} className="vx-list-item">
           <span className={mono ? 'mono' : ''}>{it}</span>
           <span style={{ flex: 1 }} />
-          {i > 0 && <button className="btn ghost icon sm" aria-label="Move up" onClick={() => { const n = [...items]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n); }}><span style={{ display: 'inline-flex', transform: 'rotate(-90deg)' }}><Icon name="chev" size={12} /></span></button>}
+          {i > 0 && <button className="btn ghost icon sm" aria-label={`Move ${it} up`} onClick={() => { const n = [...items]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n); }}><span style={{ display: 'inline-flex', transform: 'rotate(-90deg)' }}><Icon name="chev" size={12} /></span></button>}
           <button className="btn ghost icon sm" aria-label={`Remove ${it}`} onClick={() => onChange(items.filter((x) => x !== it))}><Icon name="close" size={12} /></button>
         </div>
       ))}
       <div className="vx-list-add">
-        <input className={`vx-input ${mono ? 'mono' : ''}`} value={draft} placeholder={placeholder} spellCheck={false} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-        <button className="btn sm" disabled={!draft.trim()} onClick={add}>Add</button>
+        <input aria-label={`Add to ${name}`} className={`vx-input ${mono ? 'mono' : ''}`} value={draft} placeholder={placeholder} spellCheck={false} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button className="btn sm" aria-label={`Add to ${name}`} disabled={!draft.trim()} onClick={add}>Add</button>
       </div>
     </div>
   );
