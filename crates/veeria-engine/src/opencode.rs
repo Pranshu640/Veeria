@@ -394,11 +394,19 @@ impl Isolation {
         if len < *offset {
             *offset = 0; // rotated
         }
-        let mut buf = String::new();
-        if f.seek(SeekFrom::Start(*offset)).is_err() || f.read_to_string(&mut buf).is_err() {
+        // Whole lines only: a line OpenCode is still writing (or a character split
+        // across two reads) waits for the next call instead of being skipped.
+        let mut bytes = Vec::new();
+        if f.seek(SeekFrom::Start(*offset)).is_err()
+            || f.by_ref().take(4 << 20).read_to_end(&mut bytes).is_err()
+        {
             return vec![];
         }
-        *offset = len;
+        let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else {
+            return vec![];
+        };
+        *offset += end as u64 + 1;
+        let buf = String::from_utf8_lossy(&bytes[..end]);
         let needle = format!("session.id={session}");
         buf.lines()
             .filter(|l| l.contains("level=ERROR") && l.contains(&needle))
@@ -843,6 +851,36 @@ pub fn is_provider_wide_limit(msg: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_errors_wait_for_whole_lines() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let iso = Isolation {
+            runtime: d.path().join("rt"),
+            cache: d.path().join("cache"),
+        };
+        let dir = iso.runtime.join("data/opencode/log");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("run.log");
+        let line = "level=ERROR session.id=ses_1 error.error=\"Rate limit — try later\"\n";
+        let (head, tail) = line.as_bytes().split_at(line.find("error.error").unwrap());
+        std::fs::write(&path, b"level=INFO session.id=ses_1 started\n").unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        // Half a line, as OpenCode is writing it.
+        f.write_all(head).unwrap();
+        let mut at = 0;
+        assert!(iso.stream_errors("ses_1", &mut at).is_empty());
+        f.write_all(tail).unwrap();
+        assert_eq!(
+            iso.stream_errors("ses_1", &mut at),
+            vec!["Rate limit — try later".to_string()]
+        );
+        assert!(iso.stream_errors("ses_1", &mut at).is_empty());
+    }
 
     #[test]
     fn seeds_plugin_deps_once() {
