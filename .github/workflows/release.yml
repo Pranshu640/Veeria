@@ -14,6 +14,10 @@ on:
       tag:
         description: Release tag to upload to (leave empty to only build)
         required: false
+      from_branch:
+        description: Build the branch this run was started on instead of the tag (refresh a release's files from main)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,8 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # A manual run with a tag builds that tag, so uploads always match the release.
-          ref: ${{ inputs.tag || github.ref }}
+          # A manual run with a tag builds that tag, so uploads always match the release,
+          # unless from_branch asks to rebuild the release's files from the run's branch.
+          ref: ${{ (!inputs.from_branch && inputs.tag) || github.ref }}
           persist-credentials: false
 
       - name: Linux packages for Tauri
@@ -41,7 +46,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-            librsvg2-dev libayatana-appindicator3-dev libssl-dev patchelf build-essential rpm libfuse2
+            librsvg2-dev libayatana-appindicator3-dev libssl-dev patchelf build-essential rpm libfuse2 \
+            libarchive-tools zstd
 
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -87,6 +93,7 @@ jobs:
             cp "$b"/appimage/*.AppImage "out/veeria-$v-linux-x86_64.AppImage"
             cp "$b"/deb/*.deb "out/veeria-$v-linux-amd64.deb"
             cp "$b"/rpm/*.rpm "out/veeria-$v-linux-x86_64.rpm"
+            packaging/arch/repack.sh "out/veeria-$v-linux-amd64.deb" "out/veeria-$v-linux-x86_64.pkg.tar.zst"
           else
             cp "$b"/nsis/*-setup.exe "out/veeria-$v-windows-x64-setup.exe"
             cp "$b"/msi/*.msi "out/veeria-$v-windows-x64.msi"
