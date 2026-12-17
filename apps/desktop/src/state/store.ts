@@ -437,6 +437,7 @@ export const useStore = create<State>((set, get) => ({
 
   async openProject(rootPath) {
     set({ opening: true, openError: null });
+    threadSeq++;
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
@@ -444,7 +445,7 @@ export const useStore = create<State>((set, get) => ({
       // attachments, the thread) survives into this one (VEE-074).
       fsPending = [];
       clearTimeout(fsTimer);
-      set({ ...freshProject(get().defaultMode), project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
+      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
@@ -926,14 +927,20 @@ export const useStore = create<State>((set, get) => ({
     const p = get().project;
     if (!p) return;
     const mode = get().defaultMode;
+    const seq = ++threadSeq;
     const thread = (await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string };
-    set({ ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
+    if (seq !== threadSeq || get().project?.id !== p.id) return;
+    set({ loadingThread: false, ...FRESH_THREAD, threadId: thread.id, threadOrigin: 'new', thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
   },
   async loadThread(id) {
     if (id === get().threadId) return;
+    const seq = ++threadSeq;
+    const pid = get().project?.id;
     set({ loadingThread: true });
     try {
       const tf = (await call('thread_load', { threadId: id })) as ThreadFeed;
+      // Another thread, a new thread or another project was opened meanwhile: that one wins.
+      if (seq !== threadSeq || get().project?.id !== pid) return;
       const t = tf.thread;
       set({
         ...FRESH_THREAD,
@@ -956,7 +963,7 @@ export const useStore = create<State>((set, get) => ({
       const title = t.title === 'New thread' && first?.kind === 'message' ? titleFrom(stripContext(first.text)) : t.title;
       set((s) => ({ feed: settleTools(s.feed), thread: { ...s.thread, title, status: t.status, mode: t.mode } }));
     } finally {
-      set({ loadingThread: false });
+      if (seq === threadSeq) set({ loadingThread: false });
     }
   },
   async send(text, opts = {}) {
@@ -1207,6 +1214,10 @@ function freshProject(mode: ThreadMode): Partial<State> {
 
 let fsPending: string[] = [];
 let fsTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Bumped by every thread switch (new thread, opened thread, opened project). A switch whose
+ *  core call finishes after a later one started is dropped, so the last click wins. */
+let threadSeq = 0;
 
 /** True while a saved thread is replayed, so replayed events skip side effects such as opening tabs. */
 let replaying = false;
