@@ -63,7 +63,12 @@ export function CodeMap() {
   const [hover, setHover] = useState<string | null>(null);
 
   useEffect(() => { if (projectId) void loadGraph(); }, [projectId]);
-  useEffect(() => { if (g) void layout(g).then(setLaid); }, [g]);
+  useEffect(() => {
+    if (!g) return;
+    let live = true;
+    void layout(g).then((l) => { if (live) setLaid(l); });
+    return () => { live = false; };
+  }, [g]);
 
   const known = useMemo(() => (g ? g.modules.filter((m) => ownOf(own, m.id).level !== 'unseen').length : 0), [g, own]);
 
