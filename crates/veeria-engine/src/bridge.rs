@@ -180,15 +180,18 @@ async fn mcp_get() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-/// Sends a cancel for a tool call whose HTTP request went away before it was answered.
+/// Forgets a tool call once its HTTP request ends, and sends a cancel for it if
+/// the request went away before it was answered.
 struct CancelOnDrop {
     id: String,
     tx: mpsc::UnboundedSender<String>,
+    calls: Arc<Mutex<HashMap<String, watch::Sender<Option<String>>>>>,
     done: bool,
 }
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
+        self.calls.lock().unwrap().remove(&self.id);
         if !self.done {
             let _ = self.tx.send(self.id.clone());
         }
@@ -248,6 +251,7 @@ async fn mcp(
             let mut guard = CancelOnDrop {
                 id: call_id.clone(),
                 tx: s.cancel_tx.clone(),
+                calls: s.bridge.calls.clone(),
                 done: false,
             };
             let _ = s.tx.send(ToolCall {
@@ -265,7 +269,7 @@ async fn mcp(
                 }
             };
             guard.done = true;
-            s.bridge.calls.lock().unwrap().remove(&call_id);
+            drop(guard);
             reply(json!({"content": [{"type": "text", "text": out}], "isError": false}))
                 .into_response()
         }
@@ -276,6 +280,22 @@ async fn mcp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_mcp_call_is_forgotten_and_cancelled() {
+        let calls: Arc<Mutex<HashMap<String, watch::Sender<Option<String>>>>> = Default::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (wtx, _) = watch::channel(None);
+        calls.lock().unwrap().insert("call_a".into(), wtx);
+        drop(CancelOnDrop {
+            id: "call_a".into(),
+            tx,
+            calls: calls.clone(),
+            done: false,
+        });
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(rx.try_recv().unwrap(), "call_a");
+    }
 
     #[test]
     fn mcp_tools_match_the_opencode_tools() {
