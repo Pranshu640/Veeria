@@ -972,6 +972,13 @@ export const useStore = create<State>((set, get) => ({
     }
     // veeria reads files from disk. Unsaved files are saved only when the person says so (or
     // chose "always"), and a file with a disk conflict is never saved by a message (VEE-074).
+    // A message is already parked on the unsaved-files card. Another send (a suggestion, Explain,
+    // the palette, an edited draft) must not silently replace it: the card gets answered first.
+    const parked = get().sendAsk;
+    if (parked && !opts.save && parked.text !== text) {
+      set({ sendAsk: { ...parked, error: 'Choose what happens to the unsaved files for the waiting message first, or cancel it.' } });
+      return 'asked';
+    }
     const pid = get().project?.id;
     const dirty = dirtyPaths(get());
     const conflicted = dirty.filter((p) => get().conflicts[p] != null);

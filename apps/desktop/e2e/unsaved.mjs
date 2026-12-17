@@ -46,6 +46,18 @@ await step('Send without saving sends and writes nothing', async () => {
   await page.waitForTimeout(200);
   return (await calls('thread_send')).length === 1 && (await calls('fs_write')).length === 0 && (await composer.inputValue()) === '';
 });
+await step('a second send never replaces the message waiting on the card', async () => {
+  await reset();
+  await dirty(p, '\n// parked');
+  await typeAndSend('First message');
+  await sendAsk.waitFor({ timeout: 3000 });
+  const r = await ev(() => window.__store.getState().send('Explain src'));
+  const kept = await ev(() => window.__store.getState().sendAsk?.text);
+  const shown = await sendAsk.innerText();
+  await sendAsk.getByRole('button', { name: 'Cancel' }).click();
+  await composer.fill('');
+  return r === 'asked' && kept === 'First message' && shown.includes('waiting message') && (await calls('thread_send')).length === 0;
+});
 await step('a file with a disk conflict is never saved by a message', async () => {
   await reset();
   await ev((x) => window.__store.setState((s) => ({ conflicts: { ...s.conflicts, [x]: 'their version' } })), p);
