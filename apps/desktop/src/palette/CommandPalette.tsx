@@ -57,7 +57,7 @@ export function CommandPalette() {
   const mode = MODES.find((m) => q.startsWith(m.p))?.p ?? '';
   const text = mode ? q.slice(1).trim() : q.trim();
 
-  const items = useMemo<Item[]>(() => {
+  const ranked = useMemo<Item[]>(() => {
     if (!open) return [];
     const st = useStore.getState();
     const close = () => st.setPalette(false);
@@ -121,6 +121,12 @@ export function CommandPalette() {
     });
     return rank(fileItems, 40);
   }, [q, files, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Rows are drawn group by group, so keep the list in that order too: the arrow keys and
+  // Enter follow it, and an interleaved list made the highlight jump between groups.
+  const items = useMemo(() => {
+    const order = [...new Set(ranked.map((i) => i.group))];
+    return order.flatMap((g) => ranked.filter((i) => i.group === g));
+  }, [ranked]);
 
   if (!open) return null;
   const groups = [...new Set(items.map((i) => i.group))];
