@@ -16,10 +16,17 @@ export function LearnPanel() {
   const core = useStore((s) => s.core);
   const [walks, setWalks] = useState<Walkthrough[]>([]);
   useEffect(() => {
-    const on = () => { if (root && projectId) void listWalks(core, projectId, root).then(setWalks); else setWalks([]); };
+    // Only the newest request may fill the list: an older one can finish later, or belong to
+    // the project that was open before.
+    let gen = 0;
+    const on = () => {
+      const mine = ++gen;
+      if (root && projectId) void listWalks(core, projectId, root).then((w) => { if (mine === gen) setWalks(w); });
+      else setWalks([]);
+    };
     on();
     window.addEventListener('veeria:walks-changed', on);
-    return () => window.removeEventListener('veeria:walks-changed', on);
+    return () => { gen = -1; window.removeEventListener('veeria:walks-changed', on); };
   }, [root, projectId, core]);
   const rows = [...(own?.files ?? [])].sort((a, b) => b.score - a.score || b.at - a.at);
   const code = own?.codeFiles ?? 0;
