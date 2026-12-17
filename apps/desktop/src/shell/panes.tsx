@@ -61,6 +61,10 @@ export function fitAgent(w: number, rail: number, brief: number) {
   return { rail: r, brief: b, docked };
 }
 
+/** The agent panel's width, cut down so the narrowest side bar and EDITOR_MIN still fit beside it. */
+export const fitAgentPanel = (w: number, agentW: number) =>
+  clamp(agentW, 340, Math.max(340, Math.min(640, w - ACTIVITY_W - 180 - EDITOR_MIN)));
+
 /** The side bar's width, cut down so the editor keeps EDITOR_MIN next to an open agent panel. */
 export const fitSide = (w: number, side: number, agentW: number) =>
   clamp(side, 180, Math.max(180, Math.min(640, w - ACTIVITY_W - agentW - EDITOR_MIN)));

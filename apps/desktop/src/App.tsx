@@ -20,7 +20,7 @@ import { AgentMode } from './agent/AgentMode';
 import { CommandPalette } from './palette/CommandPalette';
 import { Icon } from './shell/Icon';
 import { Welcome } from './shell/Welcome';
-import { Splitter, usePanes, clamp, fitSide } from './shell/panes';
+import { Splitter, usePanes, clamp, fitSide, fitAgentPanel } from './shell/panes';
 import { Fragment, useRef } from 'react';
 import { TerminalPanel } from './terminal/Terminal';
 import { usePrefs } from './state/prefs';
@@ -88,7 +88,7 @@ export function App() {
 }
 
 function SideSplitter() {
-  const agentW = useStore((s) => (s.agentOpen ? s.agentWidth : 0));
+  const agentW = useStore((s) => (s.agentOpen ? fitAgentPanel(window.innerWidth, s.agentWidth) : 0));
   const side = usePanes((p) => p.side);
   const start = useRef(side);
   // Start from the width on screen, which a narrow window may have cut down.
