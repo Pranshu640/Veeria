@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from './Icon';
 import { useGit } from '../git/git';
+import { showChord, shortcutOf } from '../commands/registry';
 import { importDropped, importInto, importTarget, onOsDrop, pickAndImport } from './importFiles';
 
 const GIT_COLOR: Record<string, string> = { M: 'var(--accent-text)', A: 'var(--added)', '?': 'var(--added)', D: 'var(--removed)', R: 'var(--accent-text)' };
@@ -324,7 +325,7 @@ export function Explorer() {
       >
         {edit && edit.kind !== 'rename' && edit.parent === '' && <NewRow depth={0} dir={edit.kind === 'new-dir'} commit={commit} cancel={rowProps.cancel} />}
         {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} {...rowProps} />)}
-        {truncated && <p className="muted vx-tree-note">This project has more files than veeria lists. Use search or quick open (⌘P) for the rest.</p>}
+        {truncated && <p className="muted vx-tree-note">This project has more files than veeria lists. Use search or quick open{shortcutOf('go.file') ? ` (${shortcutOf('go.file')})` : ''} for the rest.</p>}
       </div>
       {menu && (
         <div className="vx-menu card" style={{ left: Math.min(menu.x, window.innerWidth - 290), top: Math.min(menu.y, window.innerHeight - 320) }} onPointerDown={(e) => e.stopPropagation()} role="menu">
@@ -349,7 +350,7 @@ export function Explorer() {
                 {n?.file && targets.length === 1 && item('Open', () => useStore.getState().open(n.path), '↵')}
                 {item('New file', () => startNew('new-file', dir))}
                 {item('New folder', () => startNew('new-dir', dir))}
-                {useStore.getState().core && item('Import files here…', () => void run(async () => { await pickAndImport(dir); }), '⌘I')}
+                {useStore.getState().core && item('Import files here…', () => void run(async () => { await pickAndImport(dir); }), shortcutOf('file.import'))}
                 {n && <div className="vx-menu-sep" />}
                 {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
                 {n?.file && targets.length === 1 && item('Duplicate', () => {
@@ -366,7 +367,7 @@ export function Explorer() {
                 {n && item('Open in terminal', () => openTerminalAt(n.file ? parentOf(n.path) : n.path))}
                 {n?.file && targets.length === 1 && item('Ask veeria about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
                 {n && <div className="vx-menu-sep" />}
-                {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(outermost(targets))}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">⌘⌫</span></button>}
+                {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(outermost(targets))}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">{showChord('mod+backspace')}</span></button>}
               </>
             );
           })()}

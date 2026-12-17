@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { monaco } from './monaco';
 import { useStore, isViewTab, groupView } from '../state/store';
+import { shortcutOf } from '../commands/registry';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 
@@ -112,7 +113,7 @@ export function EditorStatusItems() {
   const langs = [...new Set([...LANGS, s.language])].filter((id) => monaco.languages.getLanguages().some((l) => l.id === id));
   return (
     <div className="vx-status-ed" ref={box}>
-      <button className="vx-status-btn" data-testid="status-cursor" title="Go to line (⌃G)" onClick={() => act('editor.action.gotoLine')}>
+      <button className="vx-status-btn" data-testid="status-cursor" title={`Go to line${shortcutOf('go.line') ? ` (${shortcutOf('go.line')})` : ''}`} onClick={() => act('editor.action.gotoLine')}>
         Ln {s.line}, Col {s.col}{sel}
       </button>
       <button className="vx-status-btn" data-testid="status-indent" title="Indentation" onClick={open('indent')}>
