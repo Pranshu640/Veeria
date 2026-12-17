@@ -2016,7 +2016,7 @@ impl Engine {
         }
         if let Some((plan_id, call)) = plan_wait {
             self.resolve_wait(&Wait::Plan(plan_id.clone()), &call, format!(
-                "The person has not approved the plan. Their comment: \"{text}\". Revise the plan and call veeria_plan again."
+                "The person has not approved the plan yet. They wrote: \"{text}\". If that is a question, answer it in a sentence or two first. Then call veeria_plan again: revised to match what they said, or unchanged if they only asked a question."
             ));
             if let Ok((_, g)) = self.gate_for_plan(&plan_id) {
                 if let Ok(p) = g.lock().unwrap().abandon_plan(&plan_id) {
