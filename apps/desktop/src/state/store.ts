@@ -1040,9 +1040,19 @@ export const useStore = create<State>((set, get) => ({
     set({ revealLine: { path, line: start, end, n: Date.now() } });
   },
   answerClarify(feedId, answers) {
-    set((s) => ({ feed: s.feed.map((f) => (f.id === feedId && f.kind === 'clarify' ? { ...f, answers } : f)) }));
     const threadId = get().threadId;
-    if (threadId) void safeCall('clarify_answer', { threadId, answers });
+    if (!threadId) {
+      // Nowhere to send it: say so instead of showing the card as answered.
+      set((s) => ({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: 'That answer was not sent: there is no open thread. Start a new thread and ask again.', done: true }] }));
+      return;
+    }
+    const before = get().feed.find((f) => f.id === feedId && f.kind === 'clarify');
+    if (!before || before.kind !== 'clarify') return;
+    const shown = { ...before, answers };
+    set((s) => ({ feed: s.feed.map((f) => (f === before ? shown : f)) }));
+    // If the core did not take the answers, the card asks again.
+    void safeCall('clarify_answer', { threadId, answers }, () =>
+      set((s) => ({ feed: s.feed.map((f) => (f === shown ? before : f)) })));
   },
   updateStep(stepId, patch) {
     const plan = get().plan;
@@ -1074,8 +1084,12 @@ export const useStore = create<State>((set, get) => ({
   rejectWithDependents(hunkIds, reason) {
     const s = get();
     const gone = new Set([...hunkIds, ...dependentsOf(s.hunks, hunkIds).map((d) => d.hunk.id)]);
-    set({ hunks: Object.fromEntries(Object.entries(s.hunks).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h])) });
-    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null });
+    const was = s.hunks;
+    const hunks = Object.fromEntries(Object.entries(was).map(([id, h]) => [id, gone.has(id) ? { ...h, decision: 'rejected' as const, rejectReason: id === hunkIds[0] ? reason : h.rejectReason } : h]));
+    set({ hunks });
+    // Cards the core did not reject go back as they were (unless something newer replaced them).
+    const undo = () => set((now) => ({ hunks: Object.fromEntries(Object.entries(now.hunks).map(([id, h]) => [id, gone.has(id) && h === hunks[id] && was[id] ? was[id] : h])) }));
+    for (const id of hunkIds) void safeCall('hunk_reject_with_dependents', { hunkId: id, reason: reason ?? null }, undo);
   },
   raise(hunkId) {
     void safeCall('hunk_raise', { hunkId });
