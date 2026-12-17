@@ -91,11 +91,13 @@ export function CommandPalette() {
     }
 
     if (mode === ':') {
-      const n = parseInt(text, 10);
+      // Only a whole number from 1 counts: "-5", "0" or "12abc" are not a line.
+      const n = /^\d+$/.test(text) ? parseInt(text, 10) : 0;
       const path = st.active;
       if (!path || path.includes('://')) return [{ id: 'l-none', group: 'Go to line', label: 'Open a file first', icon: 'files', run: close }];
       const lines = (st.files[path] ?? '').split('\n').length;
-      return [{ id: 'l', group: 'Go to line', label: n ? `Line ${Math.min(n, lines)}` : `Type a line number, 1 to ${lines}`, hint: path, icon: 'chev', run: () => { if (n) { close(); st.open(path, Math.min(n, lines)); } } }];
+      const label = n >= 1 ? `Line ${Math.min(n, lines)}` : text ? `"${text}" is not a line number. Type 1 to ${lines}` : `Type a line number, 1 to ${lines}`;
+      return [{ id: 'l', group: 'Go to line', label, hint: path, icon: 'chev', run: () => { if (n >= 1) { close(); st.open(path, Math.min(n, lines)); } } }];
     }
 
     if (mode === '@' || mode === '#') {
