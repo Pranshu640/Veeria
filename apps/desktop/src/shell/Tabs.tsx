@@ -133,7 +133,7 @@ export function Tabs({ g = 0 }: { g?: number }) {
             {isViewTab(t) ? <Icon name={t === FLOW_TAB ? 'flow' : t === SETTINGS_TAB ? 'settings' : t === SHORTCUTS_TAB ? 'code' : t === LEARN_TAB || t.startsWith(MD_PREFIX) ? 'learn' : 'changes'} size={13} /> : <Icon name={ic.icon} size={13} color={ic.color} />}
             <span className="vx-tab-name">{label(t)}</span>
             {hint && <span className="vx-tab-hint">{hint}</span>}
-            {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title="Unsaved changes. ⌘S saves" />}
+            {t === reviewFile ? <span className="vx-tab-dot" title="Waiting for your review" /> : dirty.split('\n').includes(t) && <span className="vx-tab-dot unsaved" title={`Unsaved changes.${shortcutOf('file.save') ? ` ${shortcutOf('file.save')} saves` : ''}`} />}
             {isPinned ? (
               <span className="vx-tab-x pin" aria-hidden="true" title="Unpin" onClick={(e) => { e.stopPropagation(); st().pinTab(t, false); }}>
                 <Icon name="pin" size={12} />

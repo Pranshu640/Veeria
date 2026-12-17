@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, projectId } from '../state/store';
 import { isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
+import { showChord } from '../commands/registry';
 import type { SearchResult } from '@veeria/contracts';
 
 export type Hit = { path: string; line: number; col: number; text: string };
@@ -150,7 +151,7 @@ export function SearchPanel() {
       catch (e) { failed.push(e instanceof Error ? e.message : String(e)); }
     }
     if (failed.length) setErr(failed.join(' '));
-    setNote(`Replaced ${total} in ${files} file${files === 1 ? '' : 's'}. ⌘Z in a file undoes it there; the git panel shows every change.`);
+    setNote(`Replaced ${total} in ${files} file${files === 1 ? '' : 's'}. ${showChord('mod+z')} in a file undoes it there; the git panel shows every change.`);
     setGen((g) => g + 1);
   };
 

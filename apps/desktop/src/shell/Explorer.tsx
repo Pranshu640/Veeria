@@ -323,7 +323,7 @@ export function Explorer() {
       >
         {edit && edit.kind !== 'rename' && edit.parent === '' && <NewRow depth={0} dir={edit.kind === 'new-dir'} commit={commit} cancel={rowProps.cancel} />}
         {nodes.map((n) => <TreeRow key={n.path} node={n} depth={0} {...rowProps} />)}
-        {truncated && <p className="muted vx-tree-note">This project has more files than veeria lists. Use search or quick open (⌘P) for the rest.</p>}
+        {truncated && <p className="muted vx-tree-note">This project has more files than veeria lists. Use search or quick open{shortcutOf('go.file') ? ` (${shortcutOf('go.file')})` : ''} for the rest.</p>}
       </div>
       {menu && (
         <div className="vx-menu card" style={{ left: Math.min(menu.x, window.innerWidth - 290), top: Math.min(menu.y, window.innerHeight - 320) }} onPointerDown={(e) => e.stopPropagation()} role="menu">
