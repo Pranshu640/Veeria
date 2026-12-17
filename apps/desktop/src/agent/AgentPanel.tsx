@@ -16,11 +16,12 @@ import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
+import { fitAgentPanel, useWinWidth } from '../shell/panes';
 import { showChord, useShortcut } from '../commands/registry';
 
 /** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
 export function AgentPanel({ center }: { center?: boolean } = {}) {
-  const width = useStore((s) => s.agentWidth);
+  const width = fitAgentPanel(useWinWidth(), useStore((s) => s.agentWidth));
   const feed = useStore((s) => s.feed);
   const thread = useStore((s) => s.thread);
   const origin = useStore((s) => s.threadOrigin);
@@ -90,8 +91,9 @@ export function AgentPanel({ center }: { center?: boolean } = {}) {
 function Resizer() {
   const onDown = (e: React.PointerEvent) => {
     const startX = e.clientX;
-    const startW = useStore.getState().agentWidth;
-    const move = (ev: PointerEvent) => useStore.getState().setAgentWidth(startW + (startX - ev.clientX));
+    // Start from the width on screen, which a narrow window may have cut down, and stop where the editor would get too narrow.
+    const startW = fitAgentPanel(window.innerWidth, useStore.getState().agentWidth);
+    const move = (ev: PointerEvent) => useStore.getState().setAgentWidth(fitAgentPanel(window.innerWidth, startW + (startX - ev.clientX)));
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
