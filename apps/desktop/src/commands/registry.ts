@@ -252,7 +252,9 @@ const SYM: Record<string, string> = { enter: '↵', tab: '⇥', left: '←', rig
 /** "mod+shift+t" as ⌘⇧T on macOS and Ctrl+Shift+T elsewhere. */
 export function showChord(chord: string): string {
   const parts = chord.toLowerCase().split('+');
-  const key = parts.pop()!;
+  // A chord ending in the plus key ("+" or "mod++") splits into empty parts.
+  let key = parts.pop()!;
+  if (key === '') { key = '+'; while (parts.length && parts[parts.length - 1] === '') parts.pop(); }
   const k = SYM[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1));
   if (isMac) {
     const m: Record<string, string> = { ctrl: '⌃', alt: '⌥', shift: '⇧', mod: '⌘', meta: '⌘' };
