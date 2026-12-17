@@ -171,8 +171,8 @@ export function StatusBar() {
       <button className="vx-status-btn" onClick={() => useStore.getState().setPanel('changes')} title="Source control"><Icon name="branch" size={12} /> {branch ?? 'no git'}{dirtyCount ? ` · ${dirtyCount} changed` : ''}</button>
       <span>{mode === 'coach' ? 'Coach mode' : 'Review mode'}</span>
       {project && <ModelChip compact />}
-      {project && providers > 0 && <span><Icon name="zap" size={12} /> {providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span>}
-      {project && (privacy === 'private' ? <span><Icon name="lock" size={12} /> Private model</span> : <span style={{ color: 'var(--accent-text)' }}><Icon name="lock" size={12} /> {privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span>)}
+      {project && providers > 0 && <span className="vx-status-shrink"><Icon name="zap" size={12} /> <span className="vx-ell">{providers === 1 ? 'OpenCode free models' : `${providers} providers connected`}</span></span>}
+      {project && (privacy === 'private' ? <span className="vx-status-shrink"><Icon name="lock" size={12} /> <span className="vx-ell">Private model</span></span> : <span className="vx-status-shrink" style={{ color: 'var(--accent-text)' }} title={privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}><Icon name="lock" size={12} /> <span className="vx-ell">{privacy === 'may-train' ? 'Provider may train on code' : 'Provider keeps logs'}</span></span>)}
       <span style={{ flex: 1 }} />
       {project && <EditorStatusItems />}
       {project && <ProblemsButton />}
