@@ -167,6 +167,9 @@ async fn cancel(
     if !s.bridge.authorised(&headers) {
         return StatusCode::UNAUTHORIZED;
     }
+    // The OpenCode tools stop polling /wait once they cancel, so nothing would
+    // ever collect this call's entry.
+    s.bridge.calls.lock().unwrap().remove(&id);
     let _ = s.cancel_tx.send(id);
     StatusCode::OK
 }
@@ -387,5 +390,32 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(cancelled, call.id);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_is_forgotten() {
+        let (bridge, mut calls, mut cancels) = Bridge::start().await.unwrap();
+        let http = reqwest::Client::new();
+        let r: Value = http
+            .post(format!("{}/call", bridge.url))
+            .header("x-veeria-token", &bridge.token)
+            .json(&json!({"tool": "veeria_run", "sessionID": "sess_1", "args": {}}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        assert_eq!(calls.recv().await.unwrap().id, id);
+        let c = http
+            .post(format!("{}/cancel/{id}", bridge.url))
+            .header("x-veeria-token", &bridge.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+        assert_eq!(cancels.recv().await.unwrap(), id);
+        assert!(bridge.calls.lock().unwrap().is_empty());
     }
 }
