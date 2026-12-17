@@ -4,7 +4,7 @@ import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from './state/
 import { SettingsView } from './settings/SettingsView';
 import { ShortcutsView } from './commands/ShortcutsView';
 import { CodeMap, LEARN_TAB } from './learn/CodeMap';
-import { SHORTCUTS_TAB, showChord, shortcutOf } from './commands/registry';
+import { SHORTCUTS_TAB, showChord, shortcutOf, useShortcut } from './commands/registry';
 import { DiffView } from './git/DiffView';
 import { DIFF_PREFIX } from './git/SourceControl';
 import { wireGitRefresh } from './git/git';
@@ -181,6 +181,7 @@ function EditorHeader({ g }: { g: number }) {
   const active = useStore((s) => groupView(s, g).active);
   const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
   const total = useStore((s) => s.plan?.steps.length ?? 0);
+  const applyKey = useShortcut('lumi.apply');
   const conflict = useStore((s) => (active ? s.conflicts[active] : undefined));
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
   const trailState = useTrail();
@@ -203,7 +204,7 @@ function EditorHeader({ g }: { g: number }) {
           <span className="muted vx-crumbs-step" title={step.intent}>Step {step.order} of {total} · {step.intent}</span>
           <span className="px" style={{ color: open ? 'var(--accent-text)' : 'var(--added)' }}>{open ? `${open} open` : 'all decided'}</span>
           <button className="btn primary sm" disabled={open > 0} onClick={() => useStore.getState().applyStep(step.id)}>
-            Apply <kbd>{showChord('mod+enter')}</kbd>
+            Apply {applyKey && <kbd>{applyKey}</kbd>}
           </button>
         </>
       )}
