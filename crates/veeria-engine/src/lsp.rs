@@ -1139,25 +1139,42 @@ fn param_label(sig_label: &str, p: &Value) -> String {
     }
 }
 
+/// A body larger than this means the stream is not LSP framing (or is broken).
+const MAX_MESSAGE: usize = 256 * 1024 * 1024;
+
+/// Reads the next message. A message whose body is not JSON, or a header block
+/// without `Content-Length` (a stray line some servers print), is skipped rather
+/// than ending the reader, which would cut the whole client off from a server
+/// that is still running.
 async fn read_message<R: tokio::io::AsyncBufRead + Unpin>(rd: &mut R) -> Result<Option<Value>> {
-    let mut len = None;
     loop {
-        let mut line = String::new();
-        if rd.read_line(&mut line).await? == 0 {
-            return Ok(None);
+        let mut len = None;
+        loop {
+            let mut line = String::new();
+            if rd.read_line(&mut line).await? == 0 {
+                return Ok(None);
+            }
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(v) = line.strip_prefix("Content-Length:") {
+                len = v.trim().parse::<usize>().ok();
+            }
         }
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
+        let Some(len) = len else {
+            continue;
+        };
+        if len > MAX_MESSAGE {
+            bail!("LSP message of {len} bytes");
         }
-        if let Some(v) = line.strip_prefix("Content-Length:") {
-            len = v.trim().parse::<usize>().ok();
+        let mut buf = vec![0; len];
+        rd.read_exact(&mut buf).await?;
+        match serde_json::from_slice(&buf) {
+            Ok(v) => return Ok(Some(v)),
+            Err(e) => tracing::debug!("language server sent a message that is not JSON: {e}"),
         }
     }
-    let len = len.ok_or_else(|| anyhow!("LSP message without Content-Length"))?;
-    let mut buf = vec![0; len];
-    rd.read_exact(&mut buf).await?;
-    Ok(Some(serde_json::from_slice(&buf)?))
 }
 
 fn hover_text(c: &Value) -> Option<String> {
@@ -1257,6 +1274,18 @@ fn rel_from_uri(root: &Path, u: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bad_messages_are_skipped_not_fatal() {
+        let input = b"stray log line\r\n\r\nContent-Length: 5\r\n\r\nnope!Content-Length: 8\r\n\r\n{\"id\":1}";
+        let mut rd = tokio::io::BufReader::new(&input[..]);
+        let v = read_message(&mut rd).await.unwrap().unwrap();
+        assert_eq!(v["id"], 1);
+        assert!(read_message(&mut rd).await.unwrap().is_none());
+        let huge = b"Content-Length: 99999999999\r\n\r\n";
+        let mut rd = tokio::io::BufReader::new(&huge[..]);
+        assert!(read_message(&mut rd).await.is_err());
+    }
 
     #[test]
     fn uris_round_trip() {
