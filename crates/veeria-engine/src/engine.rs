@@ -5426,8 +5426,20 @@ impl Engine {
             LumiMood::Awake,
             "running a command",
         );
-        let root = self.gate(&run.project_id)?.lock().unwrap().root.clone();
-        let (cwd, _) = commands::resolve_cwd(&root, Some(&run.cwd))?;
+        // The card already says "running": if the folder is gone (or the project
+        // closed) since the agent asked, finish it as failed so neither the card
+        // nor the agent's call waits forever.
+        let cwd = match self.gate(&run.project_id).and_then(|g| {
+            let root = g.lock().unwrap().root.clone();
+            commands::resolve_cwd(&root, Some(&run.cwd))
+        }) {
+            Ok((cwd, _)) => cwd,
+            Err(err) => {
+                let msg = err.to_string();
+                self.command_finished(run_id, Err(err));
+                bail!("{msg}");
+            }
+        };
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
             c.stop = Some(stop_tx);
@@ -7133,6 +7145,66 @@ mod tests {
         assert!(e
             .settings_update(Some("nope"), None, Some(ProjectSettings::default()))
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn approved_command_in_a_missing_folder_fails_instead_of_hanging() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let run = CommandRun {
+            id: "cmd_gone".into(),
+            thread_id: t.id.clone(),
+            project_id: pid.clone(),
+            command: "ls".into(),
+            cwd: "removed-since".into(),
+            reason: "look".into(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        {
+            let mut st = e.0.st.lock().unwrap();
+            st.commands.insert(
+                run.id.clone(),
+                CmdRt {
+                    run: run.clone(),
+                    stop: None,
+                },
+            );
+            st.waits
+                .insert(Wait::Command(run.id.clone()), "call_x".into());
+        }
+        let mut rx = e.subscribe();
+        assert!(e.command_answer(&run.id, true, None).is_err());
+        {
+            let st = e.0.st.lock().unwrap();
+            assert!(!st.commands.contains_key(&run.id));
+            assert!(!st.waits.contains_key(&Wait::Command(run.id.clone())));
+        }
+        let mut last = None;
+        while let Ok(ev) = rx.try_recv() {
+            if let ServerEvent::CommandUpdated { run } = ev {
+                last = Some(run.status);
+            }
+        }
+        assert_eq!(last, Some(CommandStatus::Failed));
     }
 
     #[tokio::test]
