@@ -587,7 +587,7 @@ function StepCard({ stepId }: { stepId: string }) {
 /** The card a typed message answers, if one is open: the engine takes the next message as its reply. */
 type ReplyTo = 'plan' | 'command' | 'clarify' | null;
 const replyHint: Record<Exclude<ReplyTo, null>, { hint: string; placeholder: string }> = {
-  plan: { hint: 'Your message goes to the plan above as feedback, and veeria revises it. Use Approve plan to go ahead as is.', placeholder: 'What should change in the plan?' },
+  plan: { hint: 'Your message goes to the plan above as feedback, and veeria revises it. Use the approve button to go ahead as is.', placeholder: 'What should change in the plan?' },
   command: { hint: 'Your message declines the command above and tells veeria why. Use Run it to allow it.', placeholder: 'Why not, or what to run instead?' },
   clarify: { hint: "Your message answers veeria's question above.", placeholder: 'Answer in your own words' },
 };
