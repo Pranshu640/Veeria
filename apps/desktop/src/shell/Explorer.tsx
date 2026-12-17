@@ -377,7 +377,7 @@ function dragKind(e: React.DragEvent): 'move' | 'files' | null {
 
 function openTerminalAt(rel: string) {
   const st = useStore.getState();
-  st.setTerm(true);
+  st.setBottom('terminal');
   window.dispatchEvent(new CustomEvent('vx-terminal-run', { detail: `cd ${JSON.stringify(join(st.project?.rootPath ?? '.', rel))}\r` }));
 }
 
