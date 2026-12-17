@@ -146,5 +146,6 @@ say "Asking Gatekeeper"
 spctl --assess --type execute --verbose=2 "$APP"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+# Checksum file names the DMG only, so `shasum -c` works after download and no local path leaks.
+(cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 say "Done: $DMG"
