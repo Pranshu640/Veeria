@@ -97,6 +97,11 @@
   background: var(--chrome); border-top: 1px solid var(--line); font-size: 11.5px; color: var(--text-2);
 }
 .vx-status > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+/* At narrow windows the long labels on the left give way, so the right-hand buttons stay on screen. */
+.vx-status > .vx-status-shrink { min-width: 0; overflow: hidden; }
+.vx-status-shrink > .vx-ell { overflow: hidden; text-overflow: ellipsis; }
+.vx-status > .px { flex: none; }
+@media (max-width: 1180px) { .vx-status { gap: 12px; } }
 
 /* Agent panel */
 .vx-agent { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
@@ -392,7 +397,7 @@
 .vx-term-body { flex: 1; min-height: 0; padding: 4px 0 0 4px; }
 .vx-term-host { height: 100%; width: 100%; }
 .vx-term-host .xterm-viewport { background: transparent !important; }
-.vx-status-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.vx-status-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
 .vx-status-btn:hover { color: var(--text); }
 
 /* ---------- Settings ---------- */
@@ -452,8 +457,11 @@
 
 /* ---------- Explorer ---------- */
 .vx-explorer-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-.vx-explorer-head .btn { opacity: 0; transition: opacity 0.1s; }
+.vx-explorer-head .btn { opacity: 0; transition: opacity 0.1s; flex: none; }
 .vx-side:hover .vx-explorer-head .btn, .vx-explorer-head .btn:focus-visible { opacity: 1; }
+/* Hidden buttons take no room, so the project name is not cut short while they are out of sight.
+   Still reachable with Tab: a focused button brings the row back. */
+.vx-side:not(:hover) .vx-explorer-head:not(:focus-within) .btn { width: 0; min-width: 0; overflow: hidden; border-width: 0; }
 .btn.icon.xs { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .vx-explorer-err { margin: 0 6px 6px; padding: 6px 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--removed) 10%, transparent); color: var(--removed); font-size: 12px; cursor: pointer; }
 .vx-tree { min-height: 60%; }
@@ -488,7 +496,7 @@
 .vx-scm-dir { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .vx-scm-letter { width: 12px; text-align: center; font-size: 11px; flex-shrink: 0; }
 .vx-scm-act { opacity: 0; }
-.vx-scm-row:hover .vx-scm-act, .vx-scm-act:focus-visible { opacity: 1; }
+.vx-scm-row:hover .vx-scm-act, .vx-scm-row:focus-visible .vx-scm-act, .vx-scm-act:focus-visible { opacity: 1; }
 .vx-scm-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 8px 6px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font-size: 12px; line-height: 1.4; }
 .vx-scm-confirm > span:first-child { flex-basis: 100%; }
 .vx-scm-sync { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 4px 10px 6px; font-size: 11.5px; min-width: 0; }

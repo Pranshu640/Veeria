@@ -16,6 +16,7 @@ import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
+import { showChord, useShortcut } from '../commands/registry';
 
 /** The chat: a side panel in editor mode, the middle column in agent mode (`center`). */
 export function AgentPanel({ center }: { center?: boolean } = {}) {
@@ -257,6 +258,23 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
     moved.current = false;
     optsRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
   }, [step]);
+  // ⌘↵ answers with the picks so far, as the button says. Only the newest open card listens,
+  // and only for a key nothing else took (the composer sends on it, the editor uses it).
+  const latest = useStore((s) => [...s.feed].reverse().find((f) => f.kind === 'clarify')?.id === id);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  useEffect(() => {
+    if (done || !latest) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest?.('.monaco-editor'))) return;
+      e.preventDefault();
+      useStore.getState().answerClarify(id, n ? pickRef.current : {});
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [done, latest, id, n]);
   if (done) {
     return (
       <div className="card vx-block vx-clarify">
@@ -332,7 +350,7 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
         <span style={{ flex: 1 }} />
         <button className="btn ghost sm" onClick={() => useStore.getState().answerClarify(id, {})}>Skip, you decide</button>
         <button className={`btn sm ${step === n - 1 ? 'primary' : ''}`} onClick={() => useStore.getState().answerClarify(id, pick)}>
-          Answer and plan <kbd>⌘↵</kbd>
+          Answer and plan <kbd>{showChord('mod+enter')}</kbd>
         </button>
       </div>
     </div>
@@ -430,6 +448,7 @@ function QuestionsCard({ item }: { item: Extract<FeedItem, { kind: 'questions' }
 function PlanCard() {
   const plan = useStore((s) => s.plan);
   const hunks = useStore((s) => s.hunks);
+  const applyKey = useShortcut('lumi.apply');
   if (!plan) return null;
   const draft = plan.status === 'draft';
   const { updateStep, approvePlan, open } = useStore.getState();
@@ -481,7 +500,7 @@ function PlanCard() {
       <div className="vx-block-actions">
         {draft ? (
           <>
-            <button className="btn primary sm" onClick={approvePlan}>Approve plan <kbd>⌘↵</kbd></button>
+            <button className="btn primary sm" onClick={approvePlan}>Approve plan {applyKey && <kbd>{applyKey}</kbd>}</button>
             <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
           </>
         ) : (
@@ -502,6 +521,7 @@ function StepCard({ stepId }: { stepId: string }) {
   const total = useStore((s) => s.plan?.steps.length ?? 0);
   const hunks = useStore((s) => s.hunks);
   const focused = useStore((s) => s.focusedHunk);
+  const applyKey = useShortcut('lumi.apply');
   const coach = useStore((s) => s.coach);
   if (!step) return null;
   const hs = stepHunks(hunks, stepId);
@@ -572,7 +592,7 @@ function StepCard({ stepId }: { stepId: string }) {
             </button>
           ) : (
             <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
-              Apply step <kbd>⌘↵</kbd>
+              Apply step {applyKey && <kbd>{applyKey}</kbd>}
             </button>
           )}
           <span className="muted" style={{ fontSize: 12 }}>
@@ -582,6 +602,26 @@ function StepCard({ stepId }: { stepId: string }) {
       )}
     </div>
   );
+}
+
+/** The card a typed message answers, if one is open: the engine takes the next message as its reply. */
+type ReplyTo = 'plan' | 'command' | 'clarify' | null;
+const replyHint: Record<Exclude<ReplyTo, null>, { hint: string; placeholder: string }> = {
+  plan: { hint: 'Your message goes to the plan above as feedback, and veeria revises it. Use the approve button to go ahead as is.', placeholder: 'What should change in the plan?' },
+  command: { hint: 'Your message declines the command above and tells veeria why. Use Run it to allow it.', placeholder: 'Why not, or what to run instead?' },
+  clarify: { hint: "Your message answers veeria's question above.", placeholder: 'Answer in your own words' },
+};
+function useReplyTo(): ReplyTo {
+  return useStore((s) => {
+    if (s.plan?.status === 'draft') return 'plan';
+    if (s.feed.some((f) => f.kind === 'command' && f.run.status === 'pending')) return 'command';
+    for (let i = s.feed.length - 1; i >= 0; i--) {
+      const f = s.feed[i];
+      if (f.kind === 'user') return null;
+      if (f.kind === 'clarify') return f.answers ? null : 'clarify';
+    }
+    return null;
+  });
 }
 
 function Composer() {
@@ -605,6 +645,7 @@ function Composer() {
   const ctxLabel = active && !isViewTab(active) ? (focus.path === active ? contextLabel(active, focus.start, focus.end, focus.selected) : active.split('/').pop()!) : null;
   // "Answers required": the core refuses new work until the open set is answered.
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
+  const replyTo = useReplyTo();
   const picker = useRef<HTMLInputElement>(null);
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
@@ -617,6 +658,11 @@ function Composer() {
       {gate && (
         <div className="vx-composer-gate">
           <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
+        </div>
+      )}
+      {!gate && replyTo && (
+        <div className="vx-composer-gate" data-testid="composer-reply-to">
+          <Icon name="ask" size={13} /> {replyHint[replyTo].hint}
         </div>
       )}
       <SendAskCard />
@@ -649,10 +695,12 @@ function Composer() {
           ref={ref}
           rows={2}
           value={text}
-          placeholder={status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
+          placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter that confirms an IME composition (Chinese, Japanese, Korean input) picks
+            // the text; it must not send. WebKit reports that Enter with keyCode 229.
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               submit();
             }

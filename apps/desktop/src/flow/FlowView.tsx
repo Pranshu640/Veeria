@@ -90,7 +90,11 @@ function TourFlow() {
   const theme = useStore((s) => s.theme);
   const { graph, nodeOf } = useMemo(() => tourGraph(tour.walk.stops), [tour.walk]);
   const [laid, setLaid] = useState<Laid | null>(null);
-  useEffect(() => { void layout(graph, 'file').then(setLaid); }, [graph]);
+  useEffect(() => {
+    let live = true;
+    void layout(graph, 'file').then((l) => { if (live) setLaid(l); });
+    return () => { live = false; };
+  }, [graph]);
   const here = nodeOf[tour.index];
   const seen = new Set(nodeOf.slice(0, tour.index));
   return (
@@ -151,8 +155,12 @@ function PlanFlow({ compact }: { compact?: boolean }) {
   const [laid, setLaid] = useState<Laid | null>(null);
   const [hover, setHover] = useState<string | null>(null);
 
+  // A slower layout of an older graph must not land on top of the newest one.
   useEffect(() => {
-    if (graph) void layout(graph, groupBy).then(setLaid);
+    if (!graph) return;
+    let live = true;
+    void layout(graph, groupBy).then((l) => { if (live) setLaid(l); });
+    return () => { live = false; };
   }, [graph, groupBy]);
 
   // Live status: planned until its step is proposed, yellow while you review it, green once applied.

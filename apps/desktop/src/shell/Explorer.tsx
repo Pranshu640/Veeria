@@ -58,6 +58,8 @@ type Menu = { x: number; y: number; node: TreeNode | null };
 const parentOf = (p: string) => p.split('/').slice(0, -1).join('/');
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const ancestors = (p: string) => p.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'));
+/** Drops paths that sit inside another listed folder: deleting or moving the folder takes them along. */
+const outermost = (paths: string[]) => { const set = new Set(paths); return [...set].filter((p) => !ancestors(p).some((a) => set.has(a))); };
 
 export function Explorer() {
   const tree = useStore((s) => s.tree);
@@ -145,7 +147,7 @@ export function Explorer() {
     setEdit({ kind, parent });
   };
   const move = (from: string[], toDir: string) => {
-    const moves = from.filter((p) => p !== toDir && !toDir.startsWith(p + '/') && parentOf(p) !== toDir);
+    const moves = outermost(from).filter((p) => p !== toDir && !toDir.startsWith(p + '/') && parentOf(p) !== toDir);
     if (!moves.length) return;
     void run(async () => {
       for (const p of moves) await useStore.getState().renamePath(p, join(toDir, p.split('/').pop()!));
@@ -257,7 +259,7 @@ export function Explorer() {
       else { const p = parentOf(node.path); if (p) { setSel([p]); setAnchor(p); } }
     } else if (e.key === 'Enter' && node) { e.preventDefault(); if (node.file) useStore.getState().open(node.path); else click({} as React.MouseEvent, node); }
     else if (e.key === 'F2' && node) { e.preventDefault(); setEdit({ kind: 'rename', path: node.path }); }
-    else if ((e.key === 'Backspace' && (e.metaKey || e.ctrlKey)) || e.key === 'Delete') { if (sel.length) { e.preventDefault(); const r = treeRef.current!.querySelector(`[data-path="${CSS.escape(cur)}"]`)?.getBoundingClientRect(); setConfirmDel(sel); setMenu({ x: (r?.left ?? 80) + 40, y: (r?.bottom ?? 120), node: null }); } }
+    else if ((e.key === 'Backspace' && (e.metaKey || e.ctrlKey)) || e.key === 'Delete') { if (sel.length) { e.preventDefault(); const r = treeRef.current!.querySelector(`[data-path="${CSS.escape(cur)}"]`)?.getBoundingClientRect(); setConfirmDel(outermost(sel)); setMenu({ x: (r?.left ?? 80) + 40, y: (r?.bottom ?? 120), node: null }); } }
     else if (e.key === 'Escape') setSel([]);
     else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setSel(visible.map((x) => x.path)); }
   };
@@ -352,15 +354,20 @@ export function Explorer() {
                 {n && <div className="vx-menu-sep" />}
                 {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
                 {n?.file && targets.length === 1 && item('Duplicate', () => {
-                  const base = n.name.replace(/(\.[^.]+)?$/, ' copy$1');
-                  void run(() => useStore.getState().copyPath(n.path, join(dir, base)));
+                  // "a copy.ts", then "a copy 2.ts"...: the core refuses to replace a file that exists.
+                  const taken = new Set(useStore.getState().tree);
+                  // A leading dot (.env) is part of the name, not an extension.
+                  const named = (suffix: string) => join(dir, n.name.replace(/(?<=.)(\.[^.]+)?$/, `${suffix}$1`));
+                  let to = named(' copy');
+                  for (let i = 2; taken.has(to); i++) to = named(` copy ${i}`);
+                  void run(() => useStore.getState().copyPath(n.path, to));
                 })}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} paths` : 'Copy path', () => void navigator.clipboard.writeText(targets.map((p) => join(root, p)).join('\n')))}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} relative paths` : 'Copy relative path', () => void navigator.clipboard.writeText(targets.join('\n')))}
                 {n && item('Open in terminal', () => openTerminalAt(n.file ? parentOf(n.path) : n.path))}
                 {n?.file && targets.length === 1 && item('Ask veeria about this file', () => useStore.getState().send(`Explain what ${n.path} does and how it fits in the project.`))}
                 {n && <div className="vx-menu-sep" />}
-                {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(targets)}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">{showChord('mod+backspace')}</span></button>}
+                {n && <button className="vx-menu-item danger" role="menuitem" onClick={() => setConfirmDel(outermost(targets))}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}<span className="muted mono">{showChord('mod+backspace')}</span></button>}
               </>
             );
           })()}
@@ -378,7 +385,7 @@ function dragKind(e: React.DragEvent): 'move' | 'files' | null {
 
 function openTerminalAt(rel: string) {
   const st = useStore.getState();
-  st.setTerm(true);
+  st.setBottom('terminal');
   window.dispatchEvent(new CustomEvent('vx-terminal-run', { detail: `cd ${JSON.stringify(join(st.project?.rootPath ?? '.', rel))}\r` }));
 }
 

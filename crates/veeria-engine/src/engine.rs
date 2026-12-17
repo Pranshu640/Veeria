@@ -879,6 +879,7 @@ impl Engine {
 
     /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
     pub async fn shutdown(&self) {
+        self.stop_all_commands().await;
         self.0.lsp.lock().await.clear();
         let projects: Vec<ProjectRt> = {
             let mut st = self.0.st.lock().unwrap();
@@ -891,6 +892,40 @@ impl Engine {
                 let _ = a._child.lock().await.kill().await;
             }
             drop(p);
+        }
+    }
+
+    /// Stops every command the agent started and waits (briefly) for them to end.
+    /// They run in their own process group, so a dev server or watcher started
+    /// with one would otherwise outlive veeria.
+    async fn stop_all_commands(&self) {
+        let stops: Vec<_> = {
+            let mut st = self.0.st.lock().unwrap();
+            st.commands
+                .values_mut()
+                .filter_map(|c| c.stop.take())
+                .collect()
+        };
+        if stops.is_empty() {
+            return;
+        }
+        for stop in stops {
+            let _ = stop.send(());
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            let running = self
+                .0
+                .st
+                .lock()
+                .unwrap()
+                .commands
+                .values()
+                .any(|c| c.run.status == CommandStatus::Running);
+            if !running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -2016,7 +2051,7 @@ impl Engine {
         }
         if let Some((plan_id, call)) = plan_wait {
             self.resolve_wait(&Wait::Plan(plan_id.clone()), &call, format!(
-                "The person has not approved the plan. Their comment: \"{text}\". Revise the plan and call veeria_plan again."
+                "The person has not approved the plan yet. They wrote: \"{text}\". If that is a question, answer it in a sentence or two first. Then call veeria_plan again: revised to match what they said, or unchanged if they only asked a question."
             ));
             if let Ok((_, g)) = self.gate_for_plan(&plan_id) {
                 if let Ok(p) = g.lock().unwrap().abandon_plan(&plan_id) {
@@ -2749,6 +2784,13 @@ impl Engine {
         let (pid, g) = self.gate_for_step(step_id)?;
         {
             let gg = g.lock().unwrap();
+            // Already applied (or skipped): a repeat click or key press has nothing to do.
+            if matches!(
+                gg.step(step_id).map_err(gate_err)?.status,
+                StepStatus::Applied | StepStatus::Skipped
+            ) {
+                return Ok(());
+            }
             let pending = gg.pending(step_id).map_err(gate_err)?;
             if pending > 0 {
                 bail!("{pending} change(s) still need a decision");
@@ -4176,17 +4218,7 @@ impl Engine {
     /// names never read or write each other's files (VEE-074).
     fn project_path(&self, project_id: &str, path: &str) -> Result<PathBuf> {
         let root = self.project_root(project_id)?;
-        let p = Path::new(path);
-        let full = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            root.join(p)
-        };
-        let canon = std::fs::canonicalize(&full).unwrap_or(full);
-        if !canon.starts_with(&root) {
-            bail!("{path} is outside this project");
-        }
-        Ok(canon)
+        resolve_in_root(&root, path)
     }
 
     fn project_root(&self, project_id: &str) -> Result<PathBuf> {
@@ -4583,6 +4615,25 @@ impl Engine {
         items.sort_by_key(|i| match i {
             FeedItem::Message { at, .. } | FeedItem::Event { at, .. } => *at,
         });
+        // A command that was waiting or running when veeria last closed has no live run any
+        // more: its card would offer "Run it" or spin forever, and both buttons fail. Its last
+        // saved state is shown as stopped instead.
+        let live: HashSet<Id> = self.0.st.lock().unwrap().commands.keys().cloned().collect();
+        let mut seen: HashSet<Id> = HashSet::new();
+        for item in items.iter_mut().rev() {
+            if let FeedItem::Event {
+                event: ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run },
+                ..
+            } = item
+            {
+                if seen.insert(run.id.clone())
+                    && !live.contains(&run.id)
+                    && matches!(run.status, CommandStatus::Pending | CommandStatus::Running)
+                {
+                    run.status = CommandStatus::Cancelled;
+                }
+            }
+        }
         let pid = summary.thread.project_id.clone();
         let plan = match self.gate(&pid) {
             Ok(g) => g.lock().unwrap().latest_plan(thread_id),
@@ -5410,12 +5461,22 @@ impl Engine {
             LumiMood::Awake,
             "running a command",
         );
-        let root = self.gate(&run.project_id)?.lock().unwrap().root.clone();
-        let (cwd, _) = commands::resolve_cwd(&root, Some(&run.cwd))?;
+        // The card already says "running": if the folder is gone (or the project
+        // closed) since the agent asked, finish it as failed so neither the card
+        // nor the agent's call waits forever.
+        let cwd = match self.gate(&run.project_id).and_then(|g| {
+            let root = g.lock().unwrap().root.clone();
+            commands::resolve_cwd(&root, Some(&run.cwd))
+        }) {
+            Ok((cwd, _)) => cwd,
+            Err(err) => {
+                let msg = err.to_string();
+                self.command_finished(run_id, Err(err));
+                bail!("{msg}");
+            }
+        };
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
-        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
-            c.stop = Some(stop_tx);
-        }
+        self.keep_stop(run_id, stop_tx);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let e = self.clone();
         let (tid, rid) = (run.thread_id.clone(), run.id.clone());
@@ -5445,6 +5506,18 @@ impl Engine {
             e.command_finished(&rid, res);
         });
         Ok(())
+    }
+
+    /// Keeps the handle that stops an approved command. If it was cancelled while
+    /// starting (see `command_cancel`), stops it right away instead.
+    fn keep_stop(&self, run_id: &str, stop: tokio::sync::oneshot::Sender<()>) {
+        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
+            if c.run.status == CommandStatus::Cancelled {
+                let _ = stop.send(());
+            } else {
+                c.stop = Some(stop);
+            }
+        }
     }
 
     fn command_finished(&self, run_id: &str, res: Result<commands::Finished>) {
@@ -5535,6 +5608,11 @@ impl Engine {
                     let _ = stop.send(());
                     false
                 }
+                None if c.run.status == CommandStatus::Running => {
+                    // Approved but not started yet: `keep_stop` stops it on start.
+                    c.run.status = CommandStatus::Cancelled;
+                    false
+                }
                 None => c.run.status == CommandStatus::Pending,
             }
         };
@@ -5575,6 +5653,9 @@ impl Engine {
             {
                 if let Some(stop) = c.stop.take() {
                     let _ = stop.send(());
+                } else if c.run.status == CommandStatus::Running {
+                    // Approved but not started yet: `keep_stop` stops it on start.
+                    c.run.status = CommandStatus::Cancelled;
                 } else if c.run.status == CommandStatus::Pending {
                     c.run.status = CommandStatus::Cancelled;
                     pending.push(c.run.clone());
@@ -6405,6 +6486,46 @@ fn import_paths<F: FnOnce()>(
     Ok(out)
 }
 
+/// `path` (relative to `root`, or absolute) resolved to a real location, refused
+/// when it lands outside `root`. Symlinks in the part that exists are followed; the
+/// part that does not exist yet may not climb with `..`, so a path through a missing
+/// folder can't step out of the project.
+fn resolve_in_root(root: &Path, path: &str) -> Result<PathBuf> {
+    use std::path::Component;
+    let p = Path::new(path);
+    let full = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    };
+    let mut base = full.as_path();
+    let mut rest: Vec<Component> = vec![];
+    let canon = loop {
+        match std::fs::canonicalize(base) {
+            Ok(c) => break c,
+            Err(_) => {
+                let Some(parent) = base.parent() else {
+                    bail!("{path} is outside this project");
+                };
+                rest.extend(base.components().next_back());
+                base = parent;
+            }
+        }
+    };
+    let mut out = canon;
+    for c in rest.into_iter().rev() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            _ => bail!("{path} is outside this project"),
+        }
+    }
+    if !out.starts_with(root) {
+        bail!("{path} is outside this project");
+    }
+    Ok(out)
+}
+
 /// `name`, or "stem 2.ext", "stem 3.ext"... whichever is free in `dir`; mapped through `rel`.
 fn free_name(dir: &Path, name: &str, rel: impl Fn(&str) -> String) -> String {
     if !dir.join(name).exists() {
@@ -6511,6 +6632,10 @@ pub fn extract_json(s: &str) -> Option<Value> {
     let open = s.as_bytes()[start];
     let close = if open == b'{' { '}' } else { ']' };
     let end = s.rfind(close)?;
+    // A closer before the opener ("use } then {") has nothing in between.
+    if end < start {
+        return None;
+    }
     serde_json::from_str(&s[start..=end]).ok()
 }
 
@@ -6718,6 +6843,32 @@ mod tests {
     }
 
     #[test]
+    fn project_paths_through_missing_folders_stay_inside() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "").unwrap();
+        assert_eq!(
+            resolve_in_root(&root, "src/a.ts").unwrap(),
+            root.join("src/a.ts")
+        );
+        assert_eq!(
+            resolve_in_root(&root, "new/dir/b.ts").unwrap(),
+            root.join("new/dir/b.ts")
+        );
+        assert_eq!(
+            resolve_in_root(&root, "src/../src").unwrap(),
+            root.join("src")
+        );
+        // Existing folders are resolved, so `..` through them is judged on the real path.
+        assert!(resolve_in_root(&root, "src/../../x.txt").is_err());
+        // A missing folder used to let `..` through unresolved.
+        assert!(resolve_in_root(&root, "nope/../../outside/x.txt").is_err());
+        assert!(resolve_in_root(&root, "nope/../../outside").is_err());
+        assert!(resolve_in_root(&root, "/etc/passwd").is_err());
+    }
+
+    #[test]
     fn import_copies_from_outside_without_replacing() {
         let d = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(d.path()).unwrap().join("proj");
@@ -6769,6 +6920,56 @@ mod tests {
         assert_eq!(free_name(d, "assets", rel), "img/assets 2");
         std::fs::write(d.join(".env"), "").unwrap();
         assert_eq!(free_name(d, ".env", rel), "img/.env 2");
+    }
+
+    #[tokio::test]
+    async fn a_command_cancelled_while_starting_is_stopped_once_it_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let run = CommandRun {
+            id: "cmd_starting".into(),
+            thread_id: "thr_x".into(),
+            project_id: "prj_x".into(),
+            command: "sleep 30".into(),
+            cwd: ".".into(),
+            reason: "wait".into(),
+            // Approved: `command_answer` has flipped it but not stored its stop handle.
+            status: CommandStatus::Running,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.command_cancel(&run.id).unwrap();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        e.keep_stop(&run.id, tx);
+        assert!(rx.try_recv().is_ok(), "the start path must stop it at once");
+
+        // The same for a thread stop.
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.stop_thread_commands("thr_x");
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        e.keep_stop(&run.id, tx);
+        assert!(rx.try_recv().is_ok());
     }
 
     #[tokio::test]
@@ -6843,6 +7044,95 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn reloaded_thread_shows_a_dead_command_as_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let p = Project {
+            id: "proj_c".into(),
+            name: "proj".into(),
+            root_path: root.to_string_lossy().into(),
+            languages: vec![],
+            branch: "main".into(),
+        };
+        e.0.store.upsert_project(&p, 1).unwrap();
+        let t = Thread {
+            id: "thr_c".into(),
+            project_id: "proj_c".into(),
+            title: "t".into(),
+            mode: ThreadMode::Review,
+            status: ThreadStatus::Idle,
+        };
+        e.0.store.upsert_thread(&t, 1).unwrap();
+        let run = |id: &str, status: CommandStatus| CommandRun {
+            id: id.into(),
+            thread_id: "thr_c".into(),
+            project_id: "proj_c".into(),
+            command: "npm test".into(),
+            cwd: String::new(),
+            reason: String::new(),
+            status,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: 1,
+        };
+        let add = |at: u64, ev: ServerEvent| e.0.store.add_event(Some("thr_c"), at, &ev).unwrap();
+        add(
+            2,
+            ServerEvent::CommandRequested {
+                run: run("waiting", CommandStatus::Pending),
+            },
+        );
+        add(
+            3,
+            ServerEvent::CommandRequested {
+                run: run("running", CommandStatus::Pending),
+            },
+        );
+        add(
+            4,
+            ServerEvent::CommandUpdated {
+                run: run("running", CommandStatus::Running),
+            },
+        );
+        add(
+            5,
+            ServerEvent::CommandRequested {
+                run: run("finished", CommandStatus::Pending),
+            },
+        );
+        add(
+            6,
+            ServerEvent::CommandUpdated {
+                run: run("finished", CommandStatus::Done),
+            },
+        );
+
+        let feed = e.thread_load("thr_c").unwrap();
+        let mut last: HashMap<String, CommandStatus> = HashMap::new();
+        for item in &feed.items {
+            if let FeedItem::Event {
+                event: ServerEvent::CommandRequested { run } | ServerEvent::CommandUpdated { run },
+                ..
+            } = item
+            {
+                last.insert(run.id.clone(), run.status);
+            }
+        }
+        assert_eq!(last["waiting"], CommandStatus::Cancelled);
+        assert_eq!(last["running"], CommandStatus::Cancelled);
+        assert_eq!(last["finished"], CommandStatus::Done);
+    }
+
     #[tokio::test]
     async fn project_opens_when_the_agent_cannot_start() {
         use std::os::unix::fs::PermissionsExt;
@@ -6958,6 +7248,133 @@ mod tests {
         assert!(e
             .settings_update(Some("nope"), None, Some(ProjectSettings::default()))
             .is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_stops_running_commands_and_their_children() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let run = CommandRun {
+            id: "cmd_srv".into(),
+            thread_id: t.id.clone(),
+            project_id: pid.clone(),
+            command: "sleep 60 & echo $! > child.pid; wait".into(),
+            cwd: String::new(),
+            reason: "serve".into(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.command_answer(&run.id, true, None).unwrap();
+        let pid_file = root.join("child.pid");
+        let mut child = None;
+        for _ in 0..100 {
+            if let Some(p) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+            {
+                child = Some(p);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let child = child.expect("the command started its child");
+        e.shutdown().await;
+        assert!(e.0.st.lock().unwrap().commands.is_empty());
+        // SAFETY: signal 0 only checks that the process exists.
+        let alive = || unsafe { libc::kill(child, 0) } == 0;
+        for _ in 0..50 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!alive(), "the command's child outlived shutdown");
+    }
+
+    #[tokio::test]
+    async fn approved_command_in_a_missing_folder_fails_instead_of_hanging() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let run = CommandRun {
+            id: "cmd_gone".into(),
+            thread_id: t.id.clone(),
+            project_id: pid.clone(),
+            command: "ls".into(),
+            cwd: "removed-since".into(),
+            reason: "look".into(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        {
+            let mut st = e.0.st.lock().unwrap();
+            st.commands.insert(
+                run.id.clone(),
+                CmdRt {
+                    run: run.clone(),
+                    stop: None,
+                },
+            );
+            st.waits
+                .insert(Wait::Command(run.id.clone()), "call_x".into());
+        }
+        let mut rx = e.subscribe();
+        assert!(e.command_answer(&run.id, true, None).is_err());
+        {
+            let st = e.0.st.lock().unwrap();
+            assert!(!st.commands.contains_key(&run.id));
+            assert!(!st.waits.contains_key(&Wait::Command(run.id.clone())));
+        }
+        let mut last = None;
+        while let Ok(ev) = rx.try_recv() {
+            if let ServerEvent::CommandUpdated { run } = ev {
+                last = Some(run.status);
+            }
+        }
+        assert_eq!(last, Some(CommandStatus::Failed));
     }
 
     #[tokio::test]
@@ -7372,6 +7789,9 @@ mod tests {
             .unwrap()
             .is_array());
         assert!(extract_json("no json").is_none());
+        // A stray closer before the first opener used to panic on the slice.
+        assert!(extract_json("close it with } and open with {").is_none());
+        assert!(extract_json("] then [").is_none());
     }
 
     #[test]

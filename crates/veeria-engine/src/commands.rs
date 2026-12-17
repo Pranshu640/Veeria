@@ -49,11 +49,27 @@ fn classify_depth(cmd: &str, depth: u32) -> Verdict {
         Ok(t) => t,
         Err(e) => return Verdict::Blocked(e),
     };
+    // A redirect (`> file`, `< file`) takes the next word as its target; the words
+    // after the target still belong to the same command, so `>x rm -rf ~` runs rm.
     let mut segs: Vec<(Vec<String>, Option<String>)> = vec![(vec![], None)];
+    let mut redirect: Option<String> = None;
     for t in toks {
         match t {
-            Tok::Word(w) => segs.last_mut().unwrap().0.push(w),
-            Tok::Op(op) => segs.push((vec![], Some(op))),
+            Tok::Word(w) => match redirect.take() {
+                Some(op) => {
+                    if op == ">" {
+                        if let Some(reason) = check_redirect(&w) {
+                            return Verdict::Blocked(reason);
+                        }
+                    }
+                }
+                None => segs.last_mut().unwrap().0.push(w),
+            },
+            Tok::Op(op) if op == ">" || op == "<" => redirect = Some(op),
+            Tok::Op(op) => {
+                redirect = None;
+                segs.push((vec![], Some(op)));
+            }
         }
     }
     let mut prev: Option<String> = None;
@@ -162,6 +178,19 @@ fn tokenize(s: &str) -> std::result::Result<Vec<Tok>, String> {
                     continue;
                 }
                 out.push(Tok::Op(">".into()));
+            }
+            '<' => {
+                // `0<`: drop the fd number we just read. `<<` (here-doc) and `<<<`
+                // take a word too; it is read, never written.
+                if has && cur == "0" {
+                    cur.clear();
+                    has = false;
+                }
+                flush(&mut out, &mut cur, &mut has);
+                while chars.peek() == Some(&'<') {
+                    chars.next();
+                }
+                out.push(Tok::Op("<".into()));
             }
             '#' if !has => {
                 // A comment runs to the end of the line.
@@ -299,19 +328,6 @@ fn check_segment(
     prev: Option<&str>,
     depth: u32,
 ) -> Option<String> {
-    // A redirect target: writes outside the project are not allowed.
-    if op_before == Some(">") {
-        let target = words.first()?;
-        if target == "/dev/null" || target.eq_ignore_ascii_case("nul") {
-            return None;
-        }
-        if escapes(target) {
-            return Some(format!("it writes to {target}, outside the project"));
-        }
-        // The rest of the words after the target are more arguments of the
-        // command before the redirect; nothing else to check here.
-        return None;
-    }
     let (p, args) = program(words)?;
     let has = |f: &str| args.iter().any(|a| a == f);
     let short_flag = |c: char| {
@@ -421,6 +437,14 @@ fn check_segment(
     }
 }
 
+/// An output redirect target: writes outside the project are not allowed.
+fn check_redirect(target: &str) -> Option<String> {
+    if target == "/dev/null" || target.eq_ignore_ascii_case("nul") {
+        return None;
+    }
+    escapes(target).then(|| format!("it writes to {target}, outside the project"))
+}
+
 fn first_positional(args: &[String]) -> Option<String> {
     args.iter().find(|a| !a.starts_with('-')).cloned()
 }
@@ -486,6 +510,9 @@ pub const KEEP_BYTES: usize = 200 * 1024;
 pub const AGENT_BYTES: usize = 12 * 1024;
 /// A command that runs longer than this is stopped.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// After the command exits, how long output from processes it left behind is
+/// still collected.
+const DRAIN_GRACE: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -585,14 +612,12 @@ pub async fn run(
     let mut stop_done = false;
     let mut status = None;
     let mut open = true;
+    let mut drain_until = None;
     loop {
         tokio::select! {
             m = rx.recv(), if open => match m {
                 Some((s, t)) => {
-                    kept.push_str(&t);
-                    if kept.len() > KEEP_BYTES * 2 {
-                        kept = tail(&kept, KEEP_BYTES).to_string();
-                    }
+                    keep(&mut kept, &t);
                     let _ = chunks.send((s, t));
                 }
                 None => open = false,
@@ -618,10 +643,13 @@ pub async fn run(
             break;
         }
         if status.is_some() {
-            // Drain what is left, but don't wait on grandchildren holding the pipes.
-            match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            // Drain what is left, but don't wait on grandchildren holding the pipes:
+            // a background process that keeps writing must not keep this open forever.
+            let until =
+                *drain_until.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
+            match tokio::time::timeout_at(until, rx.recv()).await {
                 Ok(Some((s, t))) => {
-                    kept.push_str(&t);
+                    keep(&mut kept, &t);
                     let _ = chunks.send((s, t));
                 }
                 _ => break,
@@ -644,6 +672,14 @@ pub async fn run(
     })
 }
 
+/// Adds output to what is kept, dropping the oldest once it grows past twice the cap.
+fn keep(kept: &mut String, t: &str) {
+    kept.push_str(t);
+    if kept.len() > KEEP_BYTES * 2 {
+        *kept = tail(kept, KEEP_BYTES).to_string();
+    }
+}
+
 async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = pid {
@@ -662,7 +698,7 @@ async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
 /// Sends `sig` to the process group led by `pid`. Never to group 0 or 1, or to a
 /// pid that doesn't fit, which would mean our own group or every process.
 #[cfg(unix)]
-fn signal_group(pid: u32, sig: libc::c_int) {
+pub(crate) fn signal_group(pid: u32, sig: libc::c_int) {
     let Ok(pgid) = libc::pid_t::try_from(pid) else {
         return;
     };
@@ -807,6 +843,20 @@ mod tests {
     }
 
     #[test]
+    fn a_redirect_before_the_command_does_not_hide_it() {
+        no(">out.txt rm -rf x");
+        no("> out.txt rm -rf x");
+        no("<list.txt rm -rf x");
+        no("2>err.txt git push");
+        no("echo hi > out.txt; >log rm x");
+        no(">/etc/hosts echo x");
+        ask("> out.txt echo hi");
+        ask("sort < in.txt > out.txt");
+        ask("cat <<EOF > out.txt");
+        ask("grep x <<< 'a b'");
+    }
+
+    #[test]
     fn tail_keeps_char_boundaries() {
         let s = "ééé";
         assert_eq!(tail(s, 3), "é");
@@ -854,5 +904,21 @@ mod tests {
         stop_tx.send(()).unwrap();
         let f = h.await.unwrap().unwrap();
         assert!(f.cancelled && f.exit_code.is_none() && f.ms < 5000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chatty_background_process_does_not_keep_it_running() {
+        let d = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (_stop_tx, stop) = oneshot::channel();
+        let cmd =
+            "(i=0; while [ $i -lt 300 ]; do echo bg; sleep 0.05; i=$((i+1)); done) & echo done";
+        let f = tokio::time::timeout(Duration::from_secs(8), run(cmd, d.path(), tx, stop))
+            .await
+            .expect("run returned while the background loop still wrote")
+            .unwrap();
+        assert_eq!(f.exit_code, Some(0));
+        assert!(f.output.contains("done"), "{}", f.output);
     }
 }

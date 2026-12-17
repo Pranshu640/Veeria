@@ -747,6 +747,14 @@ impl Gate {
     /// nothing is written, no empty file is created, and the step is Skipped rather
     /// than Applied (audit #12). Returns None in that case.
     pub fn apply(&mut self, step_id: &str) -> R<Option<String>> {
+        // A second apply (a double click, ⌘↵ twice) would see its own write as a change on
+        // disk, mark the step stale and ask for a re-proposal. Refuse it plainly instead.
+        if matches!(
+            self.step(step_id)?.status,
+            StepStatus::Applied | StepStatus::Skipped
+        ) {
+            return refuse("this step was already applied");
+        }
         let pending = self.pending(step_id)?;
         if pending > 0 {
             return refuse(format!("{pending} change(s) still need a decision"));
@@ -1786,5 +1794,53 @@ mod tests {
         assert!(
             matches!(g.apply(&plan.steps[0].id), Err(GateError::Refused(m)) if m.contains("changed on disk"))
         );
+    }
+
+    #[test]
+    fn second_apply_is_refused_without_marking_the_step_stale() {
+        let (d, mut g) = setup(&[("a.py", "x = 1\n")]);
+        let (plan, _) = g
+            .create_plan(
+                "t",
+                ThreadMode::Review,
+                PlanArgs {
+                    steps: vec![PlanStepArgs {
+                        file: "a.py".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        g.approve_plan(&plan.id).unwrap();
+        let sid = plan.steps[0].id.clone();
+        let p = g
+            .propose(ProposeArgs {
+                step_id: sid.clone(),
+                edits: vec![EditArgs {
+                    old_string: "x = 1".into(),
+                    new_string: "x = 2".into(),
+                    replace_all: false,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        g.decide(&p.hunks[0].id, HunkDecision::Accepted, None, None)
+            .unwrap();
+        assert!(g.apply(&sid).unwrap().is_some());
+        assert!(
+            matches!(g.apply(&sid), Err(GateError::Refused(m)) if m.contains("already applied"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("a.py")).unwrap(),
+            "x = 2\n"
+        );
+        assert_eq!(g.step(&sid).unwrap().status, StepStatus::Applied);
+        assert!(g
+            .proposal(&sid)
+            .unwrap()
+            .hunks
+            .iter()
+            .all(|h| h.stale != Some(true)));
     }
 }

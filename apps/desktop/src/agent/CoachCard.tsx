@@ -1,6 +1,7 @@
 import type { CoachHint } from '@veeria/contracts';
 import { useStore, type CoachState } from '../state/store';
 import { coachBridge } from '../editor/coachParts';
+import { showChord } from '../commands/registry';
 
 const RUNGS = ['Nudge', 'The idea', 'Pseudocode', 'Show me the code'];
 
@@ -110,7 +111,7 @@ export function CoachCard({ coach }: { coach: CoachState }) {
 
       <div className="vx-coach-keys" style={{ marginTop: 8 }}>
         <button className="btn primary sm" disabled={checking || syntax > 0} onClick={() => check()} data-testid="coach-check">
-          {checking ? 'Checking…' : 'Check and clean up'} <kbd>⌘↵</kbd>
+          {checking ? 'Checking…' : 'Check and clean up'} <kbd>{showChord('mod+enter')}</kbd>
         </button>
         {failed && !ungraded && <button className="btn sm" disabled={checking} onClick={() => check({ finishRest: true })} data-testid="coach-finish">Apply mine, veeria finishes</button>}
         {ungraded && <button className="btn sm ghost" disabled={checking} onClick={() => check({ applyUngraded: true })} data-testid="coach-ungraded">Apply without a check</button>}

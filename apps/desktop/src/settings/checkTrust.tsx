@@ -10,19 +10,26 @@ import { useStore } from '../state/store';
 
 interface TrustState {
   trust: CheckTrust | null;
+  /** The project the trust question belongs to. */
+  projectId: string | null;
   busy: boolean;
   error: string | null;
 }
 
-export const useCheckTrust = create<TrustState>(() => ({ trust: null, busy: false, error: null }));
+export const useCheckTrust = create<TrustState>(() => ({ trust: null, projectId: null, busy: false, error: null }));
 
-const take = (snap: SettingsSnapshot | undefined) => useCheckTrust.setState({ trust: snap?.checkTrust ?? null, error: null });
+const current = () => useStore.getState().project?.id;
+/** Takes a snapshot only while its project is still the open one. */
+const take = (pid: string, snap: SettingsSnapshot | undefined) => {
+  if (pid !== current()) return;
+  useCheckTrust.setState({ trust: snap?.checkTrust ?? null, projectId: pid, error: null });
+};
 
 async function refresh() {
   const pid = useStore.getState().project?.id;
-  if (!pid || !useStore.getState().core) return useCheckTrust.setState({ trust: null });
+  if (!pid || !useStore.getState().core) return useCheckTrust.setState({ trust: null, projectId: null });
   try {
-    take((await call('settings_get', { projectId: pid })) as SettingsSnapshot);
+    take(pid, (await call('settings_get', { projectId: pid })) as SettingsSnapshot);
   } catch { /* an older core: nothing to ask */ }
 }
 
@@ -31,20 +38,23 @@ export function wireCheckTrust() {
   if (wired) return;
   wired = true;
   window.addEventListener('veeria:project-opened', () => void refresh());
+  // The last project's question must not stay up (or be answered) once another project is open.
+  useStore.subscribe((s, prev) => {
+    if (s.project?.id !== prev.project?.id) useCheckTrust.setState({ trust: null, projectId: null, error: null });
+  });
   onEvent((ev: ServerEvent) => {
     if (ev.type !== 'settings.changed' || !ev.projectId) return;
-    if (ev.projectId === useStore.getState().project?.id) take(ev.settings);
+    take(ev.projectId, ev.settings);
   });
   void refresh();
 }
 
 export async function answerCheckTrust(trust: boolean) {
-  const pid = useStore.getState().project?.id;
-  const t = useCheckTrust.getState().trust;
-  if (!pid || !t) return;
+  const { trust: t, projectId: pid } = useCheckTrust.getState();
+  if (!pid || !t || pid !== current()) return;
   useCheckTrust.setState({ busy: true, error: null });
   try {
-    take((await call('check_trust_set', { projectId: pid, command: t.command, trust })) as SettingsSnapshot);
+    take(pid, (await call('check_trust_set', { projectId: pid, command: t.command, trust })) as SettingsSnapshot);
   } catch (err) {
     useCheckTrust.setState({ error: String(err) });
   } finally {
