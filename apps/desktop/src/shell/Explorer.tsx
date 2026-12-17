@@ -351,8 +351,13 @@ export function Explorer() {
                 {n && <div className="vx-menu-sep" />}
                 {n && targets.length === 1 && item('Rename', () => setEdit({ kind: 'rename', path: n.path }), 'F2')}
                 {n?.file && targets.length === 1 && item('Duplicate', () => {
-                  const base = n.name.replace(/(\.[^.]+)?$/, ' copy$1');
-                  void run(() => useStore.getState().copyPath(n.path, join(dir, base)));
+                  // "a copy.ts", then "a copy 2.ts"...: the core refuses to replace a file that exists.
+                  const taken = new Set(useStore.getState().tree);
+                  // A leading dot (.env) is part of the name, not an extension.
+                  const named = (suffix: string) => join(dir, n.name.replace(/(?<=.)(\.[^.]+)?$/, `${suffix}$1`));
+                  let to = named(' copy');
+                  for (let i = 2; taken.has(to); i++) to = named(` copy ${i}`);
+                  void run(() => useStore.getState().copyPath(n.path, to));
                 })}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} paths` : 'Copy path', () => void navigator.clipboard.writeText(targets.map((p) => join(root, p)).join('\n')))}
                 {n && item(targets.length > 1 ? `Copy ${targets.length} relative paths` : 'Copy relative path', () => void navigator.clipboard.writeText(targets.join('\n')))}
