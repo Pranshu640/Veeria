@@ -257,6 +257,23 @@ function ClarifyCard({ id, questions, answers }: { id: string; questions: Clarif
     moved.current = false;
     optsRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
   }, [step]);
+  // ⌘↵ answers with the picks so far, as the button says. Only the newest open card listens,
+  // and only for a key nothing else took (the composer sends on it, the editor uses it).
+  const latest = useStore((s) => [...s.feed].reverse().find((f) => f.kind === 'clarify')?.id === id);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  useEffect(() => {
+    if (done || !latest) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest?.('.monaco-editor'))) return;
+      e.preventDefault();
+      useStore.getState().answerClarify(id, n ? pickRef.current : {});
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [done, latest, id, n]);
   if (done) {
     return (
       <div className="card vx-block vx-clarify">
