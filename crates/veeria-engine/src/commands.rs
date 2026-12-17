@@ -486,6 +486,9 @@ pub const KEEP_BYTES: usize = 200 * 1024;
 pub const AGENT_BYTES: usize = 12 * 1024;
 /// A command that runs longer than this is stopped.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// After the command exits, how long output from processes it left behind is
+/// still collected.
+const DRAIN_GRACE: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -585,14 +588,12 @@ pub async fn run(
     let mut stop_done = false;
     let mut status = None;
     let mut open = true;
+    let mut drain_until = None;
     loop {
         tokio::select! {
             m = rx.recv(), if open => match m {
                 Some((s, t)) => {
-                    kept.push_str(&t);
-                    if kept.len() > KEEP_BYTES * 2 {
-                        kept = tail(&kept, KEEP_BYTES).to_string();
-                    }
+                    keep(&mut kept, &t);
                     let _ = chunks.send((s, t));
                 }
                 None => open = false,
@@ -618,10 +619,13 @@ pub async fn run(
             break;
         }
         if status.is_some() {
-            // Drain what is left, but don't wait on grandchildren holding the pipes.
-            match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            // Drain what is left, but don't wait on grandchildren holding the pipes:
+            // a background process that keeps writing must not keep this open forever.
+            let until =
+                *drain_until.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
+            match tokio::time::timeout_at(until, rx.recv()).await {
                 Ok(Some((s, t))) => {
-                    kept.push_str(&t);
+                    keep(&mut kept, &t);
                     let _ = chunks.send((s, t));
                 }
                 _ => break,
@@ -642,6 +646,14 @@ pub async fn run(
         cancelled,
         ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Adds output to what is kept, dropping the oldest once it grows past twice the cap.
+fn keep(kept: &mut String, t: &str) {
+    kept.push_str(t);
+    if kept.len() > KEEP_BYTES * 2 {
+        *kept = tail(kept, KEEP_BYTES).to_string();
+    }
 }
 
 async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
@@ -854,5 +866,21 @@ mod tests {
         stop_tx.send(()).unwrap();
         let f = h.await.unwrap().unwrap();
         assert!(f.cancelled && f.exit_code.is_none() && f.ms < 5000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chatty_background_process_does_not_keep_it_running() {
+        let d = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (_stop_tx, stop) = oneshot::channel();
+        let cmd =
+            "(i=0; while [ $i -lt 300 ]; do echo bg; sleep 0.05; i=$((i+1)); done) & echo done";
+        let f = tokio::time::timeout(Duration::from_secs(8), run(cmd, d.path(), tx, stop))
+            .await
+            .expect("run returned while the background loop still wrote")
+            .unwrap();
+        assert_eq!(f.exit_code, Some(0));
+        assert!(f.output.contains("done"), "{}", f.output);
     }
 }
