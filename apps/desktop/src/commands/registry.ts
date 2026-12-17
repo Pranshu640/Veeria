@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, stepHunks, isViewTab } from '../state/store';
 import { toggleTheme, usePrefs } from '../state/prefs';
 import { openFolder } from '../state/workspace';
@@ -266,6 +267,11 @@ export function shortcutOf(id: string): string | undefined {
   const c = byId.get(id);
   const k = c && keysOf(c)[0];
   return k ? showChord(k) : undefined;
+}
+
+/** shortcutOf for a component: re-renders when the user rebinds the command. */
+export function useShortcut(id: string): string | undefined {
+  return useSyncExternalStore((fn) => { const off = onKeysChange(fn); return () => { off(); }; }, () => shortcutOf(id));
 }
 
 /* ---------- Running ---------- */

@@ -232,7 +232,36 @@ pub fn find_python_server() -> Option<ServerCmd> {
     None
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type Answer = oneshot::Sender<Result<Value, String>>;
+type Pending = Arc<Mutex<Waiters>>;
+
+/// Callers waiting on an answer, by request id. Once the server's output has
+/// ended nobody is left to answer, so a later `insert` drops the sender at once
+/// and the request fails as "the language server stopped" instead of waiting
+/// out its timeout.
+#[derive(Default)]
+struct Waiters {
+    map: HashMap<u64, Answer>,
+    closed: bool,
+}
+
+impl Waiters {
+    fn insert(&mut self, id: u64, tx: Answer) {
+        if !self.closed {
+            self.map.insert(id, tx);
+        }
+    }
+
+    fn remove(&mut self, id: &u64) -> Option<Answer> {
+        self.map.remove(id)
+    }
+
+    /// Refuses later requests and hands back the ones still waiting.
+    fn close(&mut self) -> Vec<Answer> {
+        self.closed = true;
+        self.map.drain().map(|(_, tx)| tx).collect()
+    }
+}
 type OnDiagnostics = Arc<dyn Fn(String, Vec<LspDiagnostic>) + Send + Sync>;
 /// The server's own diagnostics per file, as sent, for code action requests.
 type RawDiagnostics = Arc<Mutex<HashMap<String, Vec<Value>>>>;
@@ -356,8 +385,8 @@ impl LspClient {
                     _ => {}
                 }
             }
-            // Server gone: fail whatever is still waiting.
-            for (_, tx) in pending.lk().drain() {
+            // Server gone: fail whatever is still waiting, and whatever asks later.
+            for tx in pending.lk().close() {
                 let _ = tx.send(Err("the language server stopped".into()));
             }
         });
@@ -452,8 +481,14 @@ impl LspClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lk().insert(id, tx);
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .await?;
+        if let Err(e) = self
+            .write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await
+        {
+            // Nothing will answer a request that was never sent.
+            self.pending.lk().remove(&id);
+            return Err(e);
+        }
         match tokio::time::timeout(Duration::from_secs(20), rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             Ok(Ok(Err(e))) => bail!("{method}: {e}"),
@@ -1140,25 +1175,42 @@ fn param_label(sig_label: &str, p: &Value) -> String {
     }
 }
 
+/// A body larger than this means the stream is not LSP framing (or is broken).
+const MAX_MESSAGE: usize = 256 * 1024 * 1024;
+
+/// Reads the next message. A message whose body is not JSON, or a header block
+/// without `Content-Length` (a stray line some servers print), is skipped rather
+/// than ending the reader, which would cut the whole client off from a server
+/// that is still running.
 async fn read_message<R: tokio::io::AsyncBufRead + Unpin>(rd: &mut R) -> Result<Option<Value>> {
-    let mut len = None;
     loop {
-        let mut line = String::new();
-        if rd.read_line(&mut line).await? == 0 {
-            return Ok(None);
+        let mut len = None;
+        loop {
+            let mut line = String::new();
+            if rd.read_line(&mut line).await? == 0 {
+                return Ok(None);
+            }
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(v) = line.strip_prefix("Content-Length:") {
+                len = v.trim().parse::<usize>().ok();
+            }
         }
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
+        let Some(len) = len else {
+            continue;
+        };
+        if len > MAX_MESSAGE {
+            bail!("LSP message of {len} bytes");
         }
-        if let Some(v) = line.strip_prefix("Content-Length:") {
-            len = v.trim().parse::<usize>().ok();
+        let mut buf = vec![0; len];
+        rd.read_exact(&mut buf).await?;
+        match serde_json::from_slice(&buf) {
+            Ok(v) => return Ok(Some(v)),
+            Err(e) => tracing::debug!("language server sent a message that is not JSON: {e}"),
         }
     }
-    let len = len.ok_or_else(|| anyhow!("LSP message without Content-Length"))?;
-    let mut buf = vec![0; len];
-    rd.read_exact(&mut buf).await?;
-    Ok(Some(serde_json::from_slice(&buf)?))
 }
 
 fn hover_text(c: &Value) -> Option<String> {
@@ -1258,6 +1310,18 @@ fn rel_from_uri(root: &Path, u: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bad_messages_are_skipped_not_fatal() {
+        let input = b"stray log line\r\n\r\nContent-Length: 5\r\n\r\nnope!Content-Length: 8\r\n\r\n{\"id\":1}";
+        let mut rd = tokio::io::BufReader::new(&input[..]);
+        let v = read_message(&mut rd).await.unwrap().unwrap();
+        assert_eq!(v["id"], 1);
+        assert!(read_message(&mut rd).await.unwrap().is_none());
+        let huge = b"Content-Length: 99999999999\r\n\r\n";
+        let mut rd = tokio::io::BufReader::new(&huge[..]);
+        assert!(read_message(&mut rd).await.is_err());
+    }
 
     #[test]
     fn uris_round_trip() {
@@ -1683,5 +1747,34 @@ mod tests {
                 .any(|d| d.start.line == 4 && d.severity == Severity::Error),
             "{all:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_after_the_server_stopped_fails_at_once() {
+        // Answers `initialize`, then closes its output but keeps reading input,
+        // so later writes still succeed and only the reader knows it is gone.
+        let body = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let script = format!(
+            "head -c 1 >/dev/null; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec >&-; cat >/dev/null",
+            body.len()
+        );
+        let cmd = ServerCmd {
+            program: "sh".into(),
+            args: vec!["-c".into(), script],
+            name: "fake".into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let client = LspClient::start(&cmd, dir.path(), |_, _| {}).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let r = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.request("shutdown", json!(null)),
+        )
+        .await
+        .expect("a request after the server stopped must not wait for the timeout");
+        assert!(r
+            .unwrap_err()
+            .to_string()
+            .contains("the language server stopped"));
     }
 }
