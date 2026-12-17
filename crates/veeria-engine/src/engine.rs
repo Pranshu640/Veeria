@@ -6567,6 +6567,10 @@ pub fn extract_json(s: &str) -> Option<Value> {
     let open = s.as_bytes()[start];
     let close = if open == b'{' { '}' } else { ']' };
     let end = s.rfind(close)?;
+    // A closer before the opener ("use } then {") has nothing in between.
+    if end < start {
+        return None;
+    }
     serde_json::from_str(&s[start..=end]).ok()
 }
 
@@ -7543,6 +7547,9 @@ mod tests {
             .unwrap()
             .is_array());
         assert!(extract_json("no json").is_none());
+        // A stray closer before the first opener used to panic on the slice.
+        assert!(extract_json("close it with } and open with {").is_none());
+        assert!(extract_json("] then [").is_none());
     }
 
     #[test]
