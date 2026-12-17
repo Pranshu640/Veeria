@@ -8,6 +8,7 @@
 use super::rpc::{Incoming, Peer};
 use super::{AgentEvent, Found, Kind, Start};
 use crate::attach::FilePart;
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -78,7 +79,7 @@ async fn spawn(
     )
     .await
     .map_err(|e| {
-        let tail = stderr.lock().unwrap().clone();
+        let tail = stderr.lk().clone();
         anyhow!("{} did not start: {e}. {}", kind.name(), tail.trim())
     })?;
     Ok((child, peer, rx, stderr, init))
@@ -268,7 +269,7 @@ impl Acp {
                 return;
             }
         };
-        let switch = model != "default" && self.model.lock().unwrap().as_deref() != Some(model);
+        let switch = model != "default" && self.model.lk().as_deref() != Some(model);
         if switch {
             match self
                 .peer
@@ -278,7 +279,7 @@ impl Acp {
                 )
                 .await
             {
-                Ok(_) => *self.model.lock().unwrap() = Some(model.to_string()),
+                Ok(_) => *self.model.lk() = Some(model.to_string()),
                 Err(e) => {
                     // Never answer on another model than the one picked.
                     send(AgentEvent::Error(format!(
@@ -296,7 +297,7 @@ impl Acp {
         }
         let n = self.turns.fetch_add(1, Ordering::Relaxed);
         let mid = format!("{}-{n}", self.start.session);
-        *self.message.lock().unwrap() = mid.clone();
+        *self.message.lk() = mid.clone();
         // ACP has no system prompt: veeria's instructions lead the first message.
         let text = if fresh {
             format!(
@@ -356,7 +357,7 @@ async fn pump(
     while let Some(msg) = rx.recv().await {
         match msg {
             Incoming::Closed => {
-                let tail = stderr.lock().unwrap().clone();
+                let tail = stderr.lk().clone();
                 tracing::debug!("acp agent ended: {}", tail.trim());
                 send(AgentEvent::Closed);
                 return;
@@ -385,7 +386,7 @@ async fn pump(
             }
             Incoming::Notification { method, params } => {
                 if method == "session/update" {
-                    let mid = message.lock().unwrap().clone();
+                    let mid = message.lk().clone();
                     for ev in map_update(&params["update"], &mid, &mut labels) {
                         send(ev);
                     }

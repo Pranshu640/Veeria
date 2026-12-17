@@ -3,6 +3,7 @@
 //! JS/TS (VEE-041).
 //! veeria positions are 1-based lines and columns (Monaco's); LSP's are 0-based.
 
+use crate::LockExt;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -334,7 +335,7 @@ impl LspClient {
                     .and_then(Value::as_u64)
                     .filter(|_| msg.get("method").is_none())
                 {
-                    if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                    if let Some(tx) = pending.lk().remove(&id) {
                         let r = match msg.get("error") {
                             Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),
                             None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
@@ -347,7 +348,7 @@ impl LspClient {
                     Some("textDocument/publishDiagnostics") => {
                         let p = &msg["params"];
                         if let Some(rel) = p["uri"].as_str().and_then(|u| rel_from_uri(&root2, u)) {
-                            raw_diagnostics.lock().unwrap().insert(
+                            raw_diagnostics.lk().insert(
                                 rel.clone(),
                                 p["diagnostics"].as_array().cloned().unwrap_or_default(),
                             );
@@ -385,7 +386,7 @@ impl LspClient {
                 }
             }
             // Server gone: fail whatever is still waiting, and whatever asks later.
-            for tx in pending.lock().unwrap().close() {
+            for tx in pending.lk().close() {
                 let _ = tx.send(Err("the language server stopped".into()));
             }
         });
@@ -479,13 +480,13 @@ impl LspClient {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lk().insert(id, tx);
         if let Err(e) = self
             .write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
             .await
         {
             // Nothing will answer a request that was never sent.
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lk().remove(&id);
             return Err(e);
         }
         match tokio::time::timeout(Duration::from_secs(20), rx).await {
@@ -493,7 +494,7 @@ impl LspClient {
             Ok(Ok(Err(e))) => bail!("{method}: {e}"),
             Ok(Err(_)) => bail!("{method}: the language server stopped"),
             Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
+                self.pending.lk().remove(&id);
                 bail!("{method}: no answer within 20 s")
             }
         }
@@ -515,7 +516,7 @@ impl LspClient {
     async fn send_text(&self, rel: &str, text: &str) -> Result<i64> {
         let uri = self.doc_uri(rel);
         let version = {
-            let mut v = self.versions.lock().unwrap();
+            let mut v = self.versions.lk();
             let e = v.entry(rel.to_string()).or_insert(0);
             *e += 1;
             *e
@@ -554,7 +555,7 @@ impl LspClient {
         if !self.can_pull() {
             bail!("{} does not answer diagnostic requests", self.server);
         }
-        let was_open = self.versions.lock().unwrap().contains_key(rel);
+        let was_open = self.versions.lk().contains_key(rel);
         let base = match before {
             Some(b) => {
                 self.send_text(rel, b).await?;
@@ -580,12 +581,12 @@ impl LspClient {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let Some(c) = me.upgrade() else { return };
-            if c.versions.lock().unwrap().get(&rel) != Some(&version) {
+            if c.versions.lk().get(&rel) != Some(&version) {
                 return;
             }
             let mut files = vec![rel.clone()];
             if c.inter_file.load(Ordering::Relaxed) {
-                let v = c.versions.lock().unwrap();
+                let v = c.versions.lk();
                 files.extend(v.keys().filter(|k| **k != rel).take(PULL_OTHERS).cloned());
             }
             for f in files {
@@ -623,7 +624,7 @@ impl LspClient {
     }
 
     pub async fn close(&self, rel: &str) -> Result<()> {
-        if self.versions.lock().unwrap().remove(rel).is_some() {
+        if self.versions.lk().remove(rel).is_some() {
             self.notify(
                 "textDocument/didClose",
                 json!({ "textDocument": { "uri": self.doc_uri(rel) } }),
@@ -1379,7 +1380,7 @@ mod tests {
         type Seen = Arc<Mutex<Vec<(String, Vec<LspDiagnostic>)>>>;
         let got: Seen = Arc::default();
         let g2 = got.clone();
-        let c = LspClient::start(&cmd, &root, move |p, d| g2.lock().unwrap().push((p, d)))
+        let c = LspClient::start(&cmd, &root, move |p, d| g2.lk().push((p, d)))
             .await
             .unwrap();
         c.set_text("main.ts", main).await.unwrap();
@@ -1402,7 +1403,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let all = got.lock().unwrap().clone();
+        let all = got.lk().clone();
         let diags: Vec<_> = all
             .iter()
             .filter(|(p, _)| p == "main.ts")
@@ -1580,7 +1581,7 @@ mod tests {
             "{now:?}"
         );
         assert!(
-            !c.versions.lock().unwrap().contains_key("use.ts"),
+            !c.versions.lk().contains_key("use.ts"),
             "opened only for the check, so closed again"
         );
     }
@@ -1711,7 +1712,7 @@ mod tests {
         type Seen = Arc<Mutex<Vec<(String, Vec<LspDiagnostic>)>>>;
         let got: Seen = Arc::default();
         let g2 = got.clone();
-        let c = LspClient::start(&cmd, &root, move |p, d| g2.lock().unwrap().push((p, d)))
+        let c = LspClient::start(&cmd, &root, move |p, d| g2.lk().push((p, d)))
             .await
             .unwrap();
         c.set_text("main.py", main).await.unwrap();
@@ -1734,7 +1735,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let all = got.lock().unwrap().clone();
+        let all = got.lk().clone();
         let diags: Vec<_> = all
             .iter()
             .filter(|(p, _)| p == "main.py")

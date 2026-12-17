@@ -96,6 +96,7 @@ pub fn relevant(root: &Path, ignore: &Gitignore, p: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LockExt;
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -122,18 +123,18 @@ mod tests {
         std::fs::write(root.join(".gitignore"), "build/\n").unwrap();
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let s2 = seen.clone();
-        let _w = watch(&root, move |paths| s2.lock().unwrap().extend(paths)).unwrap();
+        let _w = watch(&root, move |paths| s2.lk().extend(paths)).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         std::fs::create_dir_all(root.join("build")).unwrap();
         std::fs::write(root.join("build/out.js"), "x").unwrap();
         std::fs::write(root.join("new.py"), "x = 1\n").unwrap();
         for _ in 0..40 {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            if seen.lock().unwrap().iter().any(|p| p == "new.py") {
+            if seen.lk().iter().any(|p| p == "new.py") {
                 break;
             }
         }
-        let got = seen.lock().unwrap().clone();
+        let got = seen.lk().clone();
         assert!(got.contains(&"new.py".to_string()), "{got:?}");
         assert!(!got.iter().any(|p| p.starts_with("build")), "{got:?}");
     }

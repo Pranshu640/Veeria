@@ -10,6 +10,7 @@
 //! Service) veeria falls back to `keys.json` in its data folder, readable by
 //! the owner only, and says so in the Output panel and in `models_keys`.
 
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -149,14 +150,14 @@ pub struct MemoryStore(Mutex<BTreeMap<String, String>>);
 
 impl SecretStore for MemoryStore {
     fn get(&self, provider: &str) -> Result<Option<String>> {
-        Ok(self.0.lock().unwrap().get(provider).cloned())
+        Ok(self.0.lk().get(provider).cloned())
     }
     fn set(&self, provider: &str, key: &str) -> Result<()> {
-        self.0.lock().unwrap().insert(provider.into(), key.into());
+        self.0.lk().insert(provider.into(), key.into());
         Ok(())
     }
     fn delete(&self, provider: &str) -> Result<()> {
-        self.0.lock().unwrap().remove(provider);
+        self.0.lk().remove(provider);
         Ok(())
     }
     fn kind(&self) -> &'static str {

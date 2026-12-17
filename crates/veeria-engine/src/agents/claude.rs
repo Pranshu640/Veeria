@@ -7,6 +7,7 @@
 
 use super::{AgentEvent, Found, Start};
 use crate::attach::FilePart;
+use crate::LockExt;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -120,7 +121,7 @@ impl Claude {
             .args(["--mcp-config", &mcp.to_string(), "--strict-mcp-config"])
             .args(["--allowedTools", "mcp__veeria"])
             .args(["--append-system-prompt", &self.start.instructions]);
-        let resume = self.session.lock().unwrap().clone();
+        let resume = self.session.lk().clone();
         // A new session id counts only once Claude Code has started that session.
         let mut fresh_id = None;
         match &resume {
@@ -135,7 +136,7 @@ impl Claude {
         }
         // Stop works from here on, also while the prompt is still being written.
         let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-        *self.run.lock().unwrap() = Some(stop_tx);
+        *self.run.lk() = Some(stop_tx);
         let mut child = cmd.spawn()?;
         let stderr = super::tail_stderr(child.stderr.take());
         let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
@@ -172,7 +173,7 @@ impl Claude {
                             let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
                             if let (Some(id), Some(seen)) = (&fresh_id, v["session_id"].as_str()) {
                                 if id == seen {
-                                    *session.lock().unwrap() = Some(id.clone());
+                                    *session.lk() = Some(id.clone());
                                 }
                             }
                             for ev in turn.map(&v) {
@@ -197,7 +198,7 @@ impl Claude {
             }
             let status = child.wait().await.ok();
             if !stopped && !turn.finished {
-                let tail = stderr.lock().unwrap().clone();
+                let tail = stderr.lk().clone();
                 let code = status
                     .and_then(|s| s.code())
                     .map(|c| format!(" (exit {c})"))
@@ -213,7 +214,7 @@ impl Claude {
     }
 
     pub async fn abort(&self) {
-        if let Some(tx) = self.run.lock().unwrap().take() {
+        if let Some(tx) = self.run.lk().take() {
             let _ = tx.send(());
         }
     }
