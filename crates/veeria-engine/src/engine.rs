@@ -879,6 +879,7 @@ impl Engine {
 
     /// Stops every OpenCode sidecar and wipes its run dirs. Call on app exit.
     pub async fn shutdown(&self) {
+        self.stop_all_commands().await;
         self.0.lsp.lock().await.clear();
         let projects: Vec<ProjectRt> = {
             let mut st = self.0.st.lock().unwrap();
@@ -891,6 +892,40 @@ impl Engine {
                 let _ = a._child.lock().await.kill().await;
             }
             drop(p);
+        }
+    }
+
+    /// Stops every command the agent started and waits (briefly) for them to end.
+    /// They run in their own process group, so a dev server or watcher started
+    /// with one would otherwise outlive veeria.
+    async fn stop_all_commands(&self) {
+        let stops: Vec<_> = {
+            let mut st = self.0.st.lock().unwrap();
+            st.commands
+                .values_mut()
+                .filter_map(|c| c.stop.take())
+                .collect()
+        };
+        if stops.is_empty() {
+            return;
+        }
+        for stop in stops {
+            let _ = stop.send(());
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            let running = self
+                .0
+                .st
+                .lock()
+                .unwrap()
+                .commands
+                .values()
+                .any(|c| c.run.status == CommandStatus::Running);
+            if !running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -6958,6 +6993,73 @@ mod tests {
         assert!(e
             .settings_update(Some("nope"), None, Some(ProjectSettings::default()))
             .is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_stops_running_commands_and_their_children() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let pid = e
+            .open_project(root.to_str().unwrap())
+            .await
+            .unwrap()
+            .project
+            .id;
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        let run = CommandRun {
+            id: "cmd_srv".into(),
+            thread_id: t.id.clone(),
+            project_id: pid.clone(),
+            command: "sleep 60 & echo $! > child.pid; wait".into(),
+            cwd: String::new(),
+            reason: "serve".into(),
+            status: CommandStatus::Pending,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.command_answer(&run.id, true, None).unwrap();
+        let pid_file = root.join("child.pid");
+        let mut child = None;
+        for _ in 0..100 {
+            if let Some(p) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+            {
+                child = Some(p);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let child = child.expect("the command started its child");
+        e.shutdown().await;
+        assert!(e.0.st.lock().unwrap().commands.is_empty());
+        // SAFETY: signal 0 only checks that the process exists.
+        let alive = || unsafe { libc::kill(child, 0) } == 0;
+        for _ in 0..50 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!alive(), "the command's child outlived shutdown");
     }
 
     #[tokio::test]
