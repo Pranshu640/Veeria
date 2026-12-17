@@ -49,11 +49,27 @@ fn classify_depth(cmd: &str, depth: u32) -> Verdict {
         Ok(t) => t,
         Err(e) => return Verdict::Blocked(e),
     };
+    // A redirect (`> file`, `< file`) takes the next word as its target; the words
+    // after the target still belong to the same command, so `>x rm -rf ~` runs rm.
     let mut segs: Vec<(Vec<String>, Option<String>)> = vec![(vec![], None)];
+    let mut redirect: Option<String> = None;
     for t in toks {
         match t {
-            Tok::Word(w) => segs.last_mut().unwrap().0.push(w),
-            Tok::Op(op) => segs.push((vec![], Some(op))),
+            Tok::Word(w) => match redirect.take() {
+                Some(op) => {
+                    if op == ">" {
+                        if let Some(reason) = check_redirect(&w) {
+                            return Verdict::Blocked(reason);
+                        }
+                    }
+                }
+                None => segs.last_mut().unwrap().0.push(w),
+            },
+            Tok::Op(op) if op == ">" || op == "<" => redirect = Some(op),
+            Tok::Op(op) => {
+                redirect = None;
+                segs.push((vec![], Some(op)));
+            }
         }
     }
     let mut prev: Option<String> = None;
@@ -162,6 +178,19 @@ fn tokenize(s: &str) -> std::result::Result<Vec<Tok>, String> {
                     continue;
                 }
                 out.push(Tok::Op(">".into()));
+            }
+            '<' => {
+                // `0<`: drop the fd number we just read. `<<` (here-doc) and `<<<`
+                // take a word too; it is read, never written.
+                if has && cur == "0" {
+                    cur.clear();
+                    has = false;
+                }
+                flush(&mut out, &mut cur, &mut has);
+                while chars.peek() == Some(&'<') {
+                    chars.next();
+                }
+                out.push(Tok::Op("<".into()));
             }
             '#' if !has => {
                 // A comment runs to the end of the line.
@@ -299,19 +328,6 @@ fn check_segment(
     prev: Option<&str>,
     depth: u32,
 ) -> Option<String> {
-    // A redirect target: writes outside the project are not allowed.
-    if op_before == Some(">") {
-        let target = words.first()?;
-        if target == "/dev/null" || target.eq_ignore_ascii_case("nul") {
-            return None;
-        }
-        if escapes(target) {
-            return Some(format!("it writes to {target}, outside the project"));
-        }
-        // The rest of the words after the target are more arguments of the
-        // command before the redirect; nothing else to check here.
-        return None;
-    }
     let (p, args) = program(words)?;
     let has = |f: &str| args.iter().any(|a| a == f);
     let short_flag = |c: char| {
@@ -419,6 +435,14 @@ fn check_segment(
             .map(|a| format!("it touches {a}, outside the project")),
         _ => None,
     }
+}
+
+/// An output redirect target: writes outside the project are not allowed.
+fn check_redirect(target: &str) -> Option<String> {
+    if target == "/dev/null" || target.eq_ignore_ascii_case("nul") {
+        return None;
+    }
+    escapes(target).then(|| format!("it writes to {target}, outside the project"))
 }
 
 fn first_positional(args: &[String]) -> Option<String> {
@@ -804,6 +828,20 @@ mod tests {
         ask("npm test > /dev/null 2>&1");
         ask("npm test 2>/dev/null");
         ask("npm test &> /dev/null");
+    }
+
+    #[test]
+    fn a_redirect_before_the_command_does_not_hide_it() {
+        no(">out.txt rm -rf x");
+        no("> out.txt rm -rf x");
+        no("<list.txt rm -rf x");
+        no("2>err.txt git push");
+        no("echo hi > out.txt; >log rm x");
+        no(">/etc/hosts echo x");
+        ask("> out.txt echo hi");
+        ask("sort < in.txt > out.txt");
+        ask("cat <<EOF > out.txt");
+        ask("grep x <<< 'a b'");
     }
 
     #[test]
