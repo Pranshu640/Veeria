@@ -584,6 +584,26 @@ function StepCard({ stepId }: { stepId: string }) {
   );
 }
 
+/** The card a typed message answers, if one is open: the engine takes the next message as its reply. */
+type ReplyTo = 'plan' | 'command' | 'clarify' | null;
+const replyHint: Record<Exclude<ReplyTo, null>, { hint: string; placeholder: string }> = {
+  plan: { hint: 'Your message goes to the plan above as feedback, and veeria revises it. Use the approve button to go ahead as is.', placeholder: 'What should change in the plan?' },
+  command: { hint: 'Your message declines the command above and tells veeria why. Use Run it to allow it.', placeholder: 'Why not, or what to run instead?' },
+  clarify: { hint: "Your message answers veeria's question above.", placeholder: 'Answer in your own words' },
+};
+function useReplyTo(): ReplyTo {
+  return useStore((s) => {
+    if (s.plan?.status === 'draft') return 'plan';
+    if (s.feed.some((f) => f.kind === 'command' && f.run.status === 'pending')) return 'command';
+    for (let i = s.feed.length - 1; i >= 0; i--) {
+      const f = s.feed[i];
+      if (f.kind === 'user') return null;
+      if (f.kind === 'clarify') return f.answers ? null : 'clarify';
+    }
+    return null;
+  });
+}
+
 function Composer() {
   // The draft lives in the store, so a send that stops (unsaved files, a failed save) keeps it.
   const text = useStore((s) => s.draft);
@@ -605,6 +625,7 @@ function Composer() {
   const ctxLabel = active && !isViewTab(active) ? (focus.path === active ? contextLabel(active, focus.start, focus.end, focus.selected) : active.split('/').pop()!) : null;
   // "Answers required": the core refuses new work until the open set is answered.
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
+  const replyTo = useReplyTo();
   const picker = useRef<HTMLInputElement>(null);
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
@@ -617,6 +638,11 @@ function Composer() {
       {gate && (
         <div className="vx-composer-gate">
           <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
+        </div>
+      )}
+      {!gate && replyTo && (
+        <div className="vx-composer-gate" data-testid="composer-reply-to">
+          <Icon name="ask" size={13} /> {replyHint[replyTo].hint}
         </div>
       )}
       <SendAskCard />
@@ -649,7 +675,7 @@ function Composer() {
           ref={ref}
           rows={2}
           value={text}
-          placeholder={status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
+          placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
