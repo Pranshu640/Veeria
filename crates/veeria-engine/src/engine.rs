@@ -2749,6 +2749,13 @@ impl Engine {
         let (pid, g) = self.gate_for_step(step_id)?;
         {
             let gg = g.lock().unwrap();
+            // Already applied (or skipped): a repeat click or key press has nothing to do.
+            if matches!(
+                gg.step(step_id).map_err(gate_err)?.status,
+                StepStatus::Applied | StepStatus::Skipped
+            ) {
+                return Ok(());
+            }
             let pending = gg.pending(step_id).map_err(gate_err)?;
             if pending > 0 {
                 bail!("{pending} change(s) still need a decision");
