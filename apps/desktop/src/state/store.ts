@@ -540,8 +540,17 @@ export const useStore = create<State>((set, get) => ({
   },
   async renamePath(from, to) {
     await call('fs_rename', { projectId: projectId(), from, to });
-    const move = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
+    const movePath = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
+    // Diff tabs carry the path after a prefix; they follow the file too.
+    const move = (p: string) => (p.startsWith('diff://') ? 'diff://' + movePath(p.slice(7)) : movePath(p));
     const remap = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [move(k), v]));
+    // Cursor and scroll go with the file, so the renamed tab opens where it was. Moved before the
+    // tabs change, so the editor finds them when it switches to the new path.
+    const { viewStates, saveWorkspaceSoon } = await import('./workspace');
+    for (const [p, v] of [...viewStates]) {
+      const q = move(p);
+      if (q !== p) { viewStates.delete(p); viewStates.set(q, v); }
+    }
     set((s) => ({
       tree: s.tree.map(move).sort(),
       dirs: s.dirs.map(move).sort(),
@@ -553,7 +562,11 @@ export const useStore = create<State>((set, get) => ({
       groups: s.groups.map((g) => ({ tabs: g.tabs.map(move), active: g.active ? move(g.active) : null, preview: g.preview ? move(g.preview) : null, pinned: g.pinned.map(move) })),
       files: remap(s.files),
       saved: remap(s.saved),
+      conflicts: remap(s.conflicts),
+      binary: remap(s.binary),
+      revealLine: s.revealLine ? { ...s.revealLine, path: move(s.revealLine.path) } : null,
     }));
+    saveWorkspaceSoon();
   },
   async checkDisk(paths) {
     const { core, tabs, currentStepId, plan, project } = get();
