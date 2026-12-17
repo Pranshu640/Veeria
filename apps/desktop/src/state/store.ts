@@ -325,8 +325,10 @@ export type Attachment = { id: string; label: string; text: string; path?: strin
 /** Sequence of live coach checks; only the newest result is used. */
 let liveSeq = 0;
 
-function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1]) {
+/** Calls the core; a failure is said in the chat. `undo` first puts back what the caller showed ahead of the answer. */
+function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1], undo?: () => void) {
   return call(name, args).catch((err: unknown) => {
+    undo?.();
     const s = useStore.getState();
     useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (${name}): ${String(err)}`, done: true }] });
     return undefined;
@@ -1021,8 +1023,11 @@ export const useStore = create<State>((set, get) => ({
   },
   answerCommand(runId, approve, note) {
     // Show the choice at once; the core's command.updated confirms it.
-    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === 'pending' ? { ...f, run: { ...f.run, status: approve ? 'running' : 'rejected' } } : f)) }));
-    void safeCall('command_answer', { runId, approve, note: note?.trim() || null });
+    const shown = approve ? 'running' : 'rejected';
+    set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === 'pending' ? { ...f, run: { ...f.run, status: shown } } : f)) }));
+    // If the core never took the answer, the card asks again instead of staying on "Running".
+    void safeCall('command_answer', { runId, approve, note: note?.trim() || null }, () =>
+      set((s) => ({ feed: s.feed.map((f) => (f.kind === 'command' && f.run.id === runId && f.run.status === shown ? { ...f, run: { ...f.run, status: 'pending' } } : f)) })));
   },
   cancelCommand(runId) {
     void safeCall('command_cancel', { runId });
@@ -1051,13 +1056,20 @@ export const useStore = create<State>((set, get) => ({
     const plan = get().plan;
     if (!plan) return;
     set({ plan: { ...plan, status: 'approved' } });
-    void safeCall('plan_approve', { planId: plan.id });
+    void safeCall('plan_approve', { planId: plan.id }, () => {
+      const now = get().plan;
+      if (now?.id === plan.id && now.status === 'approved') set({ plan: { ...now, status: plan.status } });
+    });
   },
   decide(hunkId, decision, extra) {
     const h = get().hunks[hunkId];
     if (!h) return;
-    set((s) => ({ hunks: { ...s.hunks, [hunkId]: { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason } } }));
-    void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null });
+    const shown: Hunk = { ...h, decision, userText: extra?.userText ?? h.userText, rejectReason: extra?.reason };
+    set((s) => ({ hunks: { ...s.hunks, [hunkId]: shown } }));
+    // Put the card back as it was if the core did not take the decision (unless something newer replaced it).
+    void safeCall('hunk_decide', { hunkId, decision, userText: extra?.userText ?? null, reason: extra?.reason ?? null }, () => {
+      if (get().hunks[hunkId] === shown) set((s) => ({ hunks: { ...s.hunks, [hunkId]: h } }));
+    });
   },
   rejectWithDependents(hunkIds, reason) {
     const s = get();
