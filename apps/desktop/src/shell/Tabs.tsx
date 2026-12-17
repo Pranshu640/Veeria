@@ -3,7 +3,7 @@ import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from '../state
 import { Icon } from './Icon';
 import { fileIcon } from './Explorer';
 import { DIFF_PREFIX } from '../git/SourceControl';
-import { SHORTCUTS_TAB } from '../commands/registry';
+import { SHORTCUTS_TAB, shortcutOf } from '../commands/registry';
 import { LEARN_TAB } from '../learn/CodeMap';
 import { MD_PREFIX } from '../preview/kinds';
 
@@ -139,7 +139,7 @@ export function Tabs({ g = 0 }: { g?: number }) {
                 <Icon name="pin" size={12} />
               </span>
             ) : (
-              <span className="vx-tab-x" aria-hidden="true" title="Close (⌘W, or Delete on a focused tab)" onClick={(e) => { e.stopPropagation(); st().closeTab(t); }}>
+              <span className="vx-tab-x" aria-hidden="true" title={`Close (${shortcutOf('file.closeTab') ? `${shortcutOf('file.closeTab')}, or ` : ''}Delete on a focused tab)`} onClick={(e) => { e.stopPropagation(); st().closeTab(t); }}>
                 <Icon name="close" size={12} />
               </span>
             )}
@@ -160,7 +160,7 @@ export function Tabs({ g = 0 }: { g?: number }) {
         }}
       />
       {active && (
-        <button className="btn ghost icon xs vx-tabs-split" title={split ? 'Open in the other group (⌘\\)' : 'Split editor right (⌘\\)'} aria-label="Split editor right" onClick={() => { st().focusGroup(g); st().splitRight(); }}>
+        <button className="btn ghost icon xs vx-tabs-split" title={`${split ? 'Open in the other group' : 'Split editor right'}${shortcutOf('view.split') ? ` (${shortcutOf('view.split')})` : ''}`} aria-label="Split editor right" onClick={() => { st().focusGroup(g); st().splitRight(); }}>
           <Icon name="split" size={14} />
         </button>
       )}
@@ -184,13 +184,13 @@ function TabMenu({ menu, close }: { menu: Menu; close: () => void }) {
   const copy = (v: string) => void navigator.clipboard?.writeText(v);
   return (
     <div className="vx-menu card" style={{ left: Math.min(menu.x, window.innerWidth - 290), top: Math.min(menu.y, window.innerHeight - 320) }} onPointerDown={(e) => e.stopPropagation()} role="menu">
-      {item('Close', () => s.closeTab(t), '⌘W')}
+      {item('Close', () => s.closeTab(t), shortcutOf('file.closeTab'))}
       {item('Close others', () => s.closeTabs('others', t), undefined, s.tabs.length < 2)}
       {item('Close to the right', () => s.closeTabs('right', t), undefined, i === s.tabs.length - 1)}
       {item('Close saved', () => s.closeTabs('saved'))}
       {item('Close all', () => s.closeTabs('all'))}
       <div className="vx-menu-sep" />
-      {item(s.groups.length > 1 ? 'Open in other group' : 'Split right', () => s.splitRight(t), '⌘\\')}
+      {item(s.groups.length > 1 ? 'Open in other group' : 'Split right', () => s.splitRight(t), shortcutOf('view.split'))}
       {s.groups.length > 1 && item('Move to other group', () => s.moveToGroup(t, s.focus === 0 ? 1 : 0, 999))}
       <div className="vx-menu-sep" />
       {s.pinned.includes(t) ? item('Unpin', () => s.pinTab(t, false)) : item('Pin', () => s.pinTab(t, true))}
@@ -204,7 +204,7 @@ function TabMenu({ menu, close }: { menu: Menu; close: () => void }) {
         </>
       )}
       <div className="vx-menu-sep" />
-      {item('Reopen closed tab', () => s.reopenClosed(), '⌘⇧T', !s.closed.length)}
+      {item('Reopen closed tab', () => s.reopenClosed(), shortcutOf('file.reopenClosed'), !s.closed.length)}
     </div>
   );
 }
