@@ -457,8 +457,11 @@
 
 /* ---------- Explorer ---------- */
 .vx-explorer-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-.vx-explorer-head .btn { opacity: 0; transition: opacity 0.1s; }
+.vx-explorer-head .btn { opacity: 0; transition: opacity 0.1s; flex: none; }
 .vx-side:hover .vx-explorer-head .btn, .vx-explorer-head .btn:focus-visible { opacity: 1; }
+/* Hidden buttons take no room, so the project name is not cut short while they are out of sight.
+   Still reachable with Tab: a focused button brings the row back. */
+.vx-side:not(:hover) .vx-explorer-head:not(:focus-within) .btn { width: 0; min-width: 0; overflow: hidden; border-width: 0; }
 .btn.icon.xs { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .vx-explorer-err { margin: 0 6px 6px; padding: 6px 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--removed) 10%, transparent); color: var(--removed); font-size: 12px; cursor: pointer; }
 .vx-tree { min-height: 60%; }
