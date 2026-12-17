@@ -5413,9 +5413,7 @@ impl Engine {
         let root = self.gate(&run.project_id)?.lock().unwrap().root.clone();
         let (cwd, _) = commands::resolve_cwd(&root, Some(&run.cwd))?;
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
-        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
-            c.stop = Some(stop_tx);
-        }
+        self.keep_stop(run_id, stop_tx);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let e = self.clone();
         let (tid, rid) = (run.thread_id.clone(), run.id.clone());
@@ -5445,6 +5443,18 @@ impl Engine {
             e.command_finished(&rid, res);
         });
         Ok(())
+    }
+
+    /// Keeps the handle that stops an approved command. If it was cancelled while
+    /// starting (see `command_cancel`), stops it right away instead.
+    fn keep_stop(&self, run_id: &str, stop: tokio::sync::oneshot::Sender<()>) {
+        if let Some(c) = self.0.st.lock().unwrap().commands.get_mut(run_id) {
+            if c.run.status == CommandStatus::Cancelled {
+                let _ = stop.send(());
+            } else {
+                c.stop = Some(stop);
+            }
+        }
     }
 
     fn command_finished(&self, run_id: &str, res: Result<commands::Finished>) {
@@ -5535,6 +5545,11 @@ impl Engine {
                     let _ = stop.send(());
                     false
                 }
+                None if c.run.status == CommandStatus::Running => {
+                    // Approved but not started yet: `keep_stop` stops it on start.
+                    c.run.status = CommandStatus::Cancelled;
+                    false
+                }
                 None => c.run.status == CommandStatus::Pending,
             }
         };
@@ -5575,6 +5590,9 @@ impl Engine {
             {
                 if let Some(stop) = c.stop.take() {
                     let _ = stop.send(());
+                } else if c.run.status == CommandStatus::Running {
+                    // Approved but not started yet: `keep_stop` stops it on start.
+                    c.run.status = CommandStatus::Cancelled;
                 } else if c.run.status == CommandStatus::Pending {
                     c.run.status = CommandStatus::Cancelled;
                     pending.push(c.run.clone());
@@ -6769,6 +6787,56 @@ mod tests {
         assert_eq!(free_name(d, "assets", rel), "img/assets 2");
         std::fs::write(d.join(".env"), "").unwrap();
         assert_eq!(free_name(d, ".env", rel), "img/.env 2");
+    }
+
+    #[tokio::test]
+    async fn a_command_cancelled_while_starting_is_stopped_once_it_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let run = CommandRun {
+            id: "cmd_starting".into(),
+            thread_id: "thr_x".into(),
+            project_id: "prj_x".into(),
+            command: "sleep 30".into(),
+            cwd: ".".into(),
+            reason: "wait".into(),
+            // Approved: `command_answer` has flipped it but not stored its stop handle.
+            status: CommandStatus::Running,
+            blocked_reason: None,
+            exit_code: None,
+            output_tail: None,
+            duration_ms: None,
+            at: now_ms(),
+        };
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.command_cancel(&run.id).unwrap();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        e.keep_stop(&run.id, tx);
+        assert!(rx.try_recv().is_ok(), "the start path must stop it at once");
+
+        // The same for a thread stop.
+        e.0.st.lock().unwrap().commands.insert(
+            run.id.clone(),
+            CmdRt {
+                run: run.clone(),
+                stop: None,
+            },
+        );
+        e.stop_thread_commands("thr_x");
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        e.keep_stop(&run.id, tx);
+        assert!(rx.try_recv().is_ok());
     }
 
     #[tokio::test]
