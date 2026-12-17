@@ -12,7 +12,7 @@ depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'glib2' 'cairo' 'gdk-pixbuf2' 'dbus'
 optdepends=('git: source control panel')
 options=('!strip' '!debug')
 source=("https://github.com/Pranshu640/veeria/releases/download/v${pkgver}-prelaunch/veeria-${pkgver}-linux-amd64.deb")
-sha256sums=('341d67fd99507d87c3032a4edf812e36b4f58ddb9e4edc8969210ab057ad251b')
+sha256sums=('ee9acd0998edfd289c7a2cc55f17e6c34210f020510fd1b7801d33f1f0a50e16')
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
