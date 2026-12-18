@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/next";
 import { Header, Footer } from "@/components/navigation";
 import { SmoothScroll } from "@/components/smooth-scroll";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "lenis/dist/lenis.css";
 import "@/styles/base.css";
 import "@/styles/panorama.css";
@@ -60,6 +61,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <Header />
         {children}
         <Footer />
+        <SpeedInsights />
         <Analytics />
       </body>
     </html>
