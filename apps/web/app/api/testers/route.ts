@@ -8,8 +8,10 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Send the form again." }, { status: 400 });
+    body = {};
   }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return NextResponse.json({ error: "Send the form again." }, { status: 400 });
   // Bots fill every field; people never see this one.
   if (body.company) return NextResponse.json({ ok: true });
   const email = cleanEmail(body.email);
