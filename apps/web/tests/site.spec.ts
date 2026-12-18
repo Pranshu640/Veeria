@@ -287,7 +287,25 @@ test("Lenis smooths wheel input over the inline IDE and respects reduced motion"
   else await expect(root).not.toContainClass("lenis");
 });
 
-test("hero download leads to installers and signing notes", async ({ page }) => {
+test("downloads ask for a tester email first", async ({ page }) => {
+  await page.goto("/download");
+  const gate = page.locator("#tester");
+  await expect(gate).toContainText("early testing phase");
+  await expect(gate).toContainText("doesn’t create an account");
+  await expect(page.locator("#macos")).toHaveCount(0);
+  await gate.getByLabel("Your email").fill("not-an-email@");
+  await gate.getByRole("button", { name: "Show downloads" }).click();
+  await expect(page.locator("#macos")).toHaveCount(0);
+});
+
+test("hero download leads to installers and signing notes", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.addCookies([
+    { name: "veeria_tester", value: "1", url: baseURL! },
+  ]);
   await page.goto("/");
   await page.locator(".intro").getByRole("link", { name: "Download" }).click();
   await expect(page).toHaveURL(/\/download$/);

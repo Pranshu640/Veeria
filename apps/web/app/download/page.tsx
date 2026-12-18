@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { TesterGate } from "@/components/tester-gate";
 import { Icon } from "@/components/icons";
 import { asset, releasePage } from "@/lib/release";
+import { repo } from "@/lib/repo";
+import { testerCookie } from "@/lib/testers";
 import "../get-started/setup.css";
 import "./download.css";
 
@@ -10,17 +14,36 @@ export const metadata = {
     "Early builds of Veeria for macOS, Windows and Linux, with install notes for each.",
 };
 
-export default function Download() {
+export default async function Download() {
+  const tester = (await cookies()).has(testerCookie);
+  if (!tester)
+    return (
+      <main className="guide downloads wrap" id="main">
+        <div className="eyebrow">Early testing · 0.1.0</div>
+        <h1>
+          Download <em>Veeria.</em>
+        </h1>
+        <p>
+          Leave your email to see the downloads for macOS, Windows and Linux.
+        </p>
+        <TesterGate />
+      </main>
+    );
   return (
     <main className="guide downloads wrap" id="main">
-      <div className="eyebrow">Pre-launch build · 0.1.0</div>
+      <div className="eyebrow">Early testing · 0.1.0</div>
       <h1>
         Download <em>Veeria.</em>
       </h1>
       <p>
-        These are early builds for trying Veeria before launch. Expect rough
-        edges, and start with a disposable repository. All files are also on
-        the <a href={releasePage}>GitHub release ↗</a>.
+        These are early builds for testing the idea. Expect rough edges, and
+        start with a disposable repository. All files are also on the{" "}
+        <a href={releasePage}>GitHub release ↗</a>.
+      </p>
+      <p className="thanks">
+        Thanks for testing. Send feedback and bugs through the Feedback button
+        in the app, <a href={repo + "/issues/new"}>open an issue ↗</a> or send
+        a pull request.
       </p>
 
       <section id="macos">
