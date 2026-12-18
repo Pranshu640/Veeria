@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { Analytics } from "@vercel/analytics/next";
 import { Header, Footer } from "@/components/navigation";
 import { SmoothScroll } from "@/components/smooth-scroll";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -61,6 +62,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {children}
         <Footer />
         <SpeedInsights />
+        <Analytics />
       </body>
     </html>
   );
