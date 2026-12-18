@@ -5,7 +5,9 @@ import { repo } from "@/lib/repo";
 
 function guessPlatform() {
   const agent = navigator.userAgent;
-  if (/Mac/.test(agent)) return "macos";
+  if (/Android|iPhone|iPad/.test(agent)) return "other";
+  // iPadOS reports itself as a Mac; touch support gives it away.
+  if (/Mac/.test(agent)) return navigator.maxTouchPoints > 1 ? "other" : "macos";
   if (/Win/.test(agent)) return "windows";
   if (/Linux|X11/.test(agent)) return "linux";
   return "other";
@@ -38,6 +40,7 @@ export function TesterGate() {
       router.refresh();
     } catch (failure) {
       setError((failure as Error).message);
+    } finally {
       setState("idle");
     }
   }
