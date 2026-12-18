@@ -44,4 +44,8 @@ From `apps/web`, run `node tooling/lumi.mjs` with librsvg installed to turn the 
 
 Deploy from the monorepo with Next.js, the web root set to `apps/web`, the full workspace install, and access to sibling directories during the build. Use `pnpm build` in the web root. A separately packaged build requires the generated `public/taskly` tree before the app is extracted from its workspace. Set `SITE_URL` to the public origin before building. Otherwise metadata uses the Vercel deployment host when available, then localhost.
 
+### Tester signups
+
+`/download` asks for an email before it shows the installers. `POST /api/testers` stores it in a Postgres table called `testers` (email, platform, signup count, first and last seen), creating the table on first use, then sets an httpOnly cookie so the person sees the downloads from then on. Set `DATABASE_URL` (or `POSTGRES_URL`, which Vercel's Neon integration sets) in the deployment. Without it, signups fail with a retry message and nobody reaches the downloads. Emails never reach the browser bundle. To read them, query the table, for example `select email, platform, first_seen from testers order by first_seen desc`.
+
 Do not deploy desktop credentials, real repositories or model keys. Verify the public release links before replacing the source setup instructions.
