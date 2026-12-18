@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Header, Footer } from "@/components/navigation";
 import { SmoothScroll } from "@/components/smooth-scroll";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "lenis/dist/lenis.css";
 import "@/styles/base.css";
 import "@/styles/panorama.css";
@@ -59,6 +60,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <Header />
         {children}
         <Footer />
+        <SpeedInsights />
       </body>
     </html>
   );
