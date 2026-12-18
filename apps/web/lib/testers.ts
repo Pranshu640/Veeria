@@ -1,31 +1,15 @@
-import postgres from "postgres";
+import { ConvexHttpClient } from "convex/browser";
+import { anyApi } from "convex/server";
 
-// Tester emails live in Postgres, never in the browser. Any Postgres works:
-// Vercel's Neon or Supabase integrations set one of these variables.
-const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+// Tester emails live in Convex (apps/web/convex), never in the browser.
+// CONVEX_URL is the deployment URL; TESTERS_SECRET must match the value set
+// in the Convex deployment's environment variables.
+const url = process.env.CONVEX_URL ?? process.env.NEXT_PUBLIC_CONVEX_URL;
+const secret = process.env.TESTERS_SECRET;
 
 export const testerCookie = "veeria_tester";
 
-let client: ReturnType<typeof postgres> | undefined;
-let ready: Promise<unknown> | undefined;
-
-function db() {
-  if (!url) return undefined;
-  client ??= postgres(url, { max: 1, idle_timeout: 20, prepare: false });
-  ready ??= client`
-    create table if not exists testers (
-      email text primary key,
-      platform text,
-      signups integer not null default 1,
-      first_seen timestamptz not null default now(),
-      last_seen timestamptz not null default now()
-    )
-  `.catch((error) => {
-    ready = undefined;
-    throw error;
-  });
-  return client;
-}
+let client: ConvexHttpClient | undefined;
 
 // Loose on purpose: real validation is the person reading our email.
 const shape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -37,15 +21,8 @@ export function cleanEmail(value: unknown) {
 }
 
 export async function saveTester(email: string, platform?: string) {
-  const sql = db();
-  if (!sql) throw new Error("No DATABASE_URL or POSTGRES_URL is set");
-  await ready;
-  await sql`
-    insert into testers (email, platform)
-    values (${email}, ${platform ?? null})
-    on conflict (email) do update
-      set signups = testers.signups + 1,
-          last_seen = now(),
-          platform = coalesce(excluded.platform, testers.platform)
-  `;
+  if (!url || !secret)
+    throw new Error("CONVEX_URL and TESTERS_SECRET must both be set");
+  client ??= new ConvexHttpClient(url);
+  await client.mutation(anyApi.testers.add, { secret, email, platform });
 }
