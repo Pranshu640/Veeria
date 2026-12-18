@@ -46,6 +46,15 @@ Deploy from the monorepo with Next.js, the web root set to `apps/web`, the full 
 
 ### Tester signups
 
-`/download` asks for an email before it shows the installers. `POST /api/testers` stores it in a Postgres table called `testers` (email, platform, signup count, first and last seen), creating the table on first use, then sets an httpOnly cookie so the person sees the downloads from then on. Set `DATABASE_URL` (or `POSTGRES_URL`, which Vercel's Neon integration sets) in the deployment. Without it, signups fail with a retry message and nobody reaches the downloads. Emails never reach the browser bundle. To read them, query the table, for example `select email, platform, first_seen from testers order by first_seen desc`.
+`/download` asks for an email before it shows the installers. `POST /api/testers` sends it to the `testers:add` mutation in Convex (`convex/`), which stores email, platform, signup count and first/last seen in a `testers` table, then the route sets an httpOnly cookie so the person sees the downloads from then on. Emails never reach the browser bundle, and the mutation rejects calls without the shared secret. There is no query on purpose: read the list in the Convex dashboard (Data → testers), which can also export it.
+
+Setup, once, from `apps/web`:
+
+1. `npx convex dev --once` to log in and create the Convex project.
+2. `npx convex deploy` to push the schema and mutation to production. Run it again after changing `convex/`.
+3. In the Convex dashboard (production) → Settings → Environment variables, add `TESTERS_SECRET` with a long random value.
+4. In Vercel, set `CONVEX_URL` to the production deployment URL (`https://<name>.convex.cloud`) and `TESTERS_SECRET` to the same value, then redeploy.
+
+Without these, signups fail with a retry message and nobody reaches the downloads.
 
 Do not deploy desktop credentials, real repositories or model keys. Verify the public release links before replacing the source setup instructions.
