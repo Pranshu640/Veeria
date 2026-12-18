@@ -38,3 +38,58 @@
 .downloads details.niche[open] summary {
   margin-bottom: 8px;
 }
+.downloads .thanks {
+  font-size: 16px;
+  margin-top: 14px;
+}
+.downloads .gate form {
+  margin-top: 24px;
+}
+.downloads .gate label {
+  display: block;
+  font-size: 15px;
+  font-weight: 580;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.downloads .gate .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.downloads .gate input[type="email"] {
+  flex: 1 1 240px;
+  min-width: 0;
+  font: inherit;
+  font-size: 17px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--thin);
+  border-radius: 13px;
+  min-height: 53px;
+  padding: 0 18px;
+}
+.downloads .gate input[type="email"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.downloads .gate button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.downloads .gate .trap {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.downloads .gate .error {
+  min-height: 1.5em;
+  margin-top: 10px;
+  font-size: 15px;
+  color: var(--accent);
+}
+.downloads .gate .note {
+  margin-top: 4px;
+}
