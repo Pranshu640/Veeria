@@ -104,6 +104,8 @@ struct RecState {
     owner: HashMap<String, String>,
     /// steps already counted as failing, so one step counts once
     failed: HashSet<String>,
+    /// plans already counted as done
+    done: HashSet<String>,
 }
 
 fn now_ms() -> u64 {
@@ -157,7 +159,7 @@ impl Recorder {
             }
             ServerEvent::PlanUpdated { plan } => {
                 self.own_plan(plan);
-                if plan.status == PlanStatus::Done {
+                if plan.status == PlanStatus::Done && self.st.lk().done.insert(plan.id.clone()) {
                     self.add(
                         store,
                         &plan.thread_id,
@@ -368,11 +370,25 @@ pub fn fold(
     let mut step_owner: HashMap<&str, (String, String)> = HashMap::new();
     for rs in by_thread.values() {
         // The task running now in this thread: tokens so far, tools before its plan.
+        // A finished task still owns the tokens of the agent's closing reply,
+        // up to the person's next message.
         let mut tokens: u64 = 0;
         let mut tools: u64 = 0;
         let mut planned = false;
+        let mut closing: Option<(String, String)> = None;
+        let close = |accs: &mut BTreeMap<(String, String), Acc>, key, tokens: &mut u64| {
+            let a: &mut Acc = accs.entry(key).or_default();
+            a.row.tasks += 1;
+            a.task_tokens.push(*tokens);
+            *tokens = 0;
+        };
         for r in rs {
             let key = (r.model.clone(), r.harness.clone());
+            if r.kind == kind::MESSAGE {
+                if let Some(k) = closing.take() {
+                    close(&mut accs, k, &mut tokens);
+                }
+            }
             let a = accs.entry(key.clone()).or_default();
             match r.kind.as_str() {
                 kind::TOOL if !planned => tools += 1,
@@ -400,14 +416,17 @@ pub fn fold(
                 kind::CHECK_FAILED => a.row.steps_failing += 1,
                 kind::REFUSED => a.row.refused += 1,
                 kind::PLAN_DONE => {
-                    a.row.tasks += 1;
-                    a.task_tokens.push(tokens);
-                    tokens = 0;
+                    if let Some(k) = closing.replace(key) {
+                        close(&mut accs, k, &mut tokens);
+                    }
                     tools = 0;
                     planned = false;
                 }
                 _ => {}
             }
+        }
+        if let Some(k) = closing.take() {
+            close(&mut accs, k, &mut tokens);
         }
     }
     for (step, key) in &step_owner {
@@ -755,8 +774,10 @@ mod tests {
             row("a", "m1", kind::REFUSED, None, Some("bad")),
             row("a", "m1", kind::STEP, Some("s2"), None),
             row("a", "m1", kind::CHECK_FAILED, Some("s2"), Some("syntax")),
-            row("a", "m1", kind::TOKENS, None, Some(&t2)),
             row("a", "m1", kind::PLAN_DONE, None, None),
+            // The closing reply after the plan finished still belongs to the task.
+            row("a", "m1", kind::TOKENS, None, Some(&t2)),
+            row("a", "m1", kind::MESSAGE, None, None),
             // A second task in the same thread, never finished.
             row("a", "m1", kind::TOOL, None, None),
             row("a", "m1", kind::PLAN, None, None),
@@ -904,6 +925,8 @@ mod tests {
             );
         }
         plan.status = PlanStatus::Done;
+        // Reported twice, counted once.
+        rec.observe(&s, &ServerEvent::PlanUpdated { plan: plan.clone() });
         rec.observe(&s, &ServerEvent::PlanUpdated { plan });
         let r = report(&s, &Filter::default()).unwrap();
         assert_eq!(r.rows.len(), 1, "{r:?}");

@@ -333,16 +333,69 @@ async fn run_task(
     let mut planned = false;
     let mut nudged = false;
     let mut plan_id: Option<String> = None;
+    // When the agent last went quiet, and when the thread last did anything.
+    let mut idle_at: Option<Instant> = None;
+    let mut active_at = Instant::now();
     loop {
         if started.elapsed() > Duration::from_secs(900) {
             anyhow::bail!("timed out after 900 s");
         }
-        let ev = match tokio::time::timeout(Duration::from_secs(240), rx.recv()).await {
+        if active_at.elapsed() > Duration::from_secs(300) {
+            anyhow::bail!("no agent activity for 300 s");
+        }
+        // A turn can end and another start right away (a model rotation, a
+        // retry): the agent counts as stopped after 15 quiet seconds.
+        if idle_at.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
+            idle_at = None;
+            if plan_done {
+                return Ok((tid, true));
+            }
+            if nudged {
+                return Ok((tid, false));
+            }
+            // The agent stopped early: one nudge, as a person would.
+            nudged = true;
+            let nudge = if planned {
+                "Carry on with the next step of the plan."
+            } else {
+                "Go ahead: post the plan with veeria_plan and propose the changes."
+            };
+            engine
+                .send(&tid, nudge, ThreadMode::Review, None, &[])
+                .await?;
+            continue;
+        }
+        let ev = match tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
             Ok(Ok(ev)) => ev,
             Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
             Ok(Err(e)) => anyhow::bail!("event stream: {e}"),
-            Err(_) => anyhow::bail!("no event for 240 s"),
+            Err(_) => continue,
         };
+        let mine = match &ev {
+            ServerEvent::AgentDelta { thread_id, .. }
+            | ServerEvent::AgentTool { thread_id, .. }
+            | ServerEvent::AgentStatus { thread_id, .. } => thread_id == &tid,
+            ServerEvent::PlanProposed { plan, .. } | ServerEvent::PlanUpdated { plan } => {
+                plan.thread_id == tid
+            }
+            ServerEvent::StepProposed { step, .. } => {
+                plan_id.as_deref() == Some(step.plan_id.as_str())
+            }
+            _ => false,
+        };
+        if mine {
+            active_at = Instant::now();
+            let quiet = matches!(
+                &ev,
+                ServerEvent::AgentDelta {
+                    done: Some(true),
+                    ..
+                }
+            ) || matches!(&ev, ServerEvent::AgentStatus { status, .. } if *status != ThreadStatus::Working);
+            if !quiet {
+                idle_at = None;
+            }
+        }
         if std::env::var("VEERIA_E2E_VERBOSE").is_ok() {
             let j = serde_json::to_string(&ev).unwrap_or_default();
             eprintln!(
@@ -355,22 +408,7 @@ async fn run_task(
             ServerEvent::AgentDelta {
                 thread_id, done, ..
             } if thread_id == tid && done == Some(true) => {
-                if plan_done {
-                    return Ok((tid, true));
-                }
-                if nudged {
-                    return Ok((tid, false));
-                }
-                // The agent stopped early: one nudge, as a person would.
-                nudged = true;
-                let nudge = if planned {
-                    "Carry on with the next step of the plan."
-                } else {
-                    "Go ahead: post the plan with veeria_plan and propose the changes."
-                };
-                engine
-                    .send(&tid, nudge, ThreadMode::Review, None, &[])
-                    .await?;
+                idle_at = Some(Instant::now());
             }
             ServerEvent::AgentError { thread_id, message } if thread_id == tid => {
                 eprintln!("   ! {message}");
