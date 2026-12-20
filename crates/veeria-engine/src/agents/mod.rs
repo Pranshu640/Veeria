@@ -441,11 +441,30 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The PATH the person's login shell sets up (`$SHELL -ilc`). An app started from the
+/// macOS Dock or a Linux desktop entry gets the session's PATH, without what shell profiles
+/// add (nvm, cargo, pyenv, Homebrew).
 #[cfg(unix)]
-fn login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+pub fn login_shell_path() -> Option<String> {
+    // A GUI launch may have no SHELL; fall back to the platform's default login shell.
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                "/bin/zsh".into()
+            } else {
+                "/bin/bash".into()
+            }
+        });
+    path_from_login_shell(&shell, &[])
+}
+
+#[cfg(unix)]
+fn path_from_login_shell(shell: &str, env: &[(&str, &Path)]) -> Option<String> {
     let mut cmd = std::process::Command::new(shell);
-    cmd.args(["-ilc", "printf '%s' \"$PATH\""])
+    cmd.args(["-ilc", "printf '__VEERIA_PATH__%s' \"$PATH\""])
+        .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped());
@@ -463,8 +482,10 @@ fn login_shell_path() -> Option<String> {
     let out = rx.recv_timeout(Duration::from_secs(3));
     let _ = child.kill();
     let _ = child.wait();
-    let s = out.ok()?.trim().to_string();
-    (!s.is_empty()).then_some(s)
+    // Profiles may print their own text first; the PATH is what follows the marker.
+    let out = out.ok()?;
+    let s = out.rsplit_once("__VEERIA_PATH__")?.1.trim().to_string();
+    (!s.is_empty() && s.contains('/')).then_some(s)
 }
 
 /// [`find_bin`] off the async threads (the first call may ask the login shell).
@@ -683,6 +704,24 @@ mod tests {
         assert!(!Kind::Api(native::Api::Gmi).is_cli());
         assert!(is_cli_session("cli_123"));
         assert!(!is_cli_session("ses_123"));
+    }
+
+    /// What a bash profile adds to PATH reaches veeria, even when the profile prints text.
+    #[cfg(unix)]
+    #[test]
+    fn login_shell_path_includes_what_the_profile_adds() {
+        if !Path::new("/bin/bash").exists() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join(".bash_profile"),
+            "echo welcome\nexport PATH=\"$PATH:/opt/veeria-test/bin\"\n",
+        )
+        .unwrap();
+        let path = path_from_login_shell("/bin/bash", &[("HOME", home.path())]).unwrap();
+        assert!(path.ends_with(":/opt/veeria-test/bin"), "{path}");
+        assert!(!path.contains("welcome"), "{path}");
     }
 
     #[test]
