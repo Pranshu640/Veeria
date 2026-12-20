@@ -7302,8 +7302,10 @@ mod tests {
         );
         e.command_answer(&run.id, true, None).unwrap();
         let pid_file = root.join("child.pid");
+        // Generous deadlines: a loaded machine can take seconds to start or stop a shell.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut child = None;
-        for _ in 0..100 {
+        while std::time::Instant::now() < deadline {
             if let Some(p) = std::fs::read_to_string(&pid_file)
                 .ok()
                 .and_then(|s| s.trim().parse::<i32>().ok())
@@ -7316,12 +7318,22 @@ mod tests {
         let child = child.expect("the command started its child");
         e.shutdown().await;
         assert!(e.0.st.lk().commands.is_empty());
+        // A killed child whose parent shell is gone is reparented to PID 1. In a
+        // container whose PID 1 never reaps, it stays a zombie: dead, but signal 0
+        // still finds it. Count a zombie as stopped.
+        let zombie = || {
+            std::fs::read_to_string(format!("/proc/{child}/stat"))
+                .ok()
+                .and_then(|s| {
+                    s.rsplit_once(')')
+                        .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+                })
+                .unwrap_or(false)
+        };
         // SAFETY: signal 0 only checks that the process exists.
-        let alive = || unsafe { libc::kill(child, 0) } == 0;
-        for _ in 0..50 {
-            if !alive() {
-                break;
-            }
+        let alive = || unsafe { libc::kill(child, 0) } == 0 && !zombie();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive() && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(!alive(), "the command's child outlived shutdown");
