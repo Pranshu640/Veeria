@@ -14,6 +14,7 @@ import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
+import { pasteImages } from './pasteImages';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -649,6 +650,7 @@ function Composer() {
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
   const replyTo = useReplyTo();
   const picker = useRef<HTMLInputElement>(null);
+  const [pasteErr, setPasteErr] = useState<string | null>(null);
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const submit = () => {
@@ -665,6 +667,11 @@ function Composer() {
       {!gate && replyTo && (
         <div className="vx-composer-gate" data-testid="composer-reply-to">
           <Icon name="ask" size={13} /> {replyHint[replyTo].hint}
+        </div>
+      )}
+      {pasteErr && (
+        <div className="vx-composer-gate" role="alert" data-testid="paste-error">
+          <Icon name="ask" size={13} /> {pasteErr}
         </div>
       )}
       <SendAskCard />
@@ -699,6 +706,7 @@ function Composer() {
           value={text}
           placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => { setPasteErr(null); void pasteImages(e).then(setPasteErr); }}
           onKeyDown={(e) => {
             // Enter that confirms an IME composition (Chinese, Japanese, Korean input) picks
             // the text; it must not send. WebKit reports that Enter with keyCode 229.

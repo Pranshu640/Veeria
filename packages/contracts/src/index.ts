@@ -13,6 +13,7 @@ import type {
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents, AgentStart, CheckTrustSet,
   LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename, LspDocumentSymbols, LspFormat, LspCodeActions, LspCodeActionResolve,
+  AttachPaste,
 } from './generated/veeria';
 
 export type Id = string;
@@ -90,6 +91,7 @@ export interface ClientCalls {
   lsp_format: LspFormat;
   lsp_code_actions: LspCodeActions;
   lsp_code_action_resolve: LspCodeActionResolve;
+  attach_paste: AttachPaste;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';
