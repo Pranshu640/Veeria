@@ -6952,6 +6952,20 @@ fn clip(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    /// An engine for tests that need an open project but not the agent. Its
+    /// `opencode` is a plain file that cannot run, so opening a project does not
+    /// start the real OpenCode sidecar (seconds and a server process per test).
+    async fn engine_without_agent(d: &Path) -> Engine {
+        let bin = d.join("not-opencode");
+        std::fs::write(&bin, "").unwrap();
+        Engine::start(EngineConfig {
+            data_dir: d.join("data"),
+            opencode_bin: Some(bin),
+        })
+        .await
+        .unwrap()
+    }
+
     #[test]
     fn coach_names_match_however_the_person_qualifies_them() {
         let fs = graph::parse(
@@ -7631,12 +7645,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7667,8 +7676,10 @@ mod tests {
         );
         e.command_answer(&run.id, true, None).unwrap();
         let pid_file = root.join("child.pid");
+        // Generous deadlines: a loaded machine can take seconds to start or stop a shell.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut child = None;
-        for _ in 0..100 {
+        while std::time::Instant::now() < deadline {
             if let Some(p) = std::fs::read_to_string(&pid_file)
                 .ok()
                 .and_then(|s| s.trim().parse::<i32>().ok())
@@ -7681,12 +7692,22 @@ mod tests {
         let child = child.expect("the command started its child");
         e.shutdown().await;
         assert!(e.0.st.lk().commands.is_empty());
+        // A killed child whose parent shell is gone is reparented to PID 1. In a
+        // container whose PID 1 never reaps, it stays a zombie: dead, but signal 0
+        // still finds it. Count a zombie as stopped.
+        let zombie = || {
+            std::fs::read_to_string(format!("/proc/{child}/stat"))
+                .ok()
+                .and_then(|s| {
+                    s.rsplit_once(')')
+                        .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+                })
+                .unwrap_or(false)
+        };
         // SAFETY: signal 0 only checks that the process exists.
-        let alive = || unsafe { libc::kill(child, 0) } == 0;
-        for _ in 0..50 {
-            if !alive() {
-                break;
-            }
+        let alive = || unsafe { libc::kill(child, 0) } == 0 && !zombie();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive() && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(!alive(), "the command's child outlived shutdown");
@@ -7697,12 +7718,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7793,12 +7809,7 @@ mod tests {
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.py"), "def a():\n    return 1\n").unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7909,12 +7920,7 @@ mod tests {
             std::fs::create_dir_all(r.join("src")).unwrap();
             std::fs::write(r.join("index.js"), format!("// {t}\n")).unwrap();
         }
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let a = e
             .open_project(ra.to_str().unwrap())
             .await
@@ -7981,12 +7987,7 @@ mod tests {
             "def total(xs):\n    return sum(xs)\n",
         )
         .unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
         let pid = opened.project.id.clone();
         let root_c = std::fs::canonicalize(&root).unwrap();
@@ -8076,12 +8077,7 @@ mod tests {
         let py = "x: int = \"oops\"\n";
         std::fs::write(root.join("main.py"), py).unwrap();
         std::fs::write(root.join("README.md"), "# hi\n").unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
         let pid = opened.project.id.clone();
         assert!(e.lsp_sync(&pid, "README.md", "# hi\n").await.is_err());
