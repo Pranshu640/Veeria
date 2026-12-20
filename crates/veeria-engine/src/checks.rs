@@ -161,15 +161,8 @@ async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
 
 /// Runs the project's check command (tests or linter), with a timeout.
 pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -> CheckResult {
-    let shell = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("sh", "-c")
-    };
-    let mut c = crate::proc::command(shell.0);
-    c.arg(shell.1)
-        .arg(cmd)
-        .current_dir(root)
+    let mut c = crate::proc::shell(cmd);
+    c.current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -181,13 +174,24 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
     let run = async {
         let child = c.spawn()?;
         let pid = child.id();
-        Ok::<_, std::io::Error>((
-            pid,
-            tokio::time::timeout(timeout, child.wait_with_output()).await,
-        ))
+        let out = child.wait_with_output();
+        tokio::pin!(out);
+        let r = tokio::select! {
+            r = &mut out => Ok(r),
+            _ = tokio::time::sleep(timeout) => {
+                // Windows finds the tree through the shell, so stop it while the shell
+                // still runs (`out` owns the child and kills it when dropped).
+                #[cfg(windows)]
+                if let Some(pid) = pid {
+                    crate::proc::kill_tree(pid).await;
+                }
+                Err(())
+            }
+        };
+        Ok::<_, std::io::Error>((pid, r))
     };
     let (passed, detail) = match run.await {
-        Ok((pid, Err(_))) => {
+        Ok((pid, Err(()))) => {
             #[cfg(unix)]
             if let Some(pid) = pid {
                 crate::commands::signal_group(pid, libc::SIGKILL);

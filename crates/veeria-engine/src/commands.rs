@@ -539,15 +539,7 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> Result<Finished> {
     let started = std::time::Instant::now();
-    let mut c = if cfg!(windows) {
-        let mut c = crate::proc::command("cmd");
-        c.arg("/C").arg(cmd);
-        c
-    } else {
-        let mut c = crate::proc::command("sh");
-        c.arg("-c").arg(cmd);
-        c
-    };
+    let mut c = crate::proc::shell(cmd);
     c.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -690,7 +682,11 @@ async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
         tokio::time::sleep(Duration::from_millis(300)).await;
         signal_group(pid, libc::SIGKILL);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        crate::proc::kill_tree(pid).await;
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = pid;
     let _ = child.kill().await;
 }
