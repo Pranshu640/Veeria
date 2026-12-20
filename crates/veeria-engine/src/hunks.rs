@@ -17,11 +17,21 @@ pub struct RawHunk {
     pub new_len: u32,
 }
 
+/// Lines without terminators, the way an editor numbers them: a text that ends
+/// with a newline has an empty last line. Joining with "\n" gives the exact text
+/// back, so a change to only the final newline is a change to that last line.
 fn split_lines(s: &str) -> Vec<&str> {
-    // Keep it simple and stable: lines without terminators.
-    s.split_inclusive('\n')
-        .map(|l| l.strip_suffix('\n').unwrap_or(l))
-        .collect()
+    s.split('\n').collect()
+}
+
+/// Lines of a hunk's replacement text. The empty text is no lines at all (a
+/// deletion); `compute` never leaves a hunk whose new side is one empty line.
+fn text_lines(s: &str) -> Vec<&str> {
+    if s.is_empty() {
+        vec![]
+    } else {
+        split_lines(s)
+    }
 }
 
 /// Line-level hunks between `before` and `after`. Changes separated by fewer than
@@ -32,11 +42,44 @@ pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
     let diff = TextDiff::configure()
         .algorithm(similar::Algorithm::Patience)
         .diff_slices(&a, &b);
-    let mut out: Vec<RawHunk> = vec![];
-    let mut cur: Option<(usize, usize, usize, usize)> = None; // old_start, old_end(excl), new_start, new_end(excl)
-    let flush = |c: (usize, usize, usize, usize), out: &mut Vec<RawHunk>| {
-        let (os, oe, ns, ne) = c;
-        out.push(RawHunk {
+    let mut spans: Vec<Span> = vec![];
+    let mut cur: Option<Span> = None;
+    // Positions come from the ops' lengths, in order. The index an op reports for
+    // the side it does not touch is not always where that side stands.
+    let (mut oi, mut ni) = (0usize, 0usize);
+    for op in diff.ops() {
+        let (ol, nl) = match *op {
+            DiffOp::Equal { len, .. } => {
+                // A single blank/brace line between two edits does not split a hunk.
+                let trivial = len == 1 && a[oi].trim().chars().all(|c| !c.is_alphanumeric());
+                oi += len;
+                ni += len;
+                if let Some(c) = cur.take() {
+                    if trivial {
+                        cur = Some(c);
+                        continue;
+                    }
+                    spans.push(c);
+                }
+                continue;
+            }
+            DiffOp::Delete { old_len, .. } => (old_len, 0),
+            DiffOp::Insert { new_len, .. } => (0, new_len),
+            DiffOp::Replace {
+                old_len, new_len, ..
+            } => (old_len, new_len),
+        };
+        extend(&mut cur, oi, ol, ni, nl);
+        oi += ol;
+        ni += nl;
+    }
+    if let Some(c) = cur {
+        spans.push(c);
+    }
+    widen_blank_only(&mut spans, &a, &b);
+    spans
+        .into_iter()
+        .map(|(os, oe, ns, ne)| RawHunk {
             range: LineRange {
                 start: os as u32 + 1,
                 end: oe as u32,
@@ -45,52 +88,43 @@ pub fn compute(before: &str, after: &str) -> Vec<RawHunk> {
             new_text: b[ns..ne].join("\n"),
             new_start: ns as u32 + 1,
             new_len: (ne - ns) as u32,
-        });
-    };
-    for op in diff.ops() {
-        match *op {
-            DiffOp::Equal { old_index, len, .. } => {
-                // A single blank/brace line between two edits does not split a hunk.
-                let trivial = len == 1 && a[old_index].trim().chars().all(|c| !c.is_alphanumeric());
-                if let Some(c) = cur.take() {
-                    if trivial {
-                        cur = Some(c);
-                        continue;
-                    }
-                    flush(c, &mut out);
-                }
-            }
-            DiffOp::Delete {
-                old_index,
-                old_len,
-                new_index,
-            } => extend(&mut cur, old_index, old_len, new_index, 0),
-            DiffOp::Insert {
-                old_index,
-                new_index,
-                new_len,
-            } => extend(&mut cur, old_index, 0, new_index, new_len),
-            DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => extend(&mut cur, old_index, old_len, new_index, new_len),
-        }
-    }
-    if let Some(c) = cur {
-        flush(c, &mut out);
-    }
-    out
+        })
+        .collect()
 }
 
-fn extend(
-    cur: &mut Option<(usize, usize, usize, usize)>,
-    oi: usize,
-    ol: usize,
-    ni: usize,
-    nl: usize,
-) {
+/// old start, old end (exclusive), new start, new end (exclusive), 0-based.
+type Span = (usize, usize, usize, usize);
+
+/// A hunk whose new side is one empty line would have the empty text, which reads
+/// as a deletion. Such a hunk takes in the unchanged line after it (or before it,
+/// at the end of the file), so its text says what it does. A hunk that grows into
+/// its neighbour merges with it.
+fn widen_blank_only(spans: &mut Vec<Span>, a: &[&str], b: &[&str]) {
+    for s in spans.iter_mut() {
+        let (os, oe, ns, ne) = *s;
+        if ne != ns + 1 || !b[ns].is_empty() {
+            continue;
+        }
+        if oe < a.len() && ne < b.len() {
+            *s = (os, oe + 1, ns, ne + 1);
+        } else if os > 0 && ns > 0 {
+            *s = (os - 1, oe, ns - 1, ne);
+        }
+    }
+    let mut merged: Vec<Span> = vec![];
+    for s in spans.drain(..) {
+        match merged.last_mut() {
+            Some(m) if s.0 <= m.1 && s.2 <= m.3 => {
+                m.1 = m.1.max(s.1);
+                m.3 = m.3.max(s.3);
+            }
+            _ => merged.push(s),
+        }
+    }
+    *spans = merged;
+}
+
+fn extend(cur: &mut Option<Span>, oi: usize, ol: usize, ni: usize, nl: usize) {
     match cur {
         Some(c) => {
             c.1 = c.1.max(oi + ol);
@@ -199,15 +233,14 @@ pub struct Decided<'a> {
 /// the old text; accepted take the proposal; edited take the person's text.
 pub fn apply(before: &str, hunks: &[Decided]) -> String {
     let lines = split_lines(before);
-    let trailing_newline = before.ends_with('\n') || before.is_empty();
     let mut sorted: Vec<&Decided> = hunks.iter().collect();
     sorted.sort_by_key(|h| (h.range.start, h.range.end));
-    let mut out: Vec<String> = vec![];
+    let mut out: Vec<&str> = vec![];
     let mut i = 0usize; // 0-based index into lines
     for h in sorted {
         let start = (h.range.start as usize).saturating_sub(1);
         while i < start && i < lines.len() {
-            out.push(lines[i].to_string());
+            out.push(lines[i]);
             i += 1;
         }
         let replacement = match h.decision {
@@ -218,15 +251,13 @@ pub fn apply(before: &str, hunks: &[Decided]) -> String {
         let old_len = (h.range.end + 1).saturating_sub(h.range.start) as usize;
         match replacement {
             Some(t) => {
-                if !t.is_empty() {
-                    out.extend(split_lines(t).into_iter().map(String::from));
-                }
+                out.extend(text_lines(t));
                 i += old_len;
             }
             None => {
                 for _ in 0..old_len {
                     if i < lines.len() {
-                        out.push(lines[i].to_string());
+                        out.push(lines[i]);
                     }
                     i += 1;
                 }
@@ -234,14 +265,10 @@ pub fn apply(before: &str, hunks: &[Decided]) -> String {
         }
     }
     while i < lines.len() {
-        out.push(lines[i].to_string());
+        out.push(lines[i]);
         i += 1;
     }
-    let mut s = out.join("\n");
-    if trailing_newline && !s.is_empty() {
-        s.push('\n');
-    }
-    s
+    out.join("\n")
 }
 
 /// Applies search/replace edits (OpenCode-style) to text. Each old string must match
@@ -448,6 +475,119 @@ mod tests {
                 "{file}: {b:?} -> {a:?} was classed mechanical: {r:?}"
             );
         }
+    }
+
+    fn accept_all(before: &str, after: &str) -> (Vec<RawHunk>, String) {
+        let hs = compute(before, after);
+        let d: Vec<Decided> = hs
+            .iter()
+            .map(|h| Decided {
+                range: &h.range,
+                old_text: &h.old_text,
+                new_text: &h.new_text,
+                decision: HunkDecision::Accepted,
+                user_text: None,
+            })
+            .collect();
+        let out = apply(before, &d);
+        (hs, out)
+    }
+
+    /// Whitespace-only line changes used to vanish: the final newline, and a
+    /// hunk whose new side is one blank line (its empty text read as a deletion).
+    #[test]
+    fn newlines_and_blank_lines_survive() {
+        let cases: &[(&str, &str)] = &[
+            // Adding or removing only the final newline.
+            ("a\nb", "a\nb\n"),
+            ("a\nb\n", "a\nb"),
+            ("x", "x\n"),
+            // One blank line inserted, at the start, middle and end.
+            ("a\nb\n", "\na\nb\n"),
+            ("a\nb\n", "a\n\nb\n"),
+            ("a\nb\n", "a\nb\n\n"),
+            ("a\nb", "a\nb\n\n"),
+            // A line replaced by a blank line.
+            ("a\nx\nb\n", "a\n\nb\n"),
+            ("a\nx\n", "a\n\n"),
+            // Blank lines at the end of an inserted block.
+            ("a\n", "a\nx\n\n"),
+            ("a\nc\n", "a\nx\n\nc\n"),
+            // Two blank-line hunks around one unchanged line.
+            ("a\nb\nc\n", "a\n\nb\n\nc\n"),
+            ("a\n", "\na\n\n"),
+            // Empty files.
+            ("", "\n"),
+            ("\n", ""),
+            ("", "x\ny\n"),
+            ("x\n", ""),
+        ];
+        for (before, after) in cases {
+            let (hs, out) = accept_all(before, after);
+            assert!(!hs.is_empty(), "{before:?} -> {after:?} gave no hunk");
+            assert_eq!(&out, after, "{before:?} -> {after:?}: {hs:#?}");
+            for h in &hs {
+                assert!(
+                    !(h.new_len == 1 && h.new_text.is_empty()),
+                    "{before:?} -> {after:?}: ambiguous blank hunk {h:?}"
+                );
+            }
+        }
+    }
+
+    /// Every small file made of `a`, `}` and blank lines, against every other:
+    /// accepting all hunks gives the new file back exactly.
+    #[test]
+    fn accepting_everything_roundtrips_small_files() {
+        let mut texts = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..4 {
+            let mut next = vec![];
+            for t in &layer {
+                for l in ["a", "}", ""] {
+                    next.push(format!("{t}{l}\n"));
+                }
+            }
+            texts.extend(next.iter().cloned());
+            layer = next;
+        }
+        let no_eol: Vec<String> = texts
+            .iter()
+            .filter_map(|t| t.strip_suffix('\n').map(|s| format!("{s}x")))
+            .collect();
+        texts.extend(no_eol);
+        for before in &texts {
+            for after in &texts {
+                let (hs, out) = accept_all(before, after);
+                assert_eq!(&out, after, "{before:?} -> {after:?}: {hs:#?}");
+                assert_eq!(hs.is_empty(), before == after, "{before:?} -> {after:?}");
+                for h in &hs {
+                    assert!(
+                        !(h.new_len == 1 && h.new_text.is_empty())
+                            || (h.range.start == 1
+                                && h.range.end as usize == before.split('\n').count()),
+                        "{before:?} -> {after:?}: ambiguous blank hunk {h:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejecting_keeps_the_old_newline() {
+        let before = "a\nb";
+        let hs = compute(before, "a\nB\n");
+        let d: Vec<Decided> = hs
+            .iter()
+            .map(|h| Decided {
+                range: &h.range,
+                old_text: &h.old_text,
+                new_text: &h.new_text,
+                decision: HunkDecision::Rejected,
+                user_text: None,
+            })
+            .collect();
+        assert_eq!(apply(before, &d), before);
     }
 
     #[test]

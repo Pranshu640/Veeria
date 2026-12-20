@@ -205,16 +205,53 @@ fn non_empty(s: &str, fallback: &str) -> String {
     }
 }
 
-/// Simple path patterns: a prefix ("src/auth/"), a suffix ("*.sql") or a substring.
+/// Simple path patterns: a prefix ("src/auth/"), a name anywhere ("auth/"), or a
+/// glob where `*` and `**` match any characters, `/` included, and `?` one
+/// character ("*.sql", "src/**/secrets.ts"). A pattern may also match from any
+/// folder down, so the match errs wide: these patterns only ever raise a tier.
+/// An empty pattern matches nothing.
 pub fn path_matches(file: &str, pat: &str) -> bool {
-    let pat = pat.trim();
-    if let Some(suffix) = pat.strip_prefix('*') {
-        return file.ends_with(suffix);
+    let pat = pat.trim().replace('\\', "/");
+    let pat = pat.trim_start_matches("./").trim_start_matches('/');
+    if pat.is_empty() {
+        return false;
     }
-    if let Some(prefix) = pat.strip_suffix('*') {
-        return file.starts_with(prefix);
+    let file = file.replace('\\', "/");
+    let file = file.trim_start_matches("./");
+    if !pat.contains(['*', '?']) {
+        return file.starts_with(pat) || file.contains(&format!("/{pat}"));
     }
-    file.starts_with(pat) || file.contains(&format!("/{pat}"))
+    let mut pat = pat.replace("**/", "*");
+    if pat.ends_with('/') {
+        // A folder: everything under it.
+        pat.push('*');
+    }
+    // The whole path, or the path from any folder down.
+    std::iter::once(file)
+        .chain(file.match_indices('/').map(|(i, _)| &file[i + 1..]))
+        .any(|f| glob(pat.as_bytes(), f.as_bytes()))
+}
+
+/// `*` matches any run of bytes, `?` any one byte, everything else itself.
+fn glob(p: &[u8], s: &[u8]) -> bool {
+    let (mut pi, mut si) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star = Some((pi, si));
+            pi += 1;
+        } else if let Some((sp, ss)) = star {
+            pi = sp + 1;
+            si = ss + 1;
+            star = Some((sp, ss + 1));
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == b'*')
 }
 
 #[cfg(test)]
@@ -280,6 +317,51 @@ mod tests {
             decide(Some(&ann("routine")), &facts("x"), &s).tier,
             Tier::Risky
         );
+    }
+
+    /// An empty entry in the list (a blank row in settings) used to match every
+    /// file, and globs with `**` or a folder before `*` matched none.
+    #[test]
+    fn risky_path_patterns() {
+        for p in ["", " ", "\t", "./", "/"] {
+            assert!(!path_matches("src/app.ts", p), "{p:?} matched");
+        }
+        let s = ProjectSettings {
+            risky_paths: vec!["".into(), "  ".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(Some(&ann("routine")), &facts("return a + b"), &s).tier,
+            Tier::Routine
+        );
+        let yes = [
+            ("src/auth/login.ts", "src/auth/"),
+            ("src/auth/login.ts", "./src/auth/"),
+            ("src/auth/login.ts", "/src/auth"),
+            ("packages/web/src/auth/login.ts", "src/auth/"),
+            ("db/migrate/001.sql", "*.sql"),
+            ("a.sql", "*.sql"),
+            ("a.sql", "**/*.sql"),
+            ("db/a.sql", "**/*.sql"),
+            ("src/auth/deep/x.ts", "src/auth/**"),
+            ("src/auth/deep/x.ts", "src/auth/*"),
+            ("src/billing/v2/secrets.ts", "src/**/secrets.ts"),
+            ("src/billing/plan.ts", "src/b?lling/"),
+            ("src/billing/plan.ts", "*"),
+        ];
+        for (f, p) in yes {
+            assert!(path_matches(f, p), "{p:?} should match {f}");
+        }
+        let no = [
+            ("src/app.ts", "src/auth/"),
+            ("src/app.ts", "*.sql"),
+            ("src/app.sql.ts", "*.sql"),
+            ("lib/auth/x.ts", "src/auth/**"),
+            ("src/billing/plan.ts", "src/**/secrets.ts"),
+        ];
+        for (f, p) in no {
+            assert!(!path_matches(f, p), "{p:?} should not match {f}");
+        }
     }
 
     #[test]

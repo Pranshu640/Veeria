@@ -5,7 +5,6 @@ use anyhow::{bail, Context, Result};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::process::Command;
 use veeria_protocol::{CheckResult, LspDiagnostic, Severity};
 
 /// Syntax check with tree-sitter (first-class languages only).
@@ -102,7 +101,7 @@ pub async fn names(step_id: &str, root: &Path, file: &str, text: &str) -> Option
 async fn python_undefined(text: &str) -> Option<Vec<(u32, String)>> {
     use tokio::io::AsyncWriteExt;
     let py = if cfg!(windows) { "python" } else { "python3" };
-    let mut child = Command::new(py)
+    let mut child = crate::proc::command(py)
         .args(["-I", "-c", PY_NAMES])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -133,7 +132,7 @@ async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
     if !tsc.exists() || !root.join("tsconfig.json").exists() {
         return None;
     }
-    let run = Command::new(&tsc)
+    let run = crate::proc::command(&tsc)
         .args(["--noEmit", "--pretty", "false", "-p", "tsconfig.json"])
         .current_dir(root)
         .stdin(Stdio::null())
@@ -219,7 +218,7 @@ fn check_tail(out: &str) -> String {
 }
 
 async fn git(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
-    let mut c = Command::new("git");
+    let mut c = crate::proc::command("git");
     c.args(args).current_dir(root).stdin(Stdio::null());
     for (k, v) in env {
         c.env(k, v);
@@ -258,7 +257,7 @@ const PROTECTED: &str = "Veeria-Protected: ";
 
 /// Runs git and returns raw stdout bytes and whether it exited 0.
 async fn git_raw(root: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, String)> {
-    let o = Command::new("git")
+    let o = crate::proc::command("git")
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -903,7 +902,11 @@ mod tests {
         let bad = command(
             "s",
             d.path(),
-            "echo broken >&2; exit 3",
+            if cfg!(windows) {
+                "echo broken 1>&2& exit 3"
+            } else {
+                "echo broken >&2; exit 3"
+            },
             Duration::from_secs(10),
         )
         .await;
