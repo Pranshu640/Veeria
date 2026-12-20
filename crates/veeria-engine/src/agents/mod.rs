@@ -427,6 +427,18 @@ pub fn search_path() -> &'static str {
         for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
             dirs.push(PathBuf::from(d));
         }
+        // Windows: npm, pnpm and Volta install their command shims here; the PATH an app
+        // gets does not always include them.
+        #[cfg(windows)]
+        for (var, sub) in [
+            ("APPDATA", "npm"),
+            ("LOCALAPPDATA", "pnpm"),
+            ("LOCALAPPDATA", r"Volta\bin"),
+        ] {
+            if let Some(base) = std::env::var_os(var) {
+                dirs.push(PathBuf::from(base).join(sub));
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         dirs.retain(|d| seen.insert(d.clone()));
         std::env::join_paths(dirs)
@@ -503,16 +515,22 @@ pub fn find_bin(kind: Kind) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(kind.env_var()).map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
+    find_in(std::env::split_paths(search_path()), kind.bin())
+}
+
+/// The first `bin` in `dirs`, as a shell would pick it.
+fn find_in(dirs: impl Iterator<Item = PathBuf>, bin: &str) -> Option<PathBuf> {
+    // Windows: in each folder a native build (.exe) first, then npm's .cmd shim, the order
+    // cmd.exe uses. npm's .ps1 shim needs PowerShell to run, so it is never picked.
     let names: Vec<String> = if cfg!(windows) {
-        ["cmd", "exe", "ps1"]
+        ["exe", "cmd"]
             .iter()
-            .map(|e| format!("{}.{e}", kind.bin()))
+            .map(|e| format!("{bin}.{e}"))
             .collect()
     } else {
-        vec![kind.bin().to_string()]
+        vec![bin.to_string()]
     };
-    std::env::split_paths(search_path())
-        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+    dirs.flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|p| is_executable(p))
 }
 
@@ -704,6 +722,25 @@ mod tests {
         assert!(!Kind::Api(native::Api::Gmi).is_cli());
         assert!(is_cli_session("cli_123"));
         assert!(!is_cli_session("ses_123"));
+    }
+
+    /// Windows: .exe before .cmd in a folder, folders in PATH order, never a .ps1 shim.
+    #[cfg(windows)]
+    #[test]
+    fn finds_windows_shims_in_path_order() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+        for dir in [&a, &b, &c] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(a.join("codex.ps1"), "").unwrap();
+        std::fs::write(b.join("codex.cmd"), "").unwrap();
+        std::fs::write(c.join("codex.exe"), "").unwrap();
+        let dirs = || vec![a.clone(), b.clone(), c.clone()].into_iter();
+        assert_eq!(find_in(dirs(), "codex"), Some(b.join("codex.cmd")));
+        std::fs::write(b.join("codex.exe"), "").unwrap();
+        assert_eq!(find_in(dirs(), "codex"), Some(b.join("codex.exe")));
+        assert_eq!(find_in(vec![a.clone()].into_iter(), "codex"), None);
     }
 
     /// What a bash profile adds to PATH reaches veeria, even when the profile prints text.
