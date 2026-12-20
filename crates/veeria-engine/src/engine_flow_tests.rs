@@ -1,0 +1,306 @@
+//! End-to-end engine tests with a scripted agent. The agent talks to the bridge over
+//! HTTP the way OpenCode's veeria tools do (POST /call, then GET /wait/:id), and the
+//! person's side calls the same engine methods the UI invokes. No model and no
+//! OpenCode are involved.
+
+use super::tests::engine_without_agent;
+use super::*;
+use serde_json::json;
+
+const SESSION: &str = "ses_scripted";
+
+/// The agent's side of the bridge.
+struct Agent {
+    http: reqwest::Client,
+    url: String,
+    token: String,
+}
+
+impl Agent {
+    fn new(e: &Engine) -> Agent {
+        Agent {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            url: e.0.bridge.url.clone(),
+            token: e.0.bridge.token.clone(),
+        }
+    }
+
+    /// Starts a tool call and returns its id. The answer comes from `answer`.
+    async fn call(&self, tool: &str, args: Value) -> String {
+        let r: Value = self
+            .http
+            .post(format!("{}/call", self.url))
+            .header("x-veeria-token", &self.token)
+            .json(&json!({"tool": tool, "sessionID": SESSION, "args": args}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    }
+
+    /// Waits for the answer to a call, as the tool's long poll does.
+    async fn answer(&self, id: &str) -> String {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
+            let r: Value = self
+                .http
+                .get(format!("{}/wait/{id}", self.url))
+                .header("x-veeria-token", &self.token)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if r["done"] == true {
+                return r["output"].as_str().unwrap_or("").to_string();
+            }
+        }
+        panic!("no answer to {id} within 60 s");
+    }
+}
+
+/// The next event that `pick` accepts, within 30 s.
+async fn next<T>(
+    rx: &mut broadcast::Receiver<ServerEvent>,
+    what: &str,
+    mut pick: impl FnMut(ServerEvent) -> Option<T>,
+) -> T {
+    let found = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    if let Some(t) = pick(ev) {
+                        return t;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(e) => panic!("event stream ended: {e}"),
+            }
+        }
+    })
+    .await;
+    found.unwrap_or_else(|_| panic!("no {what} event within 30 s"))
+}
+
+/// A copy of the Taskly sample, opened in a fresh engine, with one thread bound to
+/// the scripted agent's session.
+async fn taskly(d: &Path) -> (Engine, PathBuf, Thread) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/sample/taskly");
+    let root = d.join("taskly");
+    for rel in ["package.json", "src/tasks.js", "src/users.js", "src/db.js"] {
+        let to = root.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(src.join(rel), &to).unwrap();
+    }
+    let e = engine_without_agent(d).await;
+    let pid = e
+        .open_project(root.to_str().unwrap())
+        .await
+        .unwrap()
+        .project
+        .id;
+    let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+    e.0.st
+        .lk()
+        .session_thread
+        .insert(SESSION.into(), t.id.clone());
+    (e, std::fs::canonicalize(&root).unwrap(), t)
+}
+
+/// The agent plans two steps and the person approves. Returns the plan.
+async fn approved_plan(
+    e: &Engine,
+    agent: &Agent,
+    rx: &mut broadcast::Receiver<ServerEvent>,
+) -> Plan {
+    let call = agent
+        .call(
+            "veeria_plan",
+            json!({
+                "goal": "Cap list sizes and tidy user lookups",
+                "entrySymbol": "listTasks",
+                "steps": [
+                    {"file": "src/tasks.js", "intent": "Cap the list size", "plannedSymbols": ["listTasks", "clampLimit"]},
+                    {"file": "src/users.js", "intent": "Tidy user lookups"},
+                ],
+            }),
+        )
+        .await;
+    let plan = next(rx, "plan.proposed", |ev| match ev {
+        ServerEvent::PlanProposed { plan, .. } => Some(plan),
+        _ => None,
+    })
+    .await;
+    assert_eq!(plan.steps.len(), 2);
+    e.plan_approve(&plan.id).unwrap();
+    let told = agent.answer(&call).await;
+    assert!(told.contains("approved the plan"), "{told}");
+    assert!(told.contains(&plan.steps[0].id), "{told}");
+    plan
+}
+
+/// A proposal for `step`, and the hunks the person sees.
+async fn propose(
+    agent: &Agent,
+    rx: &mut broadcast::Receiver<ServerEvent>,
+    step: &Step,
+    content: &str,
+    changes: Value,
+) -> (String, Vec<Hunk>) {
+    let call = agent
+        .call(
+            "veeria_propose",
+            json!({"stepId": step.id, "file": step.file, "content": content, "changes": changes}),
+        )
+        .await;
+    let hunks = next(rx, "step.proposed", |ev| match ev {
+        ServerEvent::StepProposed { step: s, hunks, .. } if s.id == step.id => Some(hunks),
+        _ => None,
+    })
+    .await;
+    (call, hunks)
+}
+
+fn hunk<'a>(hunks: &'a [Hunk], symbol: &str) -> &'a Hunk {
+    hunks
+        .iter()
+        .find(|h| h.symbol == symbol)
+        .unwrap_or_else(|| panic!("no hunk for {symbol}: {hunks:#?}"))
+}
+
+fn tasks_after(original: &str) -> String {
+    original
+        .replace(
+            "export function listTasks(userId, limit = 20) {",
+            "function clampLimit(n) {\n  return Math.max(1, Math.min(100, n));\n}\n\n/** Newest first, at most `limit` (1 to 100). @param {string} userId */\nexport function listTasks(userId, limit = 20) {\n  limit = clampLimit(limit);",
+        )
+        .replace(
+            "  if (!clean) throw new Error('A task needs a title');",
+            "  if (!clean) throw new Error('A task needs a title');\n  if (clean.length > 200) throw new Error('A task title is at most 200 characters');",
+        )
+}
+
+#[tokio::test]
+async fn a_scripted_agent_is_reviewed_hunk_by_hunk_and_told_the_outcome() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let (s1, s2) = (plan.steps[0].clone(), plan.steps[1].clone());
+
+    // The agent cannot skip ahead to step 2.
+    let early = agent
+        .call(
+            "veeria_propose",
+            json!({"stepId": s2.id, "file": s2.file, "content": "export {};\n"}),
+        )
+        .await;
+    let told = agent.answer(&early).await;
+    assert!(told.starts_with("veeria refused this call"), "{told}");
+
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let after = tasks_after(&original);
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &after,
+        json!([
+            {"symbol": "createTask", "title": "Cap title length", "reason": "reject long titles", "tier": "risky", "tierReason": "changes validation"},
+            {"symbol": "listTasks", "title": "Clamp the limit", "reason": "no huge pages", "tier": "routine", "tierReason": "bounds a number"},
+            {"symbol": "clampLimit", "title": "Clamp helper", "reason": "shared bound", "tier": "routine", "tierReason": "pure function"},
+        ]),
+    )
+    .await;
+    let create = hunk(&hunks, "createTask").clone();
+    let list = hunk(&hunks, "listTasks").clone();
+    let clamp = hunk(&hunks, "clampLimit").clone();
+    assert_eq!(create.tier, Tier::Risky);
+    assert_eq!((list.tier, clamp.tier), (Tier::Routine, Tier::Routine));
+
+    // Nothing is written while a decision is open.
+    let err = e.step_apply(&s1.id).await.unwrap_err().to_string();
+    assert!(err.contains("still need a decision"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/tasks.js")).unwrap(),
+        original
+    );
+
+    // A risky change cannot be confirmed as a group; a routine one can.
+    assert!(e
+        .hunk_confirm_symbol(&s1.id, "createTask")
+        .unwrap()
+        .is_empty());
+    assert_eq!(e.hunk_confirm_symbol(&s1.id, "listTasks").unwrap().len(), 1);
+    // Raising a tier is the person's call, and it then needs its own decision.
+    assert_eq!(e.hunk_raise(&clamp.id).unwrap().tier, Tier::Risky);
+    assert!(e
+        .hunk_confirm_symbol(&s1.id, "clampLimit")
+        .unwrap()
+        .is_empty());
+    e.hunk_decide(&clamp.id, HunkDecision::Accepted, None, None)
+        .unwrap();
+    e.hunk_decide(
+        &create.id,
+        HunkDecision::Rejected,
+        None,
+        Some("keep long titles for now".into()),
+    )
+    .unwrap();
+
+    e.step_apply(&s1.id).await.unwrap();
+    let written = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    assert!(written.contains("limit = clampLimit(limit);"));
+    assert!(written.contains("function clampLimit(n)"));
+    assert!(!written.contains("at most 200 characters"));
+    // The agent hears what was kept and what was rejected, with the reason.
+    let report = agent.answer(&call).await;
+    assert!(report.contains("REJECTED in createTask"), "{report}");
+    assert!(report.contains("keep long titles for now"), "{report}");
+    // A repeated apply (a double click) changes nothing.
+    e.step_apply(&s1.id).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/tasks.js")).unwrap(),
+        written
+    );
+
+    // Step 2: the person edits the file while it is in review.
+    let users = std::fs::read_to_string(root.join("src/users.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s2,
+        &format!("{users}\nexport function countUsers() {{\n  return db.users.size;\n}}\n"),
+        json!([]),
+    )
+    .await;
+    for h in &hunks {
+        e.hunk_decide(&h.id, HunkDecision::Accepted, None, None)
+            .unwrap();
+    }
+    let mine = format!("{users}// mine\n");
+    std::fs::write(root.join("src/users.js"), &mine).unwrap();
+    let err = e.step_apply(&s2.id).await.unwrap_err().to_string();
+    assert!(err.contains("changed on disk"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/users.js")).unwrap(),
+        mine
+    );
+    let told = agent.answer(&call).await;
+    assert!(told.contains("call veeria_propose again"), "{told}");
+
+    // The thread's history holds the plan and the applied step.
+    let feed = e.thread_load(&t.id).unwrap();
+    let latest = feed.plan.expect("the plan is saved with the thread");
+    assert_eq!(latest.steps[0].status, StepStatus::Applied);
+    assert!(feed.items.iter().any(|i| matches!(
+        i,
+        FeedItem::Event { event: ServerEvent::StepApplied { step_id, .. }, .. } if step_id == &s1.id
+    )));
+    e.shutdown().await;
+}
