@@ -37,7 +37,8 @@ await step('a local link opens the file', async () => {
 });
 await step('the preview command toggles back to the source', async () => {
   await ev(() => { const s = window.__store.getState(); s.open('veeria://md/README.md'); });
-  await page.keyboard.press('Control+Shift+V');
+  // The command is bound to mod+shift+v: Meta on macOS, Control elsewhere.
+  await page.keyboard.press('ControlOrMeta+Shift+V');
   await page.waitForFunction(() => window.__store.getState().active === 'README.md', null, { timeout: 5000 });
 });
 await step('a binary file shows a note, not an editor', async () => {
