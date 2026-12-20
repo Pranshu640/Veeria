@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter, State};
 
 struct Session {
@@ -19,6 +19,15 @@ struct Session {
 pub struct Ptys {
     next: AtomicU32,
     sessions: Mutex<HashMap<u32, Session>>,
+}
+
+impl Ptys {
+    /// The open terminals. A panic in one terminal command must not lock every other
+    /// terminal out, so a poisoned lock is recovered.
+    #[allow(clippy::disallowed_methods)]
+    fn sessions(&self) -> MutexGuard<'_, HashMap<u32, Session>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -81,7 +90,7 @@ pub fn pty_open(
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let id = ptys.next.fetch_add(1, Ordering::Relaxed) + 1;
-    ptys.sessions.lock().unwrap().insert(
+    ptys.sessions().insert(
         id,
         Session {
             master: pair.master,
@@ -164,7 +173,7 @@ pub fn pty_open(
 
 #[tauri::command]
 pub fn pty_write(ptys: State<'_, Ptys>, id: u32, data: String) -> Result<(), String> {
-    let mut s = ptys.sessions.lock().unwrap();
+    let mut s = ptys.sessions();
     let sess = s.get_mut(&id).ok_or("terminal is closed")?;
     sess.writer
         .write_all(data.as_bytes())
@@ -174,7 +183,7 @@ pub fn pty_write(ptys: State<'_, Ptys>, id: u32, data: String) -> Result<(), Str
 
 #[tauri::command]
 pub fn pty_resize(ptys: State<'_, Ptys>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
-    let s = ptys.sessions.lock().unwrap();
+    let s = ptys.sessions();
     let sess = s.get(&id).ok_or("terminal is closed")?;
     sess.master
         .resize(PtySize {
@@ -188,7 +197,7 @@ pub fn pty_resize(ptys: State<'_, Ptys>, id: u32, cols: u16, rows: u16) -> Resul
 
 #[tauri::command]
 pub fn pty_close(ptys: State<'_, Ptys>, id: u32) -> Result<(), String> {
-    if let Some(mut sess) = ptys.sessions.lock().unwrap().remove(&id) {
+    if let Some(mut sess) = ptys.sessions().remove(&id) {
         let _ = sess.child.kill();
     }
     Ok(())
