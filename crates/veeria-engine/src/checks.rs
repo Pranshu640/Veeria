@@ -5,7 +5,6 @@ use anyhow::{bail, Context, Result};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::process::Command;
 use veeria_protocol::{CheckResult, LspDiagnostic, Severity};
 
 /// Syntax check with tree-sitter (first-class languages only).
@@ -102,7 +101,7 @@ pub async fn names(step_id: &str, root: &Path, file: &str, text: &str) -> Option
 async fn python_undefined(text: &str) -> Option<Vec<(u32, String)>> {
     use tokio::io::AsyncWriteExt;
     let py = if cfg!(windows) { "python" } else { "python3" };
-    let mut child = Command::new(py)
+    let mut child = crate::proc::command(py)
         .args(["-I", "-c", PY_NAMES])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -133,7 +132,7 @@ async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
     if !tsc.exists() || !root.join("tsconfig.json").exists() {
         return None;
     }
-    let run = Command::new(&tsc)
+    let run = crate::proc::command(&tsc)
         .args(["--noEmit", "--pretty", "false", "-p", "tsconfig.json"])
         .current_dir(root)
         .stdin(Stdio::null())
@@ -162,15 +161,8 @@ async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
 
 /// Runs the project's check command (tests or linter), with a timeout.
 pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -> CheckResult {
-    let shell = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("sh", "-c")
-    };
-    let mut c = Command::new(shell.0);
-    c.arg(shell.1)
-        .arg(cmd)
-        .current_dir(root)
+    let mut c = crate::proc::shell(cmd);
+    c.current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -182,13 +174,24 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
     let run = async {
         let child = c.spawn()?;
         let pid = child.id();
-        Ok::<_, std::io::Error>((
-            pid,
-            tokio::time::timeout(timeout, child.wait_with_output()).await,
-        ))
+        let out = child.wait_with_output();
+        tokio::pin!(out);
+        let r = tokio::select! {
+            r = &mut out => Ok(r),
+            _ = tokio::time::sleep(timeout) => {
+                // Windows finds the tree through the shell, so stop it while the shell
+                // still runs (`out` owns the child and kills it when dropped).
+                #[cfg(windows)]
+                if let Some(pid) = pid {
+                    crate::proc::kill_tree(pid).await;
+                }
+                Err(())
+            }
+        };
+        Ok::<_, std::io::Error>((pid, r))
     };
     let (passed, detail) = match run.await {
-        Ok((pid, Err(_))) => {
+        Ok((pid, Err(()))) => {
             #[cfg(unix)]
             if let Some(pid) = pid {
                 crate::commands::signal_group(pid, libc::SIGKILL);
@@ -225,7 +228,7 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
 }
 
 async fn git(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
-    let mut c = Command::new("git");
+    let mut c = crate::proc::command("git");
     c.args(args).current_dir(root).stdin(Stdio::null());
     for (k, v) in env {
         c.env(k, v);
@@ -264,7 +267,7 @@ const PROTECTED: &str = "Veeria-Protected: ";
 
 /// Runs git and returns raw stdout bytes and whether it exited 0.
 async fn git_raw(root: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, String)> {
-    let o = Command::new("git")
+    let o = crate::proc::command("git")
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())

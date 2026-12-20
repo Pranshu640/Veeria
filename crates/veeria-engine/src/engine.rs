@@ -60,6 +60,11 @@ struct Inner {
     natives: Mutex<HashMap<String, (std::time::Instant, Vec<crate::agents::native::Listed>)>>,
     /// Bumped when a provider's key changes, so a listing fetched with the old key is dropped.
     key_gen: Mutex<HashMap<String, u64>>,
+    /// Agent metrics per model and harness (metrics.rs).
+    metrics: crate::metrics::Recorder,
+    /// Steps whose proposal already went back to the agent once for failing
+    /// the checks before review.
+    retried: Mutex<HashSet<Id>>,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -256,6 +261,8 @@ impl Engine {
             probes: Default::default(),
             natives: Default::default(),
             key_gen: Default::default(),
+            metrics: Default::default(),
+            retried: Default::default(),
         }));
         engine.migrate_keys();
         let e = engine.clone();
@@ -971,6 +978,7 @@ impl Engine {
 
     fn emit(&self, ev: ServerEvent) {
         self.persist(&ev);
+        self.0.metrics.observe(&self.0.store, &ev);
         let _ = self.0.events.send(ev);
     }
 
@@ -2271,6 +2279,12 @@ impl Engine {
             prompt
         };
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+        self.0.metrics.message(
+            &self.0.store,
+            thread_id,
+            &format!("{}/{}", model.provider, model.model),
+            &crate::metrics::harness_for(cli_kind),
+        );
         self.0
             .st
             .lock()
@@ -2963,6 +2977,27 @@ impl Engine {
         }
     }
 
+    /// The Output panel line with the model's keep rate, now that this step's
+    /// hunk decisions are final. Saves the plan first so the report sees them.
+    fn log_keep_rate(&self, pid: &str, g: &Arc<Mutex<Gate>>, plan_id: &str, step_id: &str) {
+        let snap = g.lk().snapshot(plan_id);
+        if let Some((plan, props)) = snap {
+            let at = now_ms();
+            let _ = self.0.store.save_plan(pid, &plan, at);
+            for p in &props {
+                let _ = self.0.store.save_proposal(plan_id, p, at);
+            }
+        }
+        let line = self
+            .0
+            .metrics
+            .step_model(&self.0.store, step_id)
+            .and_then(|(m, h)| crate::metrics::keep_line_for(&self.0.store, &m, &h));
+        if let Some(line) = line {
+            self.log(Some(pid), LogSource::Engine, LogLevel::Info, line);
+        }
+    }
+
     async fn after_write(
         &self,
         _pid: &str,
@@ -2984,6 +3019,7 @@ impl Engine {
             step_id: step_id.into(),
             after: text.into(),
         });
+        self.log_keep_rate(_pid, g, &step.plan_id, step_id);
         let mut results = vec![];
         let syntax = checks::syntax(step_id, &step.file, text);
         let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
@@ -4426,6 +4462,14 @@ impl Engine {
             .usage_since(today.saturating_sub(days.unwrap_or(30) as u64))
     }
 
+    /// Agent metrics per model and harness version (metrics.rs).
+    pub fn metrics_report(
+        &self,
+        filter: &crate::metrics::Filter,
+    ) -> Result<crate::metrics::Report> {
+        crate::metrics::report(&self.0.store, filter)
+    }
+
     /// Recently opened projects, newest first.
     pub fn projects_recent(&self) -> Result<Vec<ProjectSummary>> {
         Ok(self
@@ -5180,10 +5224,16 @@ impl Engine {
         match out {
             Ok(Some(text)) => self.0.bridge.resolve(&call.id, text),
             Ok(None) => {} // waiting for the person
-            Err(e) => self
-                .0
-                .bridge
-                .resolve(&call.id, format!("veeria refused this call: {e}")),
+            Err(e) => {
+                if call.tool == "veeria_propose" {
+                    self.0
+                        .metrics
+                        .refused(&self.0.store, &thread_id, &format!("{e:#}"));
+                }
+                self.0
+                    .bridge
+                    .resolve(&call.id, format!("veeria refused this call: {e}"))
+            }
         }
     }
 
@@ -5237,6 +5287,37 @@ impl Engine {
             }
         }
         let step_id = proposal.step.id.clone();
+        // Verify before review: the person never sees a proposal that fails the
+        // syntax or type check on its first try; the agent gets it back, once.
+        let flagged = if proposal.step.mode == ThreadMode::Coach {
+            vec![]
+        } else {
+            self.pre_review(&pid, &proposal).await
+        };
+        if !flagged.is_empty() && self.0.retried.lk().insert(step_id.clone()) {
+            g.lk().withdraw(&step_id).map_err(gate_err)?;
+            let problems = flagged
+                .iter()
+                .map(|r| format!("{}: {}", r.name, r.detail.clone().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.log(
+                Some(&pid),
+                LogSource::Engine,
+                LogLevel::Info,
+                format!(
+                    "step {} ({}): the proposal failed {} before review; returned to the agent once",
+                    proposal.step.order,
+                    proposal.step.file,
+                    flagged.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+            );
+            self.0.metrics.retried(&self.0.store, thread_id, &step_id);
+            return Ok(Some(format!(
+                "veeria checked this proposal before showing it to the person and it fails:\n{problems}\nThe person has not seen it. Fix the problems and call veeria_propose again for stepId {step_id} (file {}). This is the only time veeria sends a proposal back; a proposal that still fails goes to the person with the failures shown.",
+                proposal.step.file
+            )));
+        }
         self.0
             .st
             .lock()
@@ -5294,6 +5375,10 @@ impl Engine {
             before: proposal.before.clone(),
             graph,
         });
+        // A retried proposal that still fails reaches the person flagged.
+        for r in flagged {
+            self.emit(ServerEvent::CheckResult { result: r });
+        }
         if pending == 0 {
             // Everything was tool-proven mechanical: apply without asking.
             self.step_apply(&step_id).await?;
@@ -5306,6 +5391,36 @@ impl Engine {
             );
         }
         Ok(None)
+    }
+
+    /// The syntax and type checks on a proposal's text, before the person sees
+    /// it. Returns the failures, named "... (before review)".
+    async fn pre_review(&self, pid: &str, p: &crate::gate::Proposal) -> Vec<CheckResult> {
+        let (sid, file) = (&p.step.id, &p.step.file);
+        let mut out = vec![];
+        match checks::syntax(sid, file, &p.after) {
+            Some(r) if !r.passed => out.push(r),
+            _ => {
+                let types = self
+                    .types_check(pid, sid, file, Some(&p.before), &p.after)
+                    .await;
+                let r = match types {
+                    Some(r) => Some(r),
+                    None => match self.gate(pid) {
+                        Ok(g) => {
+                            let root = g.lk().root.clone();
+                            checks::names(sid, &root, file, &p.after).await
+                        }
+                        Err(_) => None,
+                    },
+                };
+                out.extend(r.filter(|r| !r.passed));
+            }
+        }
+        for r in &mut out {
+            r.name = format!("{} (before review)", r.name);
+        }
+        out
     }
 
     fn tool_clarify(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
@@ -5856,6 +5971,18 @@ impl Engine {
                     .store
                     .bump_usage(&format!("{provider}/{model}"), day)
                     .unwrap_or(0);
+                let tk = &info["tokens"];
+                let n = |v: &Value| v.as_u64().unwrap_or(0);
+                let cached = n(&tk["cache"]["read"]);
+                self.0.metrics.tokens(
+                    &self.0.store,
+                    &thread_id,
+                    crate::metrics::Tokens {
+                        input: n(&tk["input"]) + cached + n(&tk["cache"]["write"]),
+                        output: n(&tk["output"]) + n(&tk["reasoning"]),
+                        cached,
+                    },
+                );
                 // The finished assistant text becomes part of veeria's transcript.
                 let draft = self.0.persist.lk().drafts.remove(&mid);
                 if let Some((t, text)) = draft.filter(|d| !d.1.trim().is_empty()) {
@@ -6040,6 +6167,11 @@ impl Engine {
                         limit_today: None,
                     },
                 });
+            }
+            AgentEvent::Usage(t) => self.0.metrics.tokens(&self.0.store, &thread_id, t),
+            AgentEvent::Note(text) => {
+                let pid = self.thread_project(&thread_id).ok();
+                self.log(pid.as_deref(), LogSource::Engine, LogLevel::Info, text);
             }
             AgentEvent::Error(msg) => self.on_agent_error(&thread_id, &msg).await,
             AgentEvent::Idle => self.turn_idle(&thread_id),
@@ -6411,7 +6543,7 @@ fn describe_steps(plan: &Plan) -> String {
         .join("\n")
 }
 
-fn tool_label(tool: &str, input: &Value) -> String {
+pub(crate) fn tool_label(tool: &str, input: &Value) -> String {
     let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
     let short = |p: String| p.rsplit('/').next().unwrap_or(&p).to_string();
     match tool {
@@ -6921,6 +7053,112 @@ mod tests {
         assert_eq!(free_name(d, "assets", rel), "img/assets 2");
         std::fs::write(d.join(".env"), "").unwrap();
         assert_eq!(free_name(d, ".env", rel), "img/.env 2");
+    }
+
+    #[tokio::test]
+    async fn a_failing_proposal_goes_back_to_the_agent_once() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("calc.py"), "def add(a, b):\n    return a + b\n").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
+        let pid = opened.project.id.clone();
+        let t = e
+            .create_thread(&pid, Some("calc".into()), ThreadMode::Review)
+            .unwrap();
+        e.0.metrics
+            .message(&e.0.store, &t.id, "test/model", "test-1");
+        let mut rx = e.subscribe();
+        let call = |tool: &str, args: Value| ToolCall {
+            id: new_id("call"),
+            tool: tool.into(),
+            session_id: "ses_test".into(),
+            args,
+        };
+        let plan_call = call(
+            "veeria_plan",
+            serde_json::json!({"goal": "subtract", "entrySymbol": "sub", "steps": [
+                {"file": "calc.py", "intent": "add sub", "why": "asked", "plannedSymbols": ["sub"]},
+                {"file": "calc.py", "intent": "add mul", "why": "asked", "plannedSymbols": ["mul"]}]}),
+        );
+        assert!(e.tool_plan(&t.id, &plan_call).await.unwrap().is_none());
+        let plan = e.gate(&pid).unwrap().lk().latest_plan(&t.id).unwrap();
+        e.plan_approve(&plan.id).unwrap();
+        let (s1, s2) = (plan.steps[0].id.clone(), plan.steps[1].id.clone());
+        let broken = |sid: &str| {
+            serde_json::json!({"stepId": sid, "file": "calc.py",
+                "content": "def add(a, b):\n    return a + b\n\n\ndef sub(a, b:\n    return a - b\n"})
+        };
+
+        // First try fails: back to the agent, the person sees nothing.
+        let back = e
+            .tool_propose(&t.id, &call("veeria_propose", broken(&s1)))
+            .await
+            .unwrap()
+            .expect("sent back");
+        assert!(back.contains("fails") && back.contains(&s1), "{back}");
+        assert!(e.gate(&pid).unwrap().lk().proposal(&s1).is_err());
+        assert!(e
+            .log_recent(Some(&pid))
+            .iter()
+            .any(|l| l.text.contains("returned to the agent once")));
+        // Second try still fails: shown, with the failure flagged.
+        assert!(e
+            .tool_propose(&t.id, &call("veeria_propose", broken(&s1)))
+            .await
+            .unwrap()
+            .is_none());
+        let mut shown = 0;
+        let mut flagged = vec![];
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                ServerEvent::StepProposed { step, .. } => {
+                    assert_eq!(step.id, s1);
+                    shown += 1;
+                }
+                ServerEvent::CheckResult { result } => flagged.push(result),
+                _ => {}
+            }
+        }
+        assert_eq!(shown, 1);
+        assert!(
+            flagged
+                .iter()
+                .any(|r| !r.passed && r.step_id == s1 && r.name.ends_with("(before review)")),
+            "{flagged:?}"
+        );
+        let r = e.metrics_report(&Default::default()).unwrap();
+        assert_eq!((r.total.retries, r.total.steps_failing), (1, 1));
+
+        // A proposal that passes goes straight to the person.
+        let hunks = e
+            .gate(&pid)
+            .unwrap()
+            .lk()
+            .proposal(&s1)
+            .unwrap()
+            .hunks
+            .clone();
+        for h in hunks {
+            e.hunk_decide(&h.id, HunkDecision::Rejected, None, None)
+                .unwrap();
+        }
+        e.step_apply(&s1).await.unwrap();
+        let good = serde_json::json!({"stepId": s2, "file": "calc.py",
+            "content": "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"});
+        assert!(e
+            .tool_propose(&t.id, &call("veeria_propose", good))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(e.gate(&pid).unwrap().lk().proposal(&s2).is_ok());
+        e.shutdown().await;
     }
 
     #[tokio::test]

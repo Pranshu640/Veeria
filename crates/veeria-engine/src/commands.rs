@@ -211,23 +211,31 @@ fn tokenize(s: &str) -> std::result::Result<Vec<Tok>, String> {
     Ok(out)
 }
 
-/// The text inside `$(...)` and backticks (outside single quotes).
+/// The text inside `$(...)`, backticks and process substitutions `<(...)` and
+/// `>(...)` (outside single quotes; process substitution outside double quotes).
 fn substitutions(s: &str) -> Vec<String> {
     let b: Vec<char> = s.chars().collect();
     let mut out = vec![];
     let mut i = 0;
     let mut single = false;
+    let mut double = false;
     while i < b.len() {
+        let opens = match b[i] {
+            '$' => !single,
+            '<' | '>' => !single && !double,
+            _ => false,
+        } && b.get(i + 1) == Some(&'(');
         match b[i] {
-            '\'' => single = !single,
-            '\\' => i += 1,
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '\\' if !single => i += 1,
             '`' if !single => {
                 if let Some(j) = (i + 1..b.len()).find(|&j| b[j] == '`') {
                     out.push(b[i + 1..j].iter().collect());
                     i = j;
                 }
             }
-            '$' if !single && b.get(i + 1) == Some(&'(') => {
+            _ if opens => {
                 let mut d = 0;
                 let start = i + 2;
                 let mut j = i + 1;
@@ -259,16 +267,38 @@ fn base(w: &str) -> String {
     w.strip_suffix(".exe").unwrap_or(w).to_ascii_lowercase()
 }
 
-/// The program a segment runs and its arguments, after env assignments and
-/// wrappers such as `env`, `nohup`, `time`, `xargs` or `npx`.
+/// The program a segment runs and its arguments, after env assignments,
+/// wrappers such as `env`, `nohup`, `time`, `xargs` or `npx`, and shell syntax
+/// that only groups commands: `(`, `{`, `!`, `if`/`then`/`do`..., a function's
+/// `name()` and a `case` pattern.
 fn program(words: &[String]) -> Option<(String, Vec<String>)> {
     let mut i = 0;
     while i < words.len() {
-        let w = &words[i];
+        let w = words[i].trim_start_matches(['(', '{']);
+        if w.is_empty() || is_keyword(w) || (w.ends_with(')') && !w.contains('(')) {
+            i += 1;
+            continue;
+        }
+        if w.contains("()") {
+            i += 1;
+            continue;
+        }
+        if w == "function" {
+            // `function name { cmd`: the name is not the command.
+            i += 2;
+            continue;
+        }
+        if w == "case" {
+            // `case x in a) cmd`: the command starts after the pattern.
+            i += 1;
+            while i < words.len() && !words[i].ends_with(')') {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
         let b = base(w);
-        if w.contains('=') && !w.starts_with('-') && !w.starts_with('=') && i == 0
-            || (i > 0 && w.contains('=') && is_wrapper(&base(&words[i - 1])))
-        {
+        if is_assignment(w) {
             i += 1;
             continue;
         }
@@ -286,6 +316,37 @@ fn program(words: &[String]) -> Option<(String, Vec<String>)> {
         return Some((b, words[i + 1..].to_vec()));
     }
     None
+}
+
+/// Shell reserved words that come before a command without being one.
+fn is_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "!" | "if"
+            | "then"
+            | "else"
+            | "elif"
+            | "fi"
+            | "do"
+            | "done"
+            | "while"
+            | "until"
+            | "esac"
+            | "}"
+            | ")"
+    )
+}
+
+/// `NAME=value`, a variable set for the command that follows.
+fn is_assignment(w: &str) -> bool {
+    match w.split_once('=') {
+        Some((name, _)) => {
+            let mut c = name.chars();
+            matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+                && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        }
+        None => false,
+    }
 }
 
 fn is_wrapper(b: &str) -> bool {
@@ -539,15 +600,7 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> Result<Finished> {
     let started = std::time::Instant::now();
-    let mut c = if cfg!(windows) {
-        let mut c = tokio::process::Command::new("cmd");
-        c.arg("/C").arg(cmd);
-        c
-    } else {
-        let mut c = tokio::process::Command::new("sh");
-        c.arg("-c").arg(cmd);
-        c
-    };
+    let mut c = crate::proc::shell(cmd);
     c.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -690,7 +743,11 @@ async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
         tokio::time::sleep(Duration::from_millis(300)).await;
         signal_group(pid, libc::SIGKILL);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        crate::proc::kill_tree(pid).await;
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = pid;
     let _ = child.kill().await;
 }
@@ -832,6 +889,47 @@ mod tests {
             "",
         ] {
             no(c);
+        }
+    }
+
+    /// Commands hidden in process substitution, behind quotes that fooled the
+    /// substitution scan, or behind shell grouping and keywords.
+    #[test]
+    fn hidden_commands_are_found() {
+        for c in [
+            "cat <(rm -rf ~)",
+            "diff <(git push) a.txt",
+            "npm test > >(rm -rf x)",
+            "tee >(git push) < a.txt",
+            "echo \"it's\" $(rm -rf x)",
+            "echo 'a\\' $(rm -rf x)",
+            "{ rm -rf x; }",
+            "( rm -rf x )",
+            "(rm -rf x)",
+            "! rm -rf x",
+            "if true; then rm -rf x; fi",
+            "while true; do git push; done",
+            "for f in a b; do rm $f; done",
+            "f() { rm -rf x; }; f",
+            "f(){ rm -rf x; }",
+            "function f { rm -rf x; }",
+            "case a in a) rm -rf x;; esac",
+            "case a in b) echo; a) git push;; esac",
+            "A=1 B=2 rm -rf x",
+            "then FOO=1 rm x",
+        ] {
+            no(c);
+        }
+        for c in [
+            "diff <(sort a.txt) <(sort b.txt)",
+            "echo \"<(not a substitution)\"",
+            "echo '$(rm -rf x)'",
+            "if npm test; then echo ok; fi",
+            "for f in src/*.ts; do wc -l $f; done",
+            "(cd app && npm test)",
+            "A=1 B=2 npm test",
+        ] {
+            ask(c);
         }
     }
 

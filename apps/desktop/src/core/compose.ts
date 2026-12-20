@@ -16,7 +16,7 @@ export interface HunkSpan {
  * The same function produces the file written to disk once the step is applied.
  */
 export function compose(before: string, hunks: Hunk[]): { text: string; spans: HunkSpan[] } {
-  const old = before === '' ? [] : before.split('\n');
+  const old = before.split('\n');
   const sorted = [...hunks].sort((a, b) => a.range.start - b.range.start);
   const out: string[] = [];
   const spans: HunkSpan[] = [];
@@ -31,7 +31,8 @@ export function compose(before: string, hunks: Hunk[]): { text: string; spans: H
       removed = [];
     } else {
       const text = h.decision === 'edited' && h.userText != null ? h.userText : h.newText;
-      shown = text.split('\n');
+      // The empty text is no lines (a deletion), as in the engine's apply.
+      shown = text === '' ? [] : text.split('\n');
       removed = oldLines;
     }
     spans.push({ hunkId: h.id, start: out.length + 1, count: shown.length, removed });

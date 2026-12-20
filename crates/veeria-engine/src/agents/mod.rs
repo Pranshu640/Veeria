@@ -16,6 +16,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod compact;
 pub mod native;
 pub mod rpc;
 
@@ -162,6 +163,10 @@ pub enum AgentEvent {
         model: String,
     },
     Error(String),
+    /// Tokens one model call used (native providers report them).
+    Usage(crate::metrics::Tokens),
+    /// A line for the Output panel about how the session runs (compaction...).
+    Note(String),
     /// The turn ended.
     Idle,
     /// The CLI process ended; the session cannot be used again.
@@ -502,13 +507,72 @@ fn is_executable(p: &Path) -> bool {
 
 /// A command for a CLI with veeria's PATH. Killed when dropped.
 pub fn command(bin: &Path) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new(bin);
+    let mut c = match npm_shim_target(bin) {
+        Some((program, script)) => {
+            let mut c = crate::proc::command(program);
+            c.args(script);
+            c
+        }
+        None => crate::proc::command(bin),
+    };
     c.env("PATH", search_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     c
+}
+
+/// What an npm (or pnpm) `.cmd` shim on Windows runs: node and the package's script, or the
+/// `.exe` it points at. Arguments to a `.cmd` file go through cmd.exe, which cannot take
+/// every argument (Rust refuses a newline in one, and Claude Code's instructions have many),
+/// so veeria starts the target itself. None when `bin` is not a shim it understands.
+fn npm_shim_target(bin: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    if !cfg!(windows) || !bin.extension()?.eq_ignore_ascii_case("cmd") {
+        return None;
+    }
+    let dir = bin.parent()?;
+    let target = dir.join(shim_target(&std::fs::read_to_string(bin).ok()?)?);
+    if !target.is_file() {
+        return None;
+    }
+    let ext = target.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "exe" => Some((target, None)),
+        "js" | "cjs" | "mjs" => {
+            let local = dir.join("node.exe");
+            let node = if local.is_file() {
+                local
+            } else {
+                PathBuf::from("node")
+            };
+            Some((node, Some(target)))
+        }
+        _ => None,
+    }
+}
+
+/// The path, relative to the shim's folder, of the last `"%dp0%\..."` (npm) or
+/// `"%~dp0\..."` (pnpm) in a `.cmd` shim, other than the node.exe it may prefer.
+fn shim_target(text: &str) -> Option<String> {
+    let mut found: Option<(usize, String)> = None;
+    for pre in ["\"%dp0%\\", "\"%~dp0\\"] {
+        let mut rest = text;
+        while let Some(i) = rest.find(pre) {
+            rest = &rest[i + pre.len()..];
+            let Some(end) = rest.find('"') else { break };
+            let p = &rest[..end];
+            let at = text.len() - rest.len();
+            if !p.is_empty()
+                && !p.eq_ignore_ascii_case("node.exe")
+                && found.as_ref().is_none_or(|(f, _)| at > *f)
+            {
+                found = Some((at, p.to_string()));
+            }
+        }
+    }
+    // The last one in the file is the command line itself.
+    found.map(|(_, p)| p.replace('\\', std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Keeps the last few KB a child wrote to stderr, for error messages.
@@ -617,6 +681,49 @@ mod tests {
         assert!(!Kind::Api(native::Api::Gmi).is_cli());
         assert!(is_cli_session("cli_123"));
         assert!(!is_cli_session("ses_123"));
+    }
+
+    #[test]
+    fn reads_npm_and_pnpm_shims() {
+        let npm = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        assert_eq!(
+            shim_target(npm),
+            Some(["node_modules", "@anthropic-ai", "claude-code", "cli.js"].join(sep))
+        );
+        let exe = "@ECHO off\r\n\"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.exe\"   %*\r\n";
+        assert!(shim_target(exe).unwrap().ends_with("codex.exe"));
+        let pnpm = "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\5\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\global\\5\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n)\r\n";
+        assert!(shim_target(pnpm).unwrap().ends_with("index.js"));
+        assert_eq!(shim_target("@echo off\r\necho hi\r\n"), None);
+    }
+
+    /// An npm shim runs its script with every argument intact, newlines included, which a
+    /// `.cmd` file cannot take.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn npm_shims_get_multi_line_arguments() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = d.path().join("node_modules").join("fake");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("cli.js"),
+            "process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+        )
+        .unwrap();
+        let shim = d.path().join("fake.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\n\"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        let out = command(&shim)
+            .args(["line one\nline two", "a \"b\" 100%"])
+            .output()
+            .await
+            .unwrap();
+        let got: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(got, ["line one\nline two", "a \"b\" 100%"]);
     }
 
     #[test]

@@ -14,6 +14,9 @@ import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
+import { mentionedFiles, useComposerMenu } from './composerMenu';
+import { expandSlash, runSlash, slashOf } from './slashCommands';
+import { rememberPrompt, usePromptHistory } from './promptHistory';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -651,9 +654,28 @@ function Composer() {
   const picker = useRef<HTMLInputElement>(null);
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
+  const cmenu = useComposerMenu(text, setText, ref);
+  const history = usePromptHistory(text, setText);
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
-    void send(text);
+    // "/new" or "/stop" typed out in full runs the command instead of sending it.
+    rememberPrompt(text);
+    history.reset();
+    const slash = !atts.length && slashOf(text);
+    if (slash) {
+      setText('');
+      runSlash(slash);
+      return;
+    }
+    // Files named with @ go along as attachments. A reply to an open card cannot carry
+    // files, so there the @path stays plain text and veeria reads the file itself.
+    const root = useStore.getState().project?.rootPath;
+    const named = mentionedFiles(text, cmenu.files);
+    if (root && named.length && !replyTo) useStore.getState().attachFiles(named.map((p) => `${root.replace(/[\\/]+$/, '')}/${p}`));
+    // A project command ("/review-route tasks") goes out as its expanded prompt.
+    const expanded = expandSlash(text);
+    if (expanded === null) { void send(text); return; }
+    void send(expanded).then((r) => { if ((r === 'sent' || r === 'asked') && useStore.getState().draft === text) setText(''); });
   };
   return (
     <div className="vx-composer">
@@ -669,6 +691,7 @@ function Composer() {
       )}
       <SendAskCard />
       <div className="vx-composer-box">
+        {cmenu.menu}
         {(atts.length > 0 || ctxLabel) && (
           <div className="vx-attach">
             {ctxLabel && (
@@ -698,8 +721,11 @@ function Composer() {
           rows={2}
           value={text}
           placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); cmenu.onCaret(); }}
+          onSelect={cmenu.onCaret}
+          aria-controls={cmenu.menu ? 'vx-cmenu' : undefined}
           onKeyDown={(e) => {
+            if (cmenu.onKeyDown(e) || history.onKeyDown(e)) return;
             // Enter that confirms an IME composition (Chinese, Japanese, Korean input) picks
             // the text; it must not send. WebKit reports that Enter with keyCode 229.
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
