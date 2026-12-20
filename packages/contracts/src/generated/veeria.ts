@@ -62,6 +62,12 @@ coachByDefault: boolean,
  */
 projectDefaults?: ProjectSettings, };
 
+/**
+ * An image pasted into the message box, as base64 (a `data:` prefix allowed).
+ * Saved under veeria's data folder; returns the path to attach.
+ */
+export type AttachPaste = { name: string, data: string, };
+
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
 /**

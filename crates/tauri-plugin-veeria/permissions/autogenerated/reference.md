@@ -78,6 +78,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-models-keys`
 - `allow-models-remove-key`
 - `allow-agents-status`
+- `allow-attach-paste`
 
 ## Permission Table
 
@@ -136,6 +137,32 @@ Enables the agents_status command without any pre-configured scope.
 <td>
 
 Denies the agents_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-attach-paste`
+
+</td>
+<td>
+
+Enables the attach_paste command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-attach-paste`
+
+</td>
+<td>
+
+Denies the attach_paste command without any pre-configured scope.
 
 </td>
 </tr>

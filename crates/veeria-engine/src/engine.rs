@@ -4570,6 +4570,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Saves an image pasted into the message box and returns the path to attach.
+    pub fn attach_paste(&self, name: &str, data: &str) -> Result<String> {
+        let dir = self.0.cfg.data_dir.join("pasted");
+        Ok(crate::pasted::save(&dir, name, data)?
+            .to_string_lossy()
+            .into_owned())
+    }
+
     /// A project's threads, most recently active first.
     pub fn threads_list(&self, project_id: &str) -> Result<Vec<ThreadSummary>> {
         let mut list = self.0.store.threads(project_id)?;

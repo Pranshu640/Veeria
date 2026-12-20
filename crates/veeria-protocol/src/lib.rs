@@ -1249,6 +1249,9 @@ pub mod calls {
             pub app: Option<AppSettings>,
             pub project: Option<ProjectSettings>,
         }
+        /// An image pasted into the message box, as base64 (a `data:` prefix allowed).
+        /// Saved under veeria's data folder; returns the path to attach.
+        pub struct AttachPaste { pub name: String, pub data: String }
     }
 }
 

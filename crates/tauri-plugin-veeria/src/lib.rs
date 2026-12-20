@@ -245,6 +245,11 @@ async fn graph_get(engine: State<'_, Engine>, scope: GraphScope, id: String) -> 
 }
 
 #[tauri::command]
+async fn attach_paste(engine: State<'_, Engine>, name: String, data: String) -> Res<String> {
+    engine.attach_paste(&name, &data).map_err(e)
+}
+
+#[tauri::command]
 async fn fs_read(engine: State<'_, Engine>, project_id: String, path: String) -> Res<String> {
     engine.fs_read(&project_id, &path).map_err(e)
 }
@@ -730,6 +735,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             graph_get,
             fs_read,
             fs_list,
+            attach_paste,
             fs_write,
             fs_create,
             fs_rename,
