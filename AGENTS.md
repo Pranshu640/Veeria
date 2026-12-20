@@ -92,29 +92,17 @@ Smoke tests need Chrome (`CHROME=/path`). Re-run only what failed while you fix 
 `shutdown_stops_running_commands_and_their_children` is known to be flaky in
 some containers; it passes in CI.
 
-## House rules (non-negotiable)
+## Workflow
 
-1. **Commit author** is always Pranshu640:
-   ```sh
-   git config user.name Pranshu640
-   git config user.email pranshubansal603@gmail.com
-   ```
-2. **No AI attribution anywhere.** No "Claude", "Kiro", "Generated with",
-   `Co-Authored-By` bot trailers or session links in commits, PR titles, PR
-   bodies or GitHub comments. Do not post GitHub comments at all unless asked.
-3. **Never squash, never rebase.** Many small commits are wanted (one per task,
-   no limit). PRs are merged with "Create a merge commit". Stay current by
-   `git fetch origin && git merge origin/main`. Never force-push. Never rewrite
-   pushed history.
-4. **One PR per ticket.** Work IDs are `VEE-NNN` (next free ID: highest in
-   `git log --all --format=%s | grep -oE 'VEE-[0-9]+'` plus one). Branch
-   `ticket/VEE-NNN-slug`, commit subjects `VEE-NNN T1: imperative summary`
-   (72 chars max), PR title `VEE-NNN: title`, body from
-   `.github/pull_request_template.md`, base `main`, assignee `Pranshu640`.
-5. **Pranshu reviews and merges.** Do not merge your own PRs unless Pranshu says so for that PR.
-6. **Planning notes and tickets stay out of git.** `docs/tickets/` is gitignored; never commit it or link ticket files from PRs.
-7. **Bugs and feedback go in GitHub issues**, not PRs, when Pranshu reports them.
-8. Never commit binaries, keys, `.env` files or build output.
+- Branch from the latest `main`, one branch and one PR per change.
+- Small, focused commits; imperative subjects of 72 characters or fewer.
+- Stay current with `git fetch origin && git merge origin/main`. Do not rebase
+  pushed branches, force-push, or rewrite history that is on GitHub.
+- PRs are merged with a merge commit (no squash), so commits stay in history.
+- Use `.github/pull_request_template.md` for the PR body and run `pnpm check`
+  before opening it.
+- Planning notes stay out of git (`docs/tickets/` is gitignored).
+- Never commit binaries, keys, `.env` files or build output.
 
 ## Conventions
 
