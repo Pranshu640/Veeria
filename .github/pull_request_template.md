@@ -1,4 +1,4 @@
-<!-- Title: VEE-NNN: short title -->
+<!-- Title: short summary of the change -->
 
 ## Summary
 
@@ -19,4 +19,4 @@ What changed and why, in two to four lines.
 
 Work this opens or unblocks.
 
-<!-- Pranshu merges with "Create a merge commit". Never squash. -->
+<!-- PRs are merged with a merge commit. Never squash. -->

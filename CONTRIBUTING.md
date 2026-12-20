@@ -1,126 +1,133 @@
-# Working on veeria
+# Contributing to veeria
 
-This file is the workflow every contributor follows, people and Claude build threads alike.
+Thanks for helping. This guide covers setup, how changes flow from a branch to
+`main`, the checks every pull request must pass, and the code style we follow.
 
-## 1. Work IDs
+## Setup
 
-Each piece of work has an ID, `VEE-NNN`, used in its branch name, its commit subjects
-and its pull request title. Planning notes for that work are kept outside this
-repository; `docs/tickets/` is gitignored so they never get committed.
-
-### Areas and owners
-
-| Area | What it covers | Owner |
-| --- | --- | --- |
-| `ui` | `apps/desktop` (React, Monaco, Tauri shell in `src-tauri`) | desktop UI thread |
-| `engine` | `crates/` (protocol, engine, Tauri plugin) and generated contracts | agent engine thread |
-| `infra` | repo, tooling, CI, packaging, release, docs, naming | coordinator |
-
-## 2. Branches
-
-One branch per piece of work, cut from the latest main:
+Full instructions, including Linux packages, are in
+[docs/dev-setup.md](docs/dev-setup.md). In short:
 
 ```sh
-git checkout main && git pull --rebase
-git checkout -b ticket/VEE-015-local-database
+git clone https://github.com/Pranshu640/Veeria.git veeria
+cd veeria
+pnpm install
+node scripts/fetch-opencode.mjs --skip-deps   # pinned OpenCode sidecar
+node scripts/fetch-typescript.mjs             # pinned TypeScript for the language server
+pnpm --filter @veeria/desktop dev             # UI in a browser, on the demo engine
+pnpm --filter @veeria/desktop tauri dev       # the desktop app
 ```
 
-Name: `ticket/VEE-NNN-slug`. Push the branch to
-the shared repo as you go (`git push -u origin ticket/VEE-015-local-database`) so
-every thread can see work in progress. Never commit feature work straight to main.
+You need Rust (stable), Node 22+, pnpm 10 and, for the desktop shell, the Tauri
+system libraries.
 
-## 3. Commits: one per task, as many as you like
+## Finding something to work on
 
-Each task is at least one commit. More is better: small commits make
-rollback, bisect and review easy, and there is no limit.
+- Bugs and feature requests live in [GitHub issues](https://github.com/Pranshu640/Veeria/issues).
+- For anything larger than a small fix, open or comment on an issue first so the
+  approach can be agreed before you write code.
+
+## Branches
+
+Cut a branch from the latest `main`. One branch per change:
+
+```sh
+git checkout main && git pull --ff-only
+git checkout -b fix/terminal-scrollback
+```
+
+Use a short prefix (`fix/`, `feat/`, `docs/`, `chore/`) and a slug.
+
+## Commits
+
+Small, focused commits are preferred over one large one. Each commit should
+build and explain itself:
 
 ```
-VEE-015 T3: write engine events to SQLite instead of events.jsonl
+Limit terminal scrollback to 10k lines
 
-Why this change, in a sentence or two. What a reviewer should look at.
-
-Co-Authored-By: ...
+Large outputs made the panel sluggish. Older lines are dropped from the
+buffer but stay in the log file.
 ```
 
-- Subject starts with the work ID and task number: `VEE-015 T3: ...`. A commit that
-  touches no single task uses just the ID: `VEE-015: fix typo in schema doc`.
 - Imperative mood, 72 characters or fewer in the subject.
-- `git log --grep 'VEE-015'` lists everything for one piece of work.
+- Reference the issue in the body or PR (`Fixes #123`), not in every subject.
+- Do not commit binaries, build output, keys or `.env` files.
 
-## 4. Pull requests on GitHub
+## Keeping your branch current
 
-The repo is https://github.com/Pranshu640/veeria (since 2026-12-10, VEE-036). Every
-piece of work ends in a real pull request.
-
-1. Push the branch as you go: `git push -u origin ticket/VEE-015-local-database`.
-2. When the tasks are done, run the checks for the areas you touched:
-   - engine: `cargo test --workspace` and `cargo clippy --workspace`
-   - ui: `pnpm typecheck` and `pnpm build`
-3. Bring the branch up to date if main moved: `git fetch && git merge origin/main`
-   (a merge, so no hashes change and nothing needs a force-push).
-4. Push the branch, then open the PR against `main`:
-   - Push: `git push origin ticket/VEE-015-local-database`, so every commit is on GitHub.
-   - Title: `VEE-015: veeria-owned local database`
-   - Body: the template in `.github/pull_request_template.md` (summary, tasks, how
-     it was tested, follow-ups).
-   - Assignee: `Pranshu640`.
-   - Keep the PR green: fix CI and answer review comments on the branch. Start the
-     next piece of work meanwhile, branching off this one if it depends on it.
-5. **Pranshu reviews and merges every PR** (decided 2026-12-10). Threads never merge
-   their own or each other's PRs. Pranshu merges with **"Create a merge commit"**;
-   never squash or rebase-merge, because the per-task commits are the history we keep.
-6. After Pranshu merges, `git checkout main && git pull --ff-only`. Leave the branch
-   in place; it is the record.
-
-`git log --first-parent main` reads like a list of merged PRs.
-
-### Commit author
-
-Every commit is authored as Pranshu640 (Pranshu, 2026-12-10), so it counts on their
-GitHub contribution graph once it is on main. Set this in every clone:
+Merge `main` into your branch rather than rebasing, so pushed commits keep their
+hashes and no force-push is needed:
 
 ```sh
-git config user.name Pranshu640
-git config user.email 178651419+Pranshu640@users.noreply.github.com
+git fetch origin && git merge origin/main
 ```
 
-All history was rewritten to this author on 2026-12-10 in a one-time force-push
-that Pranshu asked for, and once more the same day to take planning notes out of
-history, also at Pranshu's request. Those were the only exceptions: never force-push again.
+Never force-push a shared branch or rewrite history that is already on GitHub.
 
-**Clones from before a rewrite** have old hashes and cannot push to the rewritten
-branches. The safest fix is a fresh clone. To carry over unpushed work from an
-old clone without force-pushing anything on GitHub, replay only your own commits
-onto the rewritten base:
+## Pull requests
+
+1. Run the checks below and make sure they pass.
+2. Push your branch and open a PR against `main` using the template in
+   `.github/pull_request_template.md`: what changed and why, how you tested it,
+   and any follow-ups.
+3. Keep one logical change per PR. Split unrelated fixes into separate PRs.
+4. CI runs `pnpm check` on Ubuntu and macOS. Keep it green and answer review
+   comments on the branch.
+5. PRs are merged with a merge commit (no squash, no rebase-merge), so the
+   individual commits stay in history. `git log --first-parent main` reads as a
+   list of merged PRs.
+
+## Checks
 
 ```sh
-git branch backup/<branch> <branch>       # keep a copy of your local work
-OLD_BASE=$(git rev-parse origin/<base>)   # before fetching: the old tip your work sits on
-git fetch --prune origin                  # remote branches now point at rewritten history
-git rebase --empty=drop --onto origin/<base> "$OLD_BASE" <branch>
-git push origin <branch>
+pnpm check            # everything CI runs: fmt, UI build, clippy, tests, typecheck, smoke tests
+pnpm check --quick    # skips clippy, cargo test and the browser smoke tests
+pnpm check --only=ui  # only steps whose name matches
 ```
 
-`<base>` is the branch your work started from (`main`, or the branch you stacked
-on). This covers both cases: a branch that was already on GitHub (use its own
-name as `<base>`) and one that never was (use `main`). Do not `git merge
-origin/main` into an old-history branch: git refuses unrelated histories. Commits
-that already exist upstream become empty and `--empty=drop` skips them.
+Engine only:
 
-## 5. Working alongside other threads
+```sh
+VEERIA_KEYSTORE=memory cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
 
-- GitHub is the only remote. The old shared folder `/mnt/project-files/claudex` is
-  retired as of 2026-12-10: do not push to it. Point your clone at GitHub with
-  `git remote set-url origin https://github.com/Pranshu640/veeria`.
-- Only edit code your area owns. If you need a change in another area, add a task to
-  the owning thread through the coordinator.
-- Small fixes found mid-work can ride on the current branch as an extra task (`T8 (added)`).
-- Nothing goes straight to main. Never
-  force-push main or another thread's branch. Never rewrite pushed history.
+The Tauri plugin (`crates/tauri-plugin-veeria`) and the desktop shell
+(`apps/desktop/src-tauri`) are separate Cargo workspaces; run the same commands
+inside them when you change them. The browser smoke tests need Chrome
+(`CHROME=/path/to/chrome`).
 
-## 6. Rollback
+## Code style
 
-- Undo one task: `git revert <task commit>`.
-- Undo a whole pull request: `git revert -m 1 <merge commit>`.
-- Find when something broke: `git bisect` across `--first-parent` merges first, then
-  inside the branch.
+**Rust**
+- `cargo fmt` and `clippy -D warnings` must pass.
+- No new `lock().unwrap()`; recover from poisoned locks the way existing code does.
+- Wire types live in `crates/veeria-protocol`. After changing them, run
+  `cargo test -p veeria-protocol` to regenerate `packages/contracts`.
+
+**TypeScript / React**
+- Strict TypeScript; `pnpm typecheck` must pass.
+- Import engine types from `@veeria/contracts`, never redefine them.
+- Keep the demo engine (`apps/desktop/src/demo`) in step with real engine
+  events, so the browser build and smoke tests keep working.
+- A new UI flow gets a smoke script in `apps/desktop/e2e` and an entry in
+  `scripts/check.mjs`.
+- Show keyboard shortcuts through the shortcut registry (`useShortcut`), not
+  hard-coded strings.
+
+**Design and copy**
+- Neutral grey dark theme, one accent colour, 4px spacing grid, font weights 400 and 500.
+- Sentence case, short and plain. No emoji or exclamation marks in the UI.
+
+**Product rules the code must keep**
+- The agent never writes files directly. Every change goes through
+  `veeria_propose` and the Change Gate.
+- Checks may raise a hunk's risk tier, never lower it.
+- veeria owns all of its storage in `veeria.db`; model providers are used for inference only.
+
+## Undoing changes
+
+- Undo one commit: `git revert <commit>`.
+- Undo a merged PR: `git revert -m 1 <merge commit>`.
+- Find a regression: `git bisect` across `--first-parent` merges first, then inside the branch.

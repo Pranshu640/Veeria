@@ -25,11 +25,11 @@ The check command runs ESLint, strict TypeScript, Node tests, the browser build 
 ## Try the page
 
 - Drag the sun to the opposite horizon. The navigation toggle shares the same preference. Reduced motion removes the travel animation.
-- **Try the IDE** takes you to Taskly. Use the expand button to keep working in the same session at full size. On narrow screens the Files, Editor and Lumi buttons move between panes.
+- **Try the IDE** takes you to Taskly. Use the expand button to keep working in the same session at full size. On narrow screens the Files, Editor and agent buttons move between panes.
 - The desktop gallery near the bottom uses captures in `public/tour`. Select a scene or click the image to inspect it.
 - Answer the two questions, inspect the plan and approve it to try a review. The browser uses the desktop app’s existing scripted demo engine. It cannot run the native Rust core or use a real agent account.
 - Try a different risk level, follow the sign-in map, show a Coach hint, then open **Walk through Taskly**. The walkthrough follows a separate sample request that loads a task list.
-- Tap Lumi throughout the page. Fish with Lumi at the lake, switch the sky at the campfire, roll the yarn in Coach or wake the sleeping cat after the walkthrough.
+- Tap the cat throughout the page. Fish with the cat at the lake, switch the sky at the campfire, roll the yarn in Coach or wake the sleeping cat after the walkthrough.
 - Toggle the hanging lanterns and amber vein with a click or the keyboard. Scroll through the cave to reveal Veeria above the lake. Reduced motion keeps a single framed view.
 
 ## How the demo ships
