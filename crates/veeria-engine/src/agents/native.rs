@@ -717,21 +717,70 @@ pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec
 }
 
 /// The request body for one model call.
+///
+/// Prompt caching: providers cache a request's prefix, so the body is built
+/// append-only (tools, then instructions, then the history in order, nothing
+/// before it ever rewritten) and serialises the same bytes every time.
+/// Anthropic needs explicit breakpoints: on the instructions (which also
+/// covers the tools ahead of them) and on the last two user messages, so each
+/// call reads what the call before it wrote. Claude models behind OpenRouter
+/// take the same markers in the OpenAI format.
 pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Value]) -> Value {
+    let eph = json!({"type": "ephemeral"});
     match style {
         Style::OpenAi => {
-            let mut messages = vec![json!({"role": "system", "content": instructions})];
+            let claude = model.contains("claude") || model.starts_with("anthropic/");
+            let system = if claude {
+                json!([{"type": "text", "text": instructions, "cache_control": eph}])
+            } else {
+                json!(instructions)
+            };
+            let mut messages = vec![json!({"role": "system", "content": system})];
             messages.extend(history.iter().cloned());
+            if claude {
+                mark_last_users(&mut messages, 2);
+            }
             json!({"model": model, "messages": messages, "tools": tool_defs(style), "stream": true})
         }
-        Style::Anthropic => json!({
-            "model": model,
-            "max_tokens": 16000,
-            "system": instructions,
-            "messages": history,
-            "tools": tool_defs(style),
-            "stream": true,
-        }),
+        Style::Anthropic => {
+            let mut messages: Vec<Value> = history.to_vec();
+            mark_last_users(&mut messages, 2);
+            json!({
+                "model": model,
+                "max_tokens": 16000,
+                "system": [{"type": "text", "text": instructions, "cache_control": eph}],
+                "messages": messages,
+                "tools": tool_defs(style),
+                "stream": true,
+            })
+        }
+    }
+}
+
+/// Puts a cache breakpoint on the last block of the last `n` user messages
+/// (tool results count: they are user messages to Anthropic).
+fn mark_last_users(messages: &mut [Value], n: usize) {
+    let eph = json!({"type": "ephemeral"});
+    let mut left = n;
+    for m in messages.iter_mut().rev() {
+        if left == 0 {
+            break;
+        }
+        if m["role"] != "user" {
+            continue;
+        }
+        match &mut m["content"] {
+            Value::String(t) => {
+                let t = std::mem::take(t);
+                m["content"] = json!([{"type": "text", "text": t, "cache_control": eph}]);
+            }
+            Value::Array(blocks) => match blocks.last_mut() {
+                Some(b) => b["cache_control"] = eph.clone(),
+                None => continue,
+            },
+            _ => continue,
+        }
+        left -= 1;
     }
 }
 
@@ -752,11 +801,49 @@ impl Turn {
         let _ = self.events.send((self.session.clone(), ev));
     }
 
+    /// Compacts the history when it is past the budget (or, `force`d after a
+    /// context error, whenever anything can go). True when it changed.
+    fn compact(&self, budget: &super::compact::Budget, force: bool) -> bool {
+        use super::compact::{compact, history_tokens, Budget};
+        let mut h = self.history.lk();
+        let before = history_tokens(&h);
+        let b = if force {
+            Budget {
+                compact_at: 0,
+                keep_recent: budget.keep_recent.min(before / 4),
+            }
+        } else {
+            *budget
+        };
+        let Some(c) = compact(self.api.style(), &h, &b) else {
+            return false;
+        };
+        let after = history_tokens(&c);
+        *h = c;
+        drop(h);
+        self.send(AgentEvent::Note(format!(
+            "compacted the conversation for {}: about {before} to {after} tokens",
+            self.model
+        )));
+        true
+    }
+
     async fn run(&self) -> Result<()> {
         let style = self.api.style();
+        let budget = super::compact::Budget::from_env();
         for _ in 0..MAX_STEPS {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
-            let reply = self.call_model(&message_id).await?;
+            self.compact(&budget, false);
+            let reply = match self.call_model(&message_id).await {
+                // Too large for the model after all: compact harder, try once more.
+                Err(e)
+                    if super::compact::is_context_error(&e.to_string())
+                        && self.compact(&budget, true) =>
+                {
+                    self.call_model(&message_id).await?
+                }
+                r => r?,
+            };
             if !reply.usage.is_empty() {
                 self.send(AgentEvent::Usage(reply.usage));
             }
@@ -783,41 +870,7 @@ impl Turn {
                     .extend(step_messages(style, &reply, &[]));
                 return Ok(());
             }
-            let mut results = vec![];
-            for c in calls {
-                let parsed: Result<Value, _> = serde_json::from_str(if c.args.trim().is_empty() {
-                    "{}"
-                } else {
-                    &c.args
-                });
-                let args = parsed.as_ref().cloned().unwrap_or(json!({}));
-                let label = label(&c.name, &args);
-                self.send(AgentEvent::Tool {
-                    id: c.id.clone(),
-                    label: label.clone(),
-                    state: ToolState::Run,
-                });
-                let (out, ok) = match &parsed {
-                    Err(e) => (
-                        format!("error: the arguments are not valid JSON ({e})"),
-                        false,
-                    ),
-                    Ok(_) => match self.tool(&c.name, &args).await {
-                        Ok(o) => (o, true),
-                        Err(e) => (format!("error: {e}"), false),
-                    },
-                };
-                self.send(AgentEvent::Tool {
-                    id: c.id.clone(),
-                    label,
-                    state: if ok {
-                        ToolState::Done
-                    } else {
-                        ToolState::Error
-                    },
-                });
-                results.push((c, out));
-            }
+            let results = self.run_calls(calls).await;
             // A step goes into the history only once all its tools answered, so an
             // aborted turn never leaves a call without its result.
             self.history
@@ -826,6 +879,71 @@ impl Turn {
                 .extend(step_messages(style, &reply, &results));
         }
         Err(anyhow!("stopped after {MAX_STEPS} steps without finishing"))
+    }
+
+    /// Runs one reply's tool calls, results in call order. Runs of read-only
+    /// calls go in parallel; veeria's tools, which wait for the person, run one
+    /// at a time in the order the model asked.
+    async fn run_calls(&self, calls: Vec<Call>) -> Vec<(Call, String)> {
+        let mut results = Vec::with_capacity(calls.len());
+        let mut i = 0;
+        while i < calls.len() {
+            let end = (i..calls.len())
+                .find(|&k| !is_read_only(&calls[k].name))
+                .unwrap_or(calls.len());
+            if end == i {
+                let c = calls[i].clone();
+                let args = parse_args(&c);
+                let label = label(&c.name, args.as_ref().unwrap_or(&json!({})));
+                self.tool_state(&c, &label, ToolState::Run);
+                let out = match &args {
+                    Err(e) => Err(anyhow!("{e}")),
+                    Ok(a) => self.tool(&c.name, a).await,
+                };
+                results.push(self.finish_call(c, &label, out));
+                i += 1;
+                continue;
+            }
+            let batch: Vec<Call> = calls[i..end].to_vec();
+            let labels: Vec<String> = batch
+                .iter()
+                .map(|c| label(&c.name, parse_args(c).as_ref().unwrap_or(&json!({}))))
+                .collect();
+            for (c, l) in batch.iter().zip(&labels) {
+                self.tool_state(c, l, ToolState::Run);
+            }
+            let runs = batch.iter().map(|c| {
+                let (root, name, args) = (self.root.clone(), c.name.clone(), parse_args(c));
+                tokio::task::spawn_blocking(move || match args {
+                    Err(e) => Err(anyhow!("{e}")),
+                    Ok(a) => local_tool(&root, &name, &a),
+                })
+            });
+            let outs = futures_util::future::join_all(runs).await;
+            for ((c, l), out) in batch.into_iter().zip(&labels).zip(outs) {
+                let out = out.unwrap_or_else(|e| Err(anyhow!("the tool stopped: {e}")));
+                results.push(self.finish_call(c, l, out));
+            }
+            i = end;
+        }
+        results
+    }
+
+    fn tool_state(&self, c: &Call, label: &str, state: ToolState) {
+        self.send(AgentEvent::Tool {
+            id: c.id.clone(),
+            label: label.to_string(),
+            state,
+        });
+    }
+
+    fn finish_call(&self, c: Call, label: &str, out: Result<String>) -> (Call, String) {
+        let (text, state) = match out {
+            Ok(o) => (o, ToolState::Done),
+            Err(e) => (format!("error: {e}"), ToolState::Error),
+        };
+        self.tool_state(&c, label, state);
+        (c, text)
     }
 
     async fn call_model(&self, message_id: &str) -> Result<Reply> {
@@ -914,11 +1032,8 @@ impl Turn {
 
     async fn tool(&self, name: &str, args: &Value) -> Result<String> {
         match name {
-            "read" => read_file(&self.root, args),
-            "list" => list_dir(&self.root, args),
-            "grep" => grep(&self.root, args),
             n if n.starts_with("veeria_") => self.veeria_tool(n, args).await,
-            n => Err(anyhow!("unknown tool {n}")),
+            n => local_tool(&self.root, n, args),
         }
     }
 
@@ -948,6 +1063,30 @@ impl Turn {
             })
             .unwrap_or_default())
     }
+}
+
+/// The read-only file tools, safe to run side by side.
+pub fn is_read_only(name: &str) -> bool {
+    matches!(name, "read" | "list" | "grep")
+}
+
+fn local_tool(root: &Path, name: &str, args: &Value) -> Result<String> {
+    match name {
+        "read" => read_file(root, args),
+        "list" => list_dir(root, args),
+        "grep" => grep(root, args),
+        n => Err(anyhow!("unknown tool {n}")),
+    }
+}
+
+/// A call's arguments as JSON; an empty string means no arguments.
+fn parse_args(c: &Call) -> Result<Value> {
+    let raw = if c.args.trim().is_empty() {
+        "{}"
+    } else {
+        &c.args
+    };
+    serde_json::from_str(raw).map_err(|e| anyhow!("the arguments are not valid JSON ({e})"))
 }
 
 /// Whether a streamed event marks the end of the reply.
@@ -1244,7 +1383,8 @@ mod tests {
         assert_eq!(msgs[0]["content"][1]["input"]["summary"], "x");
         assert_eq!(msgs[1]["content"][0]["tool_use_id"], "tu1");
         let body = request_body(Style::Anthropic, "claude-x", "be careful", &msgs);
-        assert_eq!(body["system"], "be careful");
+        assert_eq!(body["system"][0]["text"], "be careful");
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
         assert!(body["tools"]
             .as_array()
             .unwrap()
@@ -1277,6 +1417,275 @@ mod tests {
             (r.usage.input, r.usage.output, r.usage.cached),
             (1000, 42, 900)
         );
+    }
+
+    /// Anthropic's prompt cache, simulated: a breakpoint writes the prefix up
+    /// to it; a later request reads the longest written prefix that ends at
+    /// one of its breakpoints or up to 20 blocks before one. cache_control
+    /// itself is not part of the cached bytes.
+    struct CacheSim {
+        written: std::collections::HashSet<String>,
+    }
+
+    impl CacheSim {
+        fn blocks(body: &Value) -> Vec<(String, bool)> {
+            let strip = |v: &Value| {
+                let mut v = v.clone();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("cache_control");
+                }
+                v.to_string()
+            };
+            let mut out = vec![(body["tools"].to_string(), false)];
+            for b in body["system"].as_array().unwrap() {
+                out.push((strip(b), b.get("cache_control").is_some()));
+            }
+            for m in body["messages"].as_array().unwrap() {
+                let role = m["role"].as_str().unwrap().to_string();
+                match &m["content"] {
+                    Value::Array(bs) => {
+                        for b in bs {
+                            out.push((role.clone() + &strip(b), b.get("cache_control").is_some()))
+                        }
+                    }
+                    c => out.push((role.clone() + &c.to_string(), false)),
+                }
+            }
+            out
+        }
+
+        /// (prompt tokens, cached tokens) for one request.
+        fn request(&mut self, body: &Value) -> (usize, usize) {
+            let blocks = Self::blocks(body);
+            let mut prefix = vec![];
+            let mut acc = String::new();
+            for (b, _) in &blocks {
+                acc.push_str(b);
+                acc.push('\u{1}');
+                prefix.push(acc.clone());
+            }
+            let breaks: Vec<usize> = blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, c))| *c)
+                .map(|(i, _)| i)
+                .collect();
+            let mut hit = 0;
+            for &b in &breaks {
+                for p in (b.saturating_sub(20)..=b).rev() {
+                    if self.written.contains(&prefix[p]) {
+                        hit = hit.max(prefix[p].len());
+                        break;
+                    }
+                }
+            }
+            for &b in &breaks {
+                self.written.insert(prefix[b].clone());
+            }
+            (acc.len() / 3, hit / 3)
+        }
+    }
+
+    #[test]
+    fn anthropic_cache_hits_most_of_the_prompt_after_turn_three() {
+        let mut sim = CacheSim {
+            written: Default::default(),
+        };
+        let instructions = "You are veeria's agent. ".repeat(400);
+        let mut history: Vec<Value> = vec![];
+        let (mut input, mut cached) = (0, 0);
+        for turn in 0..8 {
+            history.push(user_message(
+                Style::Anthropic,
+                &format!("turn {turn}: fix the cart"),
+                &[],
+            ));
+            for step in 0..3 {
+                let body = request_body(Style::Anthropic, "claude-x", &instructions, &history);
+                let (i, c) = sim.request(&body);
+                if turn >= 3 {
+                    input += i;
+                    cached += c;
+                }
+                let r = Reply {
+                    text: format!("step {step}"),
+                    calls: vec![Call {
+                        id: format!("c{turn}{step}"),
+                        name: "read".into(),
+                        args: "{\"path\":\"a.py\"}".into(),
+                        extra: None,
+                    }],
+                    ..Default::default()
+                };
+                let out = "def f():\n    return 1\n".repeat(100);
+                history.extend(step_messages(
+                    Style::Anthropic,
+                    &r,
+                    &[(r.calls[0].clone(), out)],
+                ));
+            }
+            history
+                .push(json!({"role": "assistant", "content": [{"type": "text", "text": "done"}]}));
+        }
+        let share = cached as f64 / input as f64;
+        assert!(share > 0.5, "cached share {share:.2}");
+        // The person's history is never changed by the markers.
+        assert!(history
+            .iter()
+            .all(|m| !m.to_string().contains("cache_control")));
+    }
+
+    #[test]
+    fn openai_requests_are_append_only() {
+        let mut history = vec![user_message(Style::OpenAi, "hi", &[])];
+        let mut last: Option<Vec<String>> = None;
+        for step in 0..5 {
+            let body = request_body(Style::OpenAi, "gpt-x", "rules", &history);
+            let msgs: Vec<String> = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m.to_string())
+                .collect();
+            if let Some(prev) = &last {
+                assert_eq!(
+                    &msgs[..prev.len()],
+                    &prev[..],
+                    "step {step} rewrote the prefix"
+                );
+            }
+            last = Some(msgs);
+            let r = Reply {
+                calls: vec![Call {
+                    id: format!("c{step}"),
+                    name: "list".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            history.extend(step_messages(
+                Style::OpenAi,
+                &r,
+                &[(r.calls[0].clone(), "a.py".into())],
+            ));
+        }
+        let a = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
+        let b = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
+        assert_eq!(a, b);
+    }
+
+    /// A fake OpenAI-style provider with a 128k window: every turn the model
+    /// reads three files at once (one large), then answers. Past 128k
+    /// estimated tokens it answers like a real provider does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_long_chat_never_overflows_a_128k_model() {
+        use axum::{routing::post, Json, Router};
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                let tokens = body.to_string().len() / 3;
+                if tokens > 128_000 {
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        Json(json!({"error": {"message": format!("This model's maximum context length is 128000 tokens, you sent {tokens}")}})),
+                    );
+                }
+                let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+                let last = msgs.last().cloned().unwrap_or_default();
+                let reply = if last["role"] == "tool" {
+                    json!({"role": "assistant", "content": "Read them."})
+                } else {
+                    let calls: Vec<Value> = ["big.txt", "a.txt", "b.txt"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| {
+                            json!({"id": format!("call_{}_{i}", msgs.len()), "type": "function",
+                                "function": {"name": "read", "arguments": json!({"path": f}).to_string()}})
+                        })
+                        .collect();
+                    json!({"role": "assistant", "content": null, "tool_calls": calls})
+                };
+                (
+                    axum::http::StatusCode::OK,
+                    Json(json!({"choices": [{"message": reply, "finish_reason": "stop"}], "usage": {"prompt_tokens": tokens, "completion_tokens": 10}})),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Groq's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_GROQ", format!("http://{addr}"));
+
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("big.txt"),
+            format!("{}\n", "x".repeat(90)).repeat(400),
+        )
+        .unwrap();
+        std::fs::write(d.path().join("a.txt"), "alpha\n").unwrap();
+        std::fs::write(d.path().join("b.txt"), "beta\n").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::Groq,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+            },
+        )
+        .unwrap();
+        let (mut notes, mut errors, mut prompt_max) = (0, vec![], 0u64);
+        for turn in 0..45 {
+            n.prompt("m", &format!("turn {turn}: read the files"), &[])
+                .await
+                .unwrap();
+            let mut order = vec![];
+            // A new prompt stops the last turn's task if it has not quite ended,
+            // which reports Idle once more before this turn's Busy.
+            let mut busy = false;
+            loop {
+                let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+                    .await
+                    .expect("an event")
+                    .unwrap();
+                match ev {
+                    AgentEvent::Busy => busy = true,
+                    AgentEvent::Idle if busy => break,
+                    AgentEvent::Error(e) => errors.push(format!("turn {turn}: {e}")),
+                    AgentEvent::Note(_) => notes += 1,
+                    AgentEvent::Usage(u) => prompt_max = prompt_max.max(u.input),
+                    AgentEvent::Tool { label, state, .. } => order.push((label, state)),
+                    _ => {}
+                }
+            }
+            // All three reads start before any finishes, results in call order.
+            let states: Vec<ToolState> = order.iter().map(|o| o.1).collect();
+            assert!(states.len() >= 3, "turn {turn}: {order:?} {errors:?}");
+            assert_eq!(&states[..3], &[ToolState::Run; 3], "turn {turn}: {order:?}");
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(notes >= 1, "never compacted");
+        assert!(prompt_max < 128_000, "{prompt_max}");
+        let h = n.history.lk();
+        assert!(super::super::compact::history_tokens(&h) < 128_000);
+        assert!(h[0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with(super::super::compact::BOUNDARY));
+        // Every tool result still follows its call.
+        for (i, m) in h.iter().enumerate() {
+            if m["role"] == "tool" {
+                let id = m["tool_call_id"].as_str().unwrap();
+                assert!(h[..i].iter().rev().any(|a| a["tool_calls"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|c| c["id"] == id))));
+            }
+        }
     }
 
     #[test]
