@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { fuzzy, visibleFiles } from '../palette/fuzzy';
 import { availableSlash, runSlash } from './slashCommands';
+import { refreshCustomCommands, useCustomCommands } from './customCommands';
 import '../styles/composer-menu.css';
 
 /** One row of the composer's pop-up list. */
@@ -63,7 +64,7 @@ function slashItems(query: string): MenuItem[] {
       label: `/${c.name}${c.args ? ` <${c.args}>` : ''}`,
       hint: c.title,
       icon: c.icon,
-      ...(c.args ? { insert: `/${c.name} ` } : { run: () => runSlash(c) }),
+      ...(c.args || c.custom ? { insert: `/${c.name} ` } : { run: () => runSlash(c) }),
     }));
 }
 
@@ -94,6 +95,7 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
   // Which commands are offered depends on these.
   const status = useStore((s) => s.thread.status);
   const mode = useStore((s) => s.thread.mode);
+  const custom = useCustomCommands((s) => s.list);
   const files = useMemo(() => visibleFiles(tree, ignored), [tree, ignored]);
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
@@ -108,10 +110,13 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
     // With nothing typed yet, the open file comes first: the usual thing to point at.
     const order = !token.query && open && files.includes(open) ? [open, ...files.filter((f) => f !== open)] : files;
     return fileItems(order, token.query);
-  }, [token?.trigger, token?.query, token?.start, files, open, status, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [token?.trigger, token?.query, token?.start, files, open, status, mode, custom]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = !!token && dismissed !== token.start && items.length > 0;
 
   useEffect(() => setSel(0), [token?.query, token?.start]);
+  // The project's prompt files are read again each time the command list opens.
+  const slashOpen = token?.trigger === '/';
+  useEffect(() => { if (slashOpen) void refreshCustomCommands(); }, [slashOpen, tree]);
   useEffect(() => {
     if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
   }, [token?.start, dismissed]);

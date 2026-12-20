@@ -15,7 +15,7 @@ import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { mentionedFiles, useComposerMenu } from './composerMenu';
-import { runSlash, slashOf } from './slashCommands';
+import { expandSlash, runSlash, slashOf } from './slashCommands';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -668,7 +668,10 @@ function Composer() {
     const root = useStore.getState().project?.rootPath;
     const named = mentionedFiles(text, cmenu.files);
     if (root && named.length && !replyTo) useStore.getState().attachFiles(named.map((p) => `${root.replace(/[\\/]+$/, '')}/${p}`));
-    void send(text);
+    // A project command ("/review-route tasks") goes out as its expanded prompt.
+    const expanded = expandSlash(text);
+    if (expanded === null) { void send(text); return; }
+    void send(expanded).then((r) => { if ((r === 'sent' || r === 'asked') && useStore.getState().draft === text) setText(''); });
   };
   return (
     <div className="vx-composer">
