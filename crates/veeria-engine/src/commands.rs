@@ -896,6 +896,47 @@ mod tests {
         }
     }
 
+    /// Commands hidden in process substitution, behind quotes that fooled the
+    /// substitution scan, or behind shell grouping and keywords.
+    #[test]
+    fn hidden_commands_are_found() {
+        for c in [
+            "cat <(rm -rf ~)",
+            "diff <(git push) a.txt",
+            "npm test > >(rm -rf x)",
+            "tee >(git push) < a.txt",
+            "echo \"it's\" $(rm -rf x)",
+            "echo 'a\\' $(rm -rf x)",
+            "{ rm -rf x; }",
+            "( rm -rf x )",
+            "(rm -rf x)",
+            "! rm -rf x",
+            "if true; then rm -rf x; fi",
+            "while true; do git push; done",
+            "for f in a b; do rm $f; done",
+            "f() { rm -rf x; }; f",
+            "f(){ rm -rf x; }",
+            "function f { rm -rf x; }",
+            "case a in a) rm -rf x;; esac",
+            "case a in b) echo; a) git push;; esac",
+            "A=1 B=2 rm -rf x",
+            "then FOO=1 rm x",
+        ] {
+            no(c);
+        }
+        for c in [
+            "diff <(sort a.txt) <(sort b.txt)",
+            "echo \"<(not a substitution)\"",
+            "echo '$(rm -rf x)'",
+            "if npm test; then echo ok; fi",
+            "for f in src/*.ts; do wc -l $f; done",
+            "(cd app && npm test)",
+            "A=1 B=2 npm test",
+        ] {
+            ask(c);
+        }
+    }
+
     #[test]
     fn redirections_to_dev_null_are_fine() {
         ask("npm test > /dev/null 2>&1");
