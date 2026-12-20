@@ -16,6 +16,7 @@ import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { mentionedFiles, useComposerMenu } from './composerMenu';
 import { runSlash, slashOf } from './slashCommands';
+import { rememberPrompt, usePromptHistory } from './promptHistory';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -654,9 +655,12 @@ function Composer() {
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const cmenu = useComposerMenu(text, setText, ref);
+  const history = usePromptHistory(text, setText);
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
     // "/new" or "/stop" typed out in full runs the command instead of sending it.
+    rememberPrompt(text);
+    history.reset();
     const slash = !atts.length && slashOf(text);
     if (slash) {
       setText('');
@@ -718,7 +722,7 @@ function Composer() {
           onSelect={cmenu.onCaret}
           aria-controls={cmenu.menu ? 'vx-cmenu' : undefined}
           onKeyDown={(e) => {
-            if (cmenu.onKeyDown(e)) return;
+            if (cmenu.onKeyDown(e) || history.onKeyDown(e)) return;
             // Enter that confirms an IME composition (Chinese, Japanese, Korean input) picks
             // the text; it must not send. WebKit reports that Enter with keyCode 229.
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
