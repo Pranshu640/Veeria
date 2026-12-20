@@ -6411,7 +6411,7 @@ fn describe_steps(plan: &Plan) -> String {
         .join("\n")
 }
 
-fn tool_label(tool: &str, input: &Value) -> String {
+pub(crate) fn tool_label(tool: &str, input: &Value) -> String {
     let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
     let short = |p: String| p.rsplit('/').next().unwrap_or(&p).to_string();
     match tool {
