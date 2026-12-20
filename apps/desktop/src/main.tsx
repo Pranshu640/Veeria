@@ -20,6 +20,7 @@ import { wireOnboardingDefaults } from './onboarding/sample';
 import { wireDemoOwnership } from './demo/ownership';
 import { wireLearn } from './learn/data';
 import { wireSettings } from './state/settingsSync';
+import { wireNotifications } from './shell/notify';
 import { loadRecentLog } from './core/bridge';
 import { wireCrashReporting } from './feedback/report';
 import { ErrorBoundary } from './feedback/FeedbackDialog';
@@ -37,6 +38,7 @@ wireEditorContext();
 wireOnboardingDefaults();
 wireDemoOwnership();
 wireLearn();
+wireNotifications();
 void wireSettings();
 void loadRecentLog();
 
