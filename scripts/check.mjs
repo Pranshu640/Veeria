@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const desktop = join(root, 'apps/desktop');
 const tauri = join(desktop, 'src-tauri');
+const plugin = join(root, 'crates/tauri-plugin-veeria');
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',');
@@ -20,11 +21,16 @@ const chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 const steps = [
   { name: 'fmt engine', cmd: 'cargo fmt --all --check', cwd: root },
   { name: 'fmt desktop shell', cmd: 'cargo fmt --check', cwd: tauri },
+  { name: 'fmt plugin', cmd: 'cargo fmt --check', cwd: plugin },
   // The desktop shell embeds the built UI at compile time, so build it before clippy.
   { name: 'build ui', cmd: 'pnpm -s build', cwd: root },
   { name: 'clippy engine', cmd: 'cargo clippy --workspace --all-targets -- -D warnings', cwd: root, slow: true },
   { name: 'clippy desktop shell', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: tauri, slow: true },
+  // The plugin is its own workspace, so the shell's clippy and tests do not cover it.
+  { name: 'clippy plugin', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: plugin, slow: true },
   { name: 'test engine', cmd: 'VEERIA_KEYSTORE=memory cargo test --workspace', cwd: root, slow: true },
+  { name: 'test desktop shell', cmd: 'cargo test', cwd: tauri, slow: true },
+  { name: 'test plugin', cmd: 'VEERIA_KEYSTORE=memory cargo test', cwd: plugin, slow: true },
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
   // The onboarding sample must work on a machine with only Node (VEE-081).
   { name: 'test sample', cmd: 'node --test', cwd: join(desktop, 'sample/taskly') },
