@@ -1034,6 +1034,158 @@ mod tests {
         assert_eq!(s.walkthroughs("proj_1").unwrap().len(), 1);
     }
 
+    /// A veeria.db as an older veeria left it: migrations 1 to `version` applied.
+    fn db_at_version(path: &Path, version: usize) -> Connection {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
+        )
+        .unwrap();
+        for (i, sql) in MIGRATIONS[..version].iter().enumerate() {
+            db.execute_batch(sql).unwrap();
+            db.execute(
+                "INSERT INTO schema_migrations VALUES (?1, 0)",
+                params![i as i64 + 1],
+            )
+            .unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn every_past_schema_upgrades_with_its_data() {
+        let plan = Plan {
+            id: "plan_1".into(),
+            thread_id: "thr_1".into(),
+            goal: "g".into(),
+            entry_symbol: "f".into(),
+            steps: vec![],
+            status: PlanStatus::Done,
+        };
+        let ev = ServerEvent::AgentError {
+            thread_id: "thr_1".into(),
+            message: "old event".into(),
+        };
+        for version in 1..MIGRATIONS.len() {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join("veeria.db");
+            {
+                let db = db_at_version(&path, version);
+                // Rows written with the columns that existed at that version.
+                db.execute_batch(&format!(
+                    "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES ('proj_1', '/x/shop', 'shop', 'null', 10);
+                     INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES ('proj_2', '/x/old', 'old', 'null', 5);
+                     INSERT INTO threads VALUES ('thr_1', 'proj_1', 'Fix the cart', 'review', 'idle', 1, 2);
+                     INSERT INTO messages VALUES ('m1', 'thr_1', 'user', 'hello', NULL, 3);
+                     INSERT INTO plans VALUES ('plan_1', 'thr_1', 'proj_1', '{plan}', 4);
+                     INSERT INTO checkpoints VALUES ('step_1', 'proj_1', 'refs/before', 'refs/after', 5);
+                     INSERT INTO events(thread_id, at, type, body) VALUES ('thr_1', 6, 'agent.error', '{ev}');
+                     INSERT INTO usage VALUES ('opencode/big-pickle', 20000, 7);",
+                    plan = j(&plan).replace('\'', "''"),
+                    ev = j(&ev).replace('\'', "''"),
+                ))
+                .unwrap();
+                if version >= 3 {
+                    db.execute(
+                        "INSERT INTO rewinds(id, project_id, step_id, snapshot_ref, files, plan, at) VALUES ('rw_1', 'proj_1', 'step_1', 'refs/snap', ?1, ?2, 8)",
+                        params![j(&vec!["a.py".to_string()]), j(&plan)],
+                    )
+                    .unwrap();
+                }
+                if version >= 4 {
+                    db.execute("UPDATE projects SET hidden = 1 WHERE id = 'proj_2'", [])
+                        .unwrap();
+                }
+            }
+
+            let s =
+                Store::open(&path).unwrap_or_else(|e| panic!("opening a v{version} file: {e:#}"));
+            assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION, "v{version}");
+            let recent: Vec<_> = s
+                .recent_projects(10)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            if version >= 4 {
+                assert_eq!(
+                    recent,
+                    vec!["proj_1"],
+                    "v{version}: a hidden project stays hidden"
+                );
+            } else {
+                assert_eq!(recent, vec!["proj_1", "proj_2"], "v{version}");
+            }
+            assert_eq!(
+                s.project_root("proj_1").unwrap().as_deref(),
+                Some("/x/shop")
+            );
+            let threads = s.threads("proj_1").unwrap();
+            assert_eq!(threads.len(), 1, "v{version}");
+            assert_eq!(threads[0].thread.title, "Fix the cart");
+            assert_eq!(s.messages("thr_1").unwrap().len(), 1, "v{version}");
+            assert_eq!(s.events("thr_1").unwrap().len(), 1, "v{version}");
+            assert_eq!(s.plans("proj_1").unwrap().len(), 1, "v{version}");
+            assert_eq!(
+                s.checkpoint("step_1").unwrap(),
+                Some(("refs/before".into(), "refs/after".into()))
+            );
+            assert_eq!(s.usage_since(0).unwrap().len(), 1, "v{version}");
+            let rw = s.open_rewind("step_1").unwrap();
+            if version >= 3 {
+                let rw = rw.expect("the rewind survives the upgrade");
+                assert_eq!(rw.files, vec!["a.py".to_string()]);
+                assert_eq!(
+                    rw.after_ref, None,
+                    "v{version}: no after snapshot before v5"
+                );
+            } else {
+                assert!(rw.is_none());
+            }
+            // The upgraded file takes new writes from every later migration.
+            assert!(s.hide_project("proj_1").unwrap());
+            s.set_rewind_after("rw_1", "refs/after2").unwrap();
+            drop(s);
+            // And opening it again changes nothing.
+            let s = Store::open(&path).unwrap();
+            assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+            assert!(s
+                .recent_projects(10)
+                .unwrap()
+                .iter()
+                .all(|p| p.id != "proj_1"));
+        }
+    }
+
+    #[test]
+    fn a_failing_migration_leaves_the_file_at_its_old_version() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("veeria.db");
+        let last = MIGRATIONS.len();
+        {
+            let db = db_at_version(&path, last - 1);
+            db.execute_batch(
+                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES ('proj_1', '/x/shop', 'shop', 'null', 10);",
+            )
+            .unwrap();
+            // Something the last migration does not expect (here: what it adds already exists).
+            let sql = MIGRATIONS[last - 1];
+            db.execute_batch(sql).unwrap();
+        }
+        assert!(Store::open(&path).is_err());
+        let db = Connection::open(&path).unwrap();
+        let v: i64 = db
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, last as i64 - 1, "the failed step is not recorded");
+        let n: i64 = db
+            .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the data is untouched");
+    }
+
     #[test]
     fn migrations_run_once_and_refuse_newer_files() {
         let d = tempfile::tempdir().unwrap();
