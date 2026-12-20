@@ -7354,6 +7354,7 @@ mod tests {
         e.shutdown().await;
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn project_opens_before_the_agent_has_started() {
         use std::os::unix::fs::PermissionsExt;
