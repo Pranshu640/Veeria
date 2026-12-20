@@ -806,8 +806,7 @@ impl Engine {
     pub fn log_recent(&self, project_id: Option<&str>) -> Vec<LogLine> {
         self.0
             .logs
-            .lock()
-            .unwrap()
+            .lk()
             .iter()
             .filter(|l| {
                 project_id.is_none()
@@ -918,8 +917,7 @@ impl Engine {
             let running = self
                 .0
                 .st
-                .lock()
-                .unwrap()
+                .lk()
                 .commands
                 .values()
                 .any(|c| c.run.status == CommandStatus::Running);
@@ -1089,14 +1087,7 @@ impl Engine {
     }
 
     fn save_plan(&self, thread_id: &str, plan_id: &str) {
-        let pid = self
-            .0
-            .persist
-            .lock()
-            .unwrap()
-            .thread_project
-            .get(thread_id)
-            .cloned();
+        let pid = self.0.persist.lk().thread_project.get(thread_id).cloned();
         let pid = match pid {
             Some(p) => p,
             None => match self.0.store.thread(thread_id) {
@@ -1450,8 +1441,7 @@ impl Engine {
             &self
                 .0
                 .st
-                .lock()
-                .unwrap()
+                .lk()
                 .projects
                 .get(project_id)
                 .ok_or_else(|| anyhow!("project {project_id} is not open"))?
@@ -1789,8 +1779,7 @@ impl Engine {
     fn gate(&self, project_id: &str) -> Result<Arc<Mutex<Gate>>> {
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .projects
             .get(project_id)
             .map(|p| p.gate.clone())
@@ -1800,8 +1789,7 @@ impl Engine {
     fn client(&self, project_id: &str) -> Result<Client> {
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .projects
             .get(project_id)
             .ok_or_else(|| anyhow!("project {project_id} is not open"))?
@@ -1815,8 +1803,7 @@ impl Engine {
         if let Some(p) = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .map(|t| t.thread.project_id.clone())
@@ -1836,14 +1823,12 @@ impl Engine {
         let pid = thread.project_id.clone();
         self.0
             .persist
-            .lock()
-            .unwrap()
+            .lk()
             .thread_project
             .insert(thread.id.clone(), pid.clone());
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .entry(thread_id.into())
             .or_insert(ThreadRt {
@@ -1898,12 +1883,7 @@ impl Engine {
         } else {
             model.to_string()
         };
-        self.0
-            .st
-            .lock()
-            .unwrap()
-            .limited
-            .insert(key, now_ms() + 3_600_000);
+        self.0.st.lk().limited.insert(key, now_ms() + 3_600_000);
     }
 
     fn model_chain(&self, project_id: &str) -> Vec<String> {
@@ -2036,8 +2016,7 @@ impl Engine {
             let st = self.0.st.lk();
             let gate = st.projects.get(&pid).map(|p| p.gate.clone());
             let plan = gate.and_then(|g| {
-                g.lock()
-                    .unwrap()
+                g.lk()
                     .thread_plan(thread_id)
                     .filter(|p| p.status == PlanStatus::Draft)
                     .map(|p| p.id.clone())
@@ -2159,8 +2138,7 @@ impl Engine {
             let existing = self
                 .0
                 .st
-                .lock()
-                .unwrap()
+                .lk()
                 .threads
                 .get(thread_id)
                 .and_then(|t| t.session.clone());
@@ -2201,8 +2179,7 @@ impl Engine {
                     let title = self
                         .0
                         .st
-                        .lock()
-                        .unwrap()
+                        .lk()
                         .threads
                         .get(thread_id)
                         .map(|t| t.thread.title.clone())
@@ -2273,8 +2250,7 @@ impl Engine {
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .last_activity
             .insert(thread_id.into(), now_ms());
         match &client {
@@ -2287,8 +2263,7 @@ impl Engine {
                 let cli = self
                     .0
                     .st
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .threads
                     .get(thread_id)
                     .and_then(|t| t.cli.clone())
@@ -2308,8 +2283,7 @@ impl Engine {
         let (session, cli) = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .map(|t| (t.session.clone(), t.cli.clone()))
@@ -2328,8 +2302,7 @@ impl Engine {
     fn thread_on_cli(&self, thread_id: &str) -> Option<crate::agents::Kind> {
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .and_then(|t| t.cli.as_ref().map(|c| c.kind()))
@@ -2429,14 +2402,7 @@ impl Engine {
     fn spawn_watchdog(&self, thread_id: &str) {
         const STALL_MS: u64 = 90_000;
         const CLI_STALL_MS: u64 = 300_000;
-        if !self
-            .0
-            .st
-            .lock()
-            .unwrap()
-            .watchdogs
-            .insert(thread_id.to_string())
-        {
+        if !self.0.st.lk().watchdogs.insert(thread_id.to_string()) {
             return;
         }
         let e = self.clone();
@@ -2444,8 +2410,7 @@ impl Engine {
         let iso = self.thread_project(thread_id).ok().and_then(|p| {
             self.0
                 .st
-                .lock()
-                .unwrap()
+                .lk()
                 .projects
                 .get(&p)
                 .and_then(|p| p.agent.as_ref().map(|a| a._iso.clone()))
@@ -2457,8 +2422,7 @@ impl Engine {
                 // A provider error OpenCode only logged (it keeps retrying quietly).
                 let session =
                     e.0.st
-                        .lock()
-                        .unwrap()
+                        .lk()
                         .threads
                         .get(&tid)
                         .and_then(|t| t.session.clone());
@@ -2469,11 +2433,7 @@ impl Engine {
                         if let Ok(c) = e.thread_project(&tid).and_then(|p| e.client(&p)) {
                             let _ = c.abort(s).await;
                         }
-                        e.0.st
-                            .lock()
-                            .unwrap()
-                            .last_activity
-                            .insert(tid.clone(), now_ms());
+                        e.0.st.lk().last_activity.insert(tid.clone(), now_ms());
                         e.on_agent_error(&tid, &msg).await;
                         continue;
                     }
@@ -2504,11 +2464,7 @@ impl Engine {
                     continue;
                 }
                 let _ = e.abort_turn(&tid).await;
-                e.0.st
-                    .lock()
-                    .unwrap()
-                    .last_activity
-                    .insert(tid.clone(), now_ms());
+                e.0.st.lk().last_activity.insert(tid.clone(), now_ms());
                 let msg = if stall == STALL_MS {
                     "model unavailable: no response for 90 s"
                 } else {
@@ -2524,8 +2480,7 @@ impl Engine {
         let session = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .and_then(|t| t.session.clone());
@@ -2558,18 +2513,13 @@ impl Engine {
         match w {
             Wait::Clarify(t) => Some(t.clone()),
             Wait::Command(r) => st.commands.get(r).map(|c| c.run.thread_id.clone()),
-            Wait::Plan(p) => st.projects.values().find_map(|pr| {
-                pr.gate
-                    .lock()
-                    .unwrap()
-                    .plan(p)
-                    .ok()
-                    .map(|p| p.thread_id.clone())
-            }),
+            Wait::Plan(p) => st
+                .projects
+                .values()
+                .find_map(|pr| pr.gate.lk().plan(p).ok().map(|p| p.thread_id.clone())),
             Wait::Step(s) => st.projects.values().find_map(|pr| {
                 pr.gate
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .plan_of_step(s)
                     .ok()
                     .map(|p| p.thread_id.clone())
@@ -2593,8 +2543,7 @@ impl Engine {
         let qs = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .clarify_ids
             .remove(thread_id)
             .unwrap_or_default();
@@ -2622,11 +2571,7 @@ impl Engine {
         comment: Option<String>,
     ) -> Result<Plan> {
         let (_, g) = self.gate_for_plan(plan_id)?;
-        let plan = g
-            .lock()
-            .unwrap()
-            .update_plan(plan_id, steps)
-            .map_err(gate_err)?;
+        let plan = g.lk().update_plan(plan_id, steps).map_err(gate_err)?;
         let graph = g.lk().plan_graph(&plan);
         self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
         self.emit(ServerEvent::PlanProposed {
@@ -2677,8 +2622,7 @@ impl Engine {
     ) -> Result<Hunk> {
         let (_, g) = self.gate_for_hunk(hunk_id)?;
         let h = g
-            .lock()
-            .unwrap()
+            .lk()
             .decide(hunk_id, decision, user_text, reason)
             .map_err(gate_err)?;
         self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
@@ -2693,8 +2637,7 @@ impl Engine {
     ) -> Result<Vec<Hunk>> {
         let (_, g) = self.gate_for_hunk(hunk_id)?;
         let hs = g
-            .lock()
-            .unwrap()
+            .lk()
             .reject_with_dependents(hunk_id, reason)
             .map_err(gate_err)?;
         for h in &hs {
@@ -2705,11 +2648,7 @@ impl Engine {
 
     pub fn hunk_confirm_symbol(&self, step_id: &str, symbol: &str) -> Result<Vec<Hunk>> {
         let (_, g) = self.gate_for_step(step_id)?;
-        let hs = g
-            .lock()
-            .unwrap()
-            .confirm_symbol(step_id, symbol)
-            .map_err(gate_err)?;
+        let hs = g.lk().confirm_symbol(step_id, symbol).map_err(gate_err)?;
         for h in &hs {
             self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
         }
@@ -2727,11 +2666,7 @@ impl Engine {
 
     pub fn hunk_viewed(&self, hunk_id: &str) -> Result<Hunk> {
         let (_, g) = self.gate_for_hunk(hunk_id)?;
-        let h = g
-            .lock()
-            .unwrap()
-            .mark_viewed(hunk_id, now_ms())
-            .map_err(gate_err)?;
+        let h = g.lk().mark_viewed(hunk_id, now_ms()).map_err(gate_err)?;
         Ok(h)
     }
 
@@ -2765,17 +2700,8 @@ impl Engine {
 
     pub fn step_set_mode(&self, step_id: &str, mode: ThreadMode) -> Result<Step> {
         let (_, g) = self.gate_for_step(step_id)?;
-        let s = g
-            .lock()
-            .unwrap()
-            .set_step_mode(step_id, mode)
-            .map_err(gate_err)?;
-        let plan = g
-            .lock()
-            .unwrap()
-            .plan_of_step(step_id)
-            .map_err(gate_err)?
-            .clone();
+        let s = g.lk().set_step_mode(step_id, mode).map_err(gate_err)?;
+        let plan = g.lk().plan_of_step(step_id).map_err(gate_err)?.clone();
         self.emit(ServerEvent::PlanUpdated { plan });
         Ok(s)
     }
@@ -2817,8 +2743,7 @@ impl Engine {
             Err(GateError::Refused(m)) if m.contains("changed on disk") => {
                 // Stale: tell the agent to re-propose against the new file.
                 let hunks = g
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .proposal(step_id)
                     .map(|p| p.hunks.clone())
                     .unwrap_or_default();
@@ -2872,11 +2797,7 @@ impl Engine {
             LogLevel::Warn,
             message.clone(),
         );
-        let thread = g
-            .lock()
-            .unwrap()
-            .plan_of_step(step_id)
-            .map(|p| p.thread_id.clone());
+        let thread = g.lk().plan_of_step(step_id).map(|p| p.thread_id.clone());
         if let Ok(thread_id) = thread {
             self.emit(ServerEvent::AgentError { thread_id, message });
         }
@@ -3103,11 +3024,7 @@ impl Engine {
             let finish = self.0.st.lk().coach_finish.remove(step_id);
             let fix = match finish.and_then(|id| g.lk().step(&id).ok()) {
                 Some(f) => f,
-                None => g
-                    .lock()
-                    .unwrap()
-                    .add_fix_step(step_id, &problem)
-                    .map_err(gate_err)?,
+                None => g.lk().add_fix_step(step_id, &problem).map_err(gate_err)?,
             };
             report.push_str(&format!(
                 "\n\nA CHECK FAILED:\n{problem}\nExplain the failure to the person in two sentences, then call veeria_propose for the fix step (stepId {}, file {}).",
@@ -3123,12 +3040,7 @@ impl Engine {
                     .join(", ")
             ));
         }
-        let plan = g
-            .lock()
-            .unwrap()
-            .plan_of_step(step_id)
-            .map_err(gate_err)?
-            .clone();
+        let plan = g.lk().plan_of_step(step_id).map_err(gate_err)?.clone();
         self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
         if failed.is_empty() {
             let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
@@ -3264,8 +3176,7 @@ impl Engine {
             .collect();
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .coach_cases
             .insert(step_id.into(), cases.clone());
         self.emit(ServerEvent::CoachCases {
@@ -3277,12 +3188,7 @@ impl Engine {
     /// Quick checks while the person types: syntax and the required functions. No model call.
     pub fn coach_check(&self, step_id: &str, text: &str) -> Result<CoachLive> {
         let (_, g) = self.gate_for_step(step_id)?;
-        let p = g
-            .lock()
-            .unwrap()
-            .proposal(step_id)
-            .map_err(gate_err)?
-            .clone();
+        let p = g.lk().proposal(step_id).map_err(gate_err)?.clone();
         let required = Self::coach_required(&p);
         let mut notes = vec![];
         let fs = graph::parse(&p.step.file, text);
@@ -3319,20 +3225,14 @@ impl Engine {
         if let Some(t) = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .coach_ladder
             .get(&(hint_id.to_string(), level))
         {
             return Ok(t.clone());
         }
         let (pid, g) = self.gate_for_step(step_id)?;
-        let p = g
-            .lock()
-            .unwrap()
-            .proposal(step_id)
-            .map_err(gate_err)?
-            .clone();
+        let p = g.lk().proposal(step_id).map_err(gate_err)?.clone();
         let ask = match level {
             1 => "a one-sentence nudge: what to think about first. No code, no names from the answer.",
             2 => "the idea behind it in two or three sentences: which approach or API fits and why. No code.",
@@ -3351,8 +3251,7 @@ impl Engine {
         }
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .coach_ladder
             .insert((hint_id.into(), level), t.clone());
         Ok(t)
@@ -3381,12 +3280,7 @@ impl Engine {
             .collect();
         let text = cleaned.as_str();
         let (pid, g) = self.gate_for_step(step_id)?;
-        let p = g
-            .lock()
-            .unwrap()
-            .proposal(step_id)
-            .map_err(gate_err)?
-            .clone();
+        let p = g.lk().proposal(step_id).map_err(gate_err)?.clone();
         let step = p.step.clone();
         let required = Self::coach_required(&p);
         let attempt = {
@@ -3398,8 +3292,7 @@ impl Engine {
         let mut cases_now = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .coach_cases
             .get(step_id)
             .cloned()
@@ -3407,8 +3300,7 @@ impl Engine {
         if cases_now.is_empty() {
             // After a restart: the cases the card shows come from the thread's saved events.
             let thread = g
-                .lock()
-                .unwrap()
+                .lk()
                 .plan_of_step(step_id)
                 .ok()
                 .map(|p| p.thread_id.clone());
@@ -3424,8 +3316,7 @@ impl Engine {
             if !cases_now.is_empty() {
                 self.0
                     .st
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .coach_cases
                     .insert(step_id.into(), cases_now.clone());
             }
@@ -3654,8 +3545,7 @@ impl Engine {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let fix = g
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .add_follow_step(
                         step_id,
                         format!("Finish step {}: {}", step.order, step.intent),
@@ -3665,8 +3555,7 @@ impl Engine {
                     .map_err(gate_err)?;
                 self.0
                     .st
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .coach_finish
                     .insert(step_id.into(), fix.id.clone());
                 note.push_str(&format!(
@@ -3684,8 +3573,7 @@ impl Engine {
     pub fn coach_handoff(&self, step_id: &str) -> Result<()> {
         let (_, g) = self.gate_for_step(step_id)?;
         let step = g
-            .lock()
-            .unwrap()
+            .lk()
             .set_step_mode(step_id, ThreadMode::Review)
             .map_err(gate_err)?;
         let (hunks, before) = {
@@ -4126,14 +4014,7 @@ impl Engine {
                 " Their replaced edits are saved under refs/veeria/checkpoints/{b}."
             ));
         }
-        if let Some(t) = self
-            .0
-            .st
-            .lock()
-            .unwrap()
-            .threads
-            .get_mut(&rw.plan.thread_id)
-        {
+        if let Some(t) = self.0.st.lk().threads.get_mut(&rw.plan.thread_id) {
             t.note = Some(note);
         }
         Ok(files)
@@ -4514,8 +4395,7 @@ impl Engine {
         let status = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .map(|t| t.thread.status);
@@ -4538,12 +4418,7 @@ impl Engine {
                 }
             }
         }
-        self.0
-            .persist
-            .lock()
-            .unwrap()
-            .deleted
-            .insert(thread_id.to_string());
+        self.0.persist.lk().deleted.insert(thread_id.to_string());
         self.stop_thread_commands(thread_id);
         {
             let mut st = self.0.st.lk();
@@ -4557,12 +4432,7 @@ impl Engine {
         if !self.0.store.delete_thread(thread_id)? {
             bail!("unknown thread {thread_id}");
         }
-        self.0
-            .persist
-            .lock()
-            .unwrap()
-            .thread_project
-            .remove(thread_id);
+        self.0.persist.lk().thread_project.remove(thread_id);
         self.emit(ServerEvent::ThreadDeleted {
             thread_id: thread_id.to_string(),
             project_id: pid,
@@ -4680,8 +4550,7 @@ impl Engine {
         let session = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .and_then(|t| t.session.clone())
@@ -4822,15 +4691,7 @@ impl Engine {
                 }
             }
         }
-        let gen_of = |a: Api| {
-            self.0
-                .key_gen
-                .lock()
-                .unwrap()
-                .get(a.id())
-                .copied()
-                .unwrap_or(0)
-        };
+        let gen_of = |a: Api| self.0.key_gen.lk().get(a.id()).copied().unwrap_or(0);
         let gens: HashMap<&'static str, u64> =
             ask.iter().map(|(a, _)| (a.id(), gen_of(*a))).collect();
         let got = futures_util::future::join_all(
@@ -4847,8 +4708,7 @@ impl Engine {
                 Ok(l) => {
                     self.0
                         .natives
-                        .lock()
-                        .unwrap()
+                        .lk()
                         .insert(a.id().into(), (std::time::Instant::now(), l.clone()));
                     out.push((a, l));
                 }
@@ -4867,13 +4727,7 @@ impl Engine {
     /// Forgets a provider's model list after its key changed. Sessions pick up
     /// the new key on their next turn (see `uses_key`).
     fn native_key_changed(&self, provider: &str) {
-        *self
-            .0
-            .key_gen
-            .lock()
-            .unwrap()
-            .entry(provider.to_string())
-            .or_default() += 1;
+        *self.0.key_gen.lk().entry(provider.to_string()).or_default() += 1;
         self.0.natives.lk().remove(provider);
     }
 
@@ -4885,8 +4739,7 @@ impl Engine {
         }
         self.0
             .natives
-            .lock()
-            .unwrap()
+            .lk()
             .get(&r.provider)
             .is_some_and(|(_, l)| l.iter().any(|m| m.id == r.model && m.free))
     }
@@ -5157,14 +5010,7 @@ impl Engine {
     // ---------------------------------------------------------------- tool calls from OpenCode
 
     async fn handle_call(&self, call: ToolCall) {
-        let thread_id = self
-            .0
-            .st
-            .lock()
-            .unwrap()
-            .session_thread
-            .get(&call.session_id)
-            .cloned();
+        let thread_id = self.0.st.lk().session_thread.get(&call.session_id).cloned();
         let Some(thread_id) = thread_id else {
             self.0.bridge.resolve(&call.id, "This OpenCode session is not a veeria thread; veeria tools only work inside veeria.".into());
             return;
@@ -5193,8 +5039,7 @@ impl Engine {
         let mode = self
             .0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .threads
             .get(thread_id)
             .map(|t| t.thread.mode)
@@ -5207,8 +5052,7 @@ impl Engine {
         };
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .waits
             .insert(Wait::Plan(plan.id.clone()), call.id.clone());
         self.emit(ServerEvent::PlanProposed { plan, graph });
@@ -5239,8 +5083,7 @@ impl Engine {
         let step_id = proposal.step.id.clone();
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .waits
             .insert(Wait::Step(step_id.clone()), call.id.clone());
         let pending = proposal
@@ -5262,8 +5105,7 @@ impl Engine {
             let task = Self::coach_task(&proposal);
             self.0
                 .st
-                .lock()
-                .unwrap()
+                .lk()
                 .coach_hint_list
                 .insert(step_id.clone(), hints.clone());
             self.emit(ServerEvent::CoachHints {
@@ -5483,11 +5325,7 @@ impl Engine {
         let (tid, rid) = (run.thread_id.clone(), run.id.clone());
         tokio::spawn(async move {
             while let Some((stream, chunk)) = rx.recv().await {
-                e.0.st
-                    .lock()
-                    .unwrap()
-                    .last_activity
-                    .insert(tid.clone(), now_ms());
+                e.0.st.lk().last_activity.insert(tid.clone(), now_ms());
                 let stream = match stream {
                     commands::Stream::Stdout => CommandStream::Stdout,
                     commands::Stream::Stderr => CommandStream::Stderr,
@@ -5720,8 +5558,7 @@ impl Engine {
         let required = self.gate(&pid)?.lk().settings.answers_required;
         let plan_id = self
             .gate(&pid)?
-            .lock()
-            .unwrap()
+            .lk()
             .thread_plan(thread_id)
             .map(|p| p.id.clone());
         let set = QuestionSet {
@@ -5765,19 +5602,11 @@ impl Engine {
             .or_else(|| props["part"]["sessionID"].as_str())
             .or_else(|| props["info"]["sessionID"].as_str());
         let Some(session) = session else { return };
-        let thread_id = self
-            .0
-            .st
-            .lock()
-            .unwrap()
-            .session_thread
-            .get(session)
-            .cloned();
+        let thread_id = self.0.st.lk().session_thread.get(session).cloned();
         let Some(thread_id) = thread_id else { return };
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .last_activity
             .insert(thread_id.clone(), now_ms());
         match ty {
@@ -5802,8 +5631,7 @@ impl Engine {
                     Some("reasoning") => {
                         self.0
                             .st
-                            .lock()
-                            .unwrap()
+                            .lk()
                             .reasoning_parts
                             .insert(part["id"].as_str().unwrap_or("").into());
                     }
@@ -5841,14 +5669,7 @@ impl Engine {
                     info["modelID"].as_str().unwrap_or("").to_string(),
                 );
                 let day = now_ms() / 86_400_000;
-                if !self
-                    .0
-                    .st
-                    .lock()
-                    .unwrap()
-                    .counted_messages
-                    .insert(mid.clone())
-                {
+                if !self.0.st.lk().counted_messages.insert(mid.clone()) {
                     return;
                 }
                 let count = self
@@ -5972,8 +5793,7 @@ impl Engine {
         };
         self.0
             .st
-            .lock()
-            .unwrap()
+            .lk()
             .last_activity
             .insert(thread_id.clone(), now_ms());
         match ev {
@@ -6001,14 +5821,7 @@ impl Engine {
                 });
             }
             AgentEvent::MessageDone { message_id, model } => {
-                if !self
-                    .0
-                    .st
-                    .lock()
-                    .unwrap()
-                    .counted_messages
-                    .insert(message_id.clone())
-                {
+                if !self.0.st.lk().counted_messages.insert(message_id.clone()) {
                     return;
                 }
                 let provider = kind.id().to_string();
@@ -6307,8 +6120,7 @@ impl Engine {
                 let last = self
                     .0
                     .st
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .threads
                     .get(thread_id)
                     .map(|t| (t.last_prompt.clone(), t.last_files.clone()))
@@ -6337,8 +6149,7 @@ impl Engine {
                 self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
                 self.0
                     .st
-                    .lock()
-                    .unwrap()
+                    .lk()
                     .last_activity
                     .insert(thread_id.into(), now_ms());
                 let _ = client

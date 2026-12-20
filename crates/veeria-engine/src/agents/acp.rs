@@ -314,12 +314,7 @@ impl Acp {
                 json!({"sessionId": session, "prompt": prompt_blocks(&text, files)}),
             )
             .await;
-        let used = self
-            .model
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or_else(|| "default".into());
+        let used = self.model.lk().clone().unwrap_or_else(|| "default".into());
         let error = match r {
             Ok(v) if v["stopReason"] == "refusal" => {
                 Some(format!("{} refused this request", self.kind.name()))

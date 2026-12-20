@@ -600,8 +600,7 @@ impl LspClient {
     /// The latest diagnostics the server gave for a file (pushed or pulled), if any.
     pub fn cached_diagnostics(&self, rel: &str) -> Option<Vec<LspDiagnostic>> {
         self.raw_diagnostics
-            .lock()
-            .unwrap()
+            .lk()
             .get(rel)
             .map(|ds| ds.iter().map(to_diagnostic).collect())
     }
@@ -616,10 +615,7 @@ impl LspClient {
             .await?;
         let items = r["items"].as_array().cloned().unwrap_or_default();
         let out = items.iter().map(to_diagnostic).collect();
-        self.raw_diagnostics
-            .lock()
-            .unwrap()
-            .insert(rel.to_string(), items);
+        self.raw_diagnostics.lk().insert(rel.to_string(), items);
         Ok(out)
     }
 
@@ -844,8 +840,7 @@ impl LspClient {
         let (s0, e0) = (to_lsp_pos(start), to_lsp_pos(end));
         let cached: Vec<Value> = self
             .raw_diagnostics
-            .lock()
-            .unwrap()
+            .lk()
             .get(rel)
             .map(|ds| {
                 ds.iter()
@@ -1394,8 +1389,7 @@ mod tests {
         assert!(h.contains("total") && h.contains("number"), "{h}");
         for _ in 0..100 {
             if got
-                .lock()
-                .unwrap()
+                .lk()
                 .iter()
                 .any(|(p, d)| p == "main.ts" && !d.is_empty())
             {
@@ -1624,8 +1618,7 @@ mod tests {
         // Wait for the diagnostics pull first, so the server's own copy is sent.
         for _ in 0..50 {
             if c.raw_diagnostics
-                .lock()
-                .unwrap()
+                .lk()
                 .get("shop.ts")
                 .is_some_and(|d| !d.is_empty())
             {
@@ -1726,8 +1719,7 @@ mod tests {
         assert!(h.contains("total"), "{h}");
         for _ in 0..50 {
             if got
-                .lock()
-                .unwrap()
+                .lk()
                 .iter()
                 .any(|(p, d)| p == "main.py" && !d.is_empty())
             {
