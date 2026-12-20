@@ -8,6 +8,9 @@
 //!   cargo run -p veeria-engine --example eval -- --db [path/to/veeria.db] [--model groq]
 //!   cargo run -p veeria-engine --example eval -- --list
 //!
+//! A throwaway warm-up message goes first (a fresh OpenCode can take a minute
+//! and a half to answer its first prompt); `--no-warmup` skips it.
+//!
 //! `--db` prints the metrics of real use from a copy of the app's veeria.db
 //! (the default path is the macOS app data folder). Keys for native providers
 //! come from the keychain as in the app, or from VEERIA_<PROVIDER>_KEY.
@@ -174,6 +177,10 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     engine.stop_on_signals();
+
+    if !args.iter().any(|a| a == "--no-warmup") {
+        warm_up(&engine, &model, &dir.path().join("warmup")).await;
+    }
 
     let mut results = vec![];
     let mut threads = vec![];
@@ -489,6 +496,60 @@ async fn run_task(
             }
             _ => {}
         }
+    }
+}
+
+/// The first prompt to a fresh OpenCode can take a minute and a half (model
+/// lists, the sidecar's own start): send one throwaway message first, so the
+/// first task is measured like the others. Its thread is not in the report.
+async fn warm_up(engine: &Engine, model: &str, root: &Path) {
+    eprintln!("== warm-up ({model})");
+    let t0 = Instant::now();
+    let go = async {
+        std::fs::create_dir_all(root)?;
+        std::fs::write(root.join("README.md"), "warm-up\n")?;
+        let mut rx = engine.subscribe();
+        let opened = engine
+            .open_project(root.to_str().unwrap_or_default())
+            .await?;
+        let mut settings = opened.settings.clone();
+        settings.model = model.to_string();
+        engine.update_settings(&opened.project.id, settings)?;
+        let t = engine.create_thread(
+            &opened.project.id,
+            Some("warm-up".into()),
+            ThreadMode::Review,
+        )?;
+        engine
+            .send(
+                &t.id,
+                "Reply with the single word OK. Do not call any tool.",
+                ThreadMode::Review,
+                None,
+                &[],
+            )
+            .await?;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(240), rx.recv()).await {
+                Ok(Ok(ServerEvent::AgentDelta {
+                    thread_id,
+                    done: Some(true),
+                    ..
+                })) if thread_id == t.id => {
+                    return anyhow::Ok(());
+                }
+                Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                Ok(Err(e)) => anyhow::bail!("{e}"),
+                Err(_) => anyhow::bail!("no answer within 240 s"),
+            }
+        }
+    };
+    match go.await {
+        Ok(()) => eprintln!("   ready in {:.0}s", t0.elapsed().as_secs_f64()),
+        Err(e) => eprintln!(
+            "   warm-up failed after {:.0}s: {e:#}",
+            t0.elapsed().as_secs_f64()
+        ),
     }
 }
 
