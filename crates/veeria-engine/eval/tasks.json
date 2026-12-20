@@ -1,0 +1,42 @@
+[
+  {
+    "id": "taskly-delete",
+    "project": "taskly",
+    "prompt": "Add deleteTask(userId, id) to src/tasks.js. It removes the task when it belongs to userId and returns true; otherwise it returns false and changes nothing."
+  },
+  {
+    "id": "taskly-rename",
+    "project": "taskly",
+    "prompt": "Add renameTask(userId, id, title) to src/tasks.js. It trims the title and throws the same 'A task needs a title' error as createTask when it is empty. It returns the updated task, or null when the task does not exist or belongs to someone else."
+  },
+  {
+    "id": "taskly-title-limit",
+    "project": "taskly",
+    "prompt": "createTask in src/tasks.js should reject titles longer than 200 characters (after trimming) with an Error whose message is 'A task title can be at most 200 characters'."
+  },
+  {
+    "id": "taskly-search",
+    "project": "taskly",
+    "prompt": "Add search to the task list: listTasks(userId, limit, query) takes an optional query and keeps only tasks whose title contains it, ignoring case. Then make GET /tasks in src/app.js pass the q search parameter through to listTasks."
+  },
+  {
+    "id": "taskly-delete-route",
+    "project": "taskly",
+    "prompt": "Add a DELETE /tasks/:id route. Put the logic in a new deleteTask(userId, id) in src/tasks.js that returns true when it removed the signed-in user's task and false otherwise. The route needs a session (401 without one, like the other task routes), answers 204 with no body when the task was deleted, and 404 with { error: 'No such task' } otherwise."
+  },
+  {
+    "id": "py-discount",
+    "project": "pyshop",
+    "prompt": "Add discount codes: a new function apply_discount(total, code) in a new file app/discounts.py (codes: SAVE10 = 10% off, HALF = 50% off; unknown codes raise ValueError), and make cart_total in app/cart.py accept an optional code argument and apply it."
+  },
+  {
+    "id": "py-tax",
+    "project": "pyshop",
+    "prompt": "Add add_tax(total, rate=0.2) to app/pricing.py. It returns total * (1 + rate) rounded to 2 decimals and raises ValueError for a negative rate."
+  },
+  {
+    "id": "py-unknown-sku",
+    "project": "pyshop",
+    "prompt": "unit_price in app/pricing.py should raise ValueError with a message naming the SKU (for example 'unknown sku: kiwi') instead of a KeyError. cart_total in app/cart.py should skip items whose qty is 0 without looking up their price."
+  }
+]

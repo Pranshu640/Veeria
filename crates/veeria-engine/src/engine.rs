@@ -60,6 +60,8 @@ struct Inner {
     natives: Mutex<HashMap<String, (std::time::Instant, Vec<crate::agents::native::Listed>)>>,
     /// Bumped when a provider's key changes, so a listing fetched with the old key is dropped.
     key_gen: Mutex<HashMap<String, u64>>,
+    /// Agent metrics per model and harness (metrics.rs).
+    metrics: crate::metrics::Recorder,
 }
 
 const LOG_KEEP: usize = 1000;
@@ -256,6 +258,7 @@ impl Engine {
             probes: Default::default(),
             natives: Default::default(),
             key_gen: Default::default(),
+            metrics: Default::default(),
         }));
         engine.migrate_keys();
         let e = engine.clone();
@@ -971,6 +974,7 @@ impl Engine {
 
     fn emit(&self, ev: ServerEvent) {
         self.persist(&ev);
+        self.0.metrics.observe(&self.0.store, &ev);
         let _ = self.0.events.send(ev);
     }
 
@@ -2271,6 +2275,12 @@ impl Engine {
             prompt
         };
         self.status(thread_id, ThreadStatus::Working, LumiMood::Awake, "working");
+        self.0.metrics.message(
+            &self.0.store,
+            thread_id,
+            &format!("{}/{}", model.provider, model.model),
+            &crate::metrics::harness_for(cli_kind),
+        );
         self.0
             .st
             .lock()
@@ -2963,6 +2973,27 @@ impl Engine {
         }
     }
 
+    /// The Output panel line with the model's keep rate, now that this step's
+    /// hunk decisions are final. Saves the plan first so the report sees them.
+    fn log_keep_rate(&self, pid: &str, g: &Arc<Mutex<Gate>>, plan_id: &str, step_id: &str) {
+        let snap = g.lk().snapshot(plan_id);
+        if let Some((plan, props)) = snap {
+            let at = now_ms();
+            let _ = self.0.store.save_plan(pid, &plan, at);
+            for p in &props {
+                let _ = self.0.store.save_proposal(plan_id, p, at);
+            }
+        }
+        let line = self
+            .0
+            .metrics
+            .step_model(&self.0.store, step_id)
+            .and_then(|(m, h)| crate::metrics::keep_line_for(&self.0.store, &m, &h));
+        if let Some(line) = line {
+            self.log(Some(pid), LogSource::Engine, LogLevel::Info, line);
+        }
+    }
+
     async fn after_write(
         &self,
         _pid: &str,
@@ -2984,6 +3015,7 @@ impl Engine {
             step_id: step_id.into(),
             after: text.into(),
         });
+        self.log_keep_rate(_pid, g, &step.plan_id, step_id);
         let mut results = vec![];
         let syntax = checks::syntax(step_id, &step.file, text);
         let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
@@ -4426,6 +4458,14 @@ impl Engine {
             .usage_since(today.saturating_sub(days.unwrap_or(30) as u64))
     }
 
+    /// Agent metrics per model and harness version (metrics.rs).
+    pub fn metrics_report(
+        &self,
+        filter: &crate::metrics::Filter,
+    ) -> Result<crate::metrics::Report> {
+        crate::metrics::report(&self.0.store, filter)
+    }
+
     /// Recently opened projects, newest first.
     pub fn projects_recent(&self) -> Result<Vec<ProjectSummary>> {
         Ok(self
@@ -5180,10 +5220,16 @@ impl Engine {
         match out {
             Ok(Some(text)) => self.0.bridge.resolve(&call.id, text),
             Ok(None) => {} // waiting for the person
-            Err(e) => self
-                .0
-                .bridge
-                .resolve(&call.id, format!("veeria refused this call: {e}")),
+            Err(e) => {
+                if call.tool == "veeria_propose" {
+                    self.0
+                        .metrics
+                        .refused(&self.0.store, &thread_id, &format!("{e:#}"));
+                }
+                self.0
+                    .bridge
+                    .resolve(&call.id, format!("veeria refused this call: {e}"))
+            }
         }
     }
 
@@ -5856,6 +5902,18 @@ impl Engine {
                     .store
                     .bump_usage(&format!("{provider}/{model}"), day)
                     .unwrap_or(0);
+                let tk = &info["tokens"];
+                let n = |v: &Value| v.as_u64().unwrap_or(0);
+                let cached = n(&tk["cache"]["read"]);
+                self.0.metrics.tokens(
+                    &self.0.store,
+                    &thread_id,
+                    crate::metrics::Tokens {
+                        input: n(&tk["input"]) + cached + n(&tk["cache"]["write"]),
+                        output: n(&tk["output"]) + n(&tk["reasoning"]),
+                        cached,
+                    },
+                );
                 // The finished assistant text becomes part of veeria's transcript.
                 let draft = self.0.persist.lk().drafts.remove(&mid);
                 if let Some((t, text)) = draft.filter(|d| !d.1.trim().is_empty()) {
@@ -6041,6 +6099,7 @@ impl Engine {
                     },
                 });
             }
+            AgentEvent::Usage(t) => self.0.metrics.tokens(&self.0.store, &thread_id, t),
             AgentEvent::Error(msg) => self.on_agent_error(&thread_id, &msg).await,
             AgentEvent::Idle => self.turn_idle(&thread_id),
             AgentEvent::Closed => {
@@ -6411,7 +6470,7 @@ fn describe_steps(plan: &Plan) -> String {
         .join("\n")
 }
 
-fn tool_label(tool: &str, input: &Value) -> String {
+pub(crate) fn tool_label(tool: &str, input: &Value) -> String {
     let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
     let short = |p: String| p.rsplit('/').next().unwrap_or(&p).to_string();
     match tool {

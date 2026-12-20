@@ -162,6 +162,8 @@ pub enum AgentEvent {
         model: String,
     },
     Error(String),
+    /// Tokens one model call used (native providers report them).
+    Usage(crate::metrics::Tokens),
     /// The turn ended.
     Idle,
     /// The CLI process ended; the session cannot be used again.
