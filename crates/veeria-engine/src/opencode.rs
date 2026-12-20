@@ -98,7 +98,7 @@ pub async fn check_version(bin: &Path) -> Result<String> {
     }
     let out = tokio::time::timeout(
         Duration::from_secs(20),
-        Command::new(bin)
+        crate::proc::command(bin)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -508,7 +508,7 @@ pub async fn spawn(
     let port = free_port()?;
     let password = random_token();
     let log = std::fs::File::create(iso.runtime.join("opencode.log"))?;
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::proc::command(bin);
     iso.apply(&mut cmd);
     // Provider keys come from veeria's own store, per run, never from a file OpenCode keeps.
     cmd.env("OPENCODE_AUTH_CONTENT", auth_json);
