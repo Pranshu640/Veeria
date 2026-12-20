@@ -90,39 +90,6 @@ impl ProjectIndex {
         &self.root
     }
 
-    fn lookup(&self) -> &Lookup {
-        self.lookup.get_or_init(|| {
-            let mut l = Lookup::default();
-            for (f, fs) in self.files() {
-                // One shared copy of the path per file.
-                let f: Arc<str> = Arc::from(f.as_str());
-                for (i, s) in fs.symbols.iter().enumerate() {
-                    if s.kind != NodeKind::Class && s.kind != NodeKind::Route {
-                        l.defs.entry(s.short.clone()).or_default().push(Def {
-                            file: f.clone(),
-                            qualified: s.qualified.clone(),
-                            class: s.class.clone(),
-                        });
-                    }
-                    let mut names: Vec<&str> = s.calls.iter().map(|c| c.name.as_str()).collect();
-                    names.sort_unstable();
-                    names.dedup();
-                    for n in names {
-                        l.callers
-                            .entry(n.to_string())
-                            .or_default()
-                            .push((f.clone(), i));
-                    }
-                }
-            }
-            l
-        })
-    }
-
-    fn symbol(&self, file: &str, i: usize) -> Option<&Symbol> {
-        self.files.get(file).and_then(|(_, fs)| fs.symbols.get(i))
-    }
-
     /// Rescans the project, re-parsing only files whose mtime changed.
     pub fn refresh(&mut self) {
         self.lookup = OnceLock::new();
@@ -199,6 +166,39 @@ impl ProjectIndex {
 
     pub fn files(&self) -> impl Iterator<Item = (&String, &FileSymbols)> {
         self.files.iter().map(|(k, (_, v))| (k, v))
+    }
+
+    fn lookup(&self) -> &Lookup {
+        self.lookup.get_or_init(|| {
+            let mut l = Lookup::default();
+            for (f, fs) in self.files() {
+                // One shared copy of the path per file.
+                let f: Arc<str> = Arc::from(f.as_str());
+                for (i, s) in fs.symbols.iter().enumerate() {
+                    if s.kind != NodeKind::Class && s.kind != NodeKind::Route {
+                        l.defs.entry(s.short.clone()).or_default().push(Def {
+                            file: f.clone(),
+                            qualified: s.qualified.clone(),
+                            class: s.class.clone(),
+                        });
+                    }
+                    let mut names: Vec<&str> = s.calls.iter().map(|c| c.name.as_str()).collect();
+                    names.sort_unstable();
+                    names.dedup();
+                    for n in names {
+                        l.callers
+                            .entry(n.to_string())
+                            .or_default()
+                            .push((f.clone(), i));
+                    }
+                }
+            }
+            l
+        })
+    }
+
+    fn symbol(&self, file: &str, i: usize) -> Option<&Symbol> {
+        self.files.get(file).and_then(|(_, fs)| fs.symbols.get(i))
     }
 
     /// Resolves the calls of `sym` (in `file`) to node ids. Returns (target id, certain).
