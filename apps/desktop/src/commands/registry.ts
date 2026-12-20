@@ -146,6 +146,7 @@ export const COMMANDS: Command[] = [
 
   // veeria
   { id: 'lumi.newThread', title: 'New thread', category: 'Agent', keys: ['mod+alt+n'], icon: 'plus', menu: 'agent', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
+  { id: 'lumi.stop', title: 'Stop veeria', category: 'Agent', icon: 'close', hint: 'ends the running turn', menu: 'agent', when: () => hasProject() && (st().thread.status === 'working' || st().thread.status === 'awaiting-you'), run: () => st().stop() },
   { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'Agent', keys: ['mod+enter'], icon: 'check', menu: 'agent', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
   { id: 'lumi.explain', title: 'Explain this function', category: 'Agent', icon: 'ask', menu: 'agent', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
   { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'Agent', icon: 'play', hint: 'how this project starts', menu: 'agent', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },

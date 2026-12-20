@@ -3,6 +3,7 @@ import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { fuzzy, visibleFiles } from '../palette/fuzzy';
+import { availableSlash, runSlash } from './slashCommands';
 import '../styles/composer-menu.css';
 
 /** One row of the composer's pop-up list. */
@@ -13,7 +14,9 @@ export interface MenuItem {
   icon: IconName;
   iconColor?: string;
   /** Text that replaces the typed token (trigger and query). */
-  insert: string;
+  insert?: string;
+  /** Runs instead of inserting: the typed token is removed first. */
+  run?: () => void;
 }
 
 /** The token being typed at the caret: "@src/ta" with its start offset. */
@@ -48,6 +51,22 @@ export function mentionedFiles(text: string, files: Iterable<string>): string[] 
 
 const MAX_ROWS = 8;
 
+/** "/" commands: only as the first thing in the message. */
+function slashItems(query: string): MenuItem[] {
+  const needle = query.toLowerCase();
+  return availableSlash()
+    .map((c) => ({ c, score: needle ? fuzzy(needle, c.name) * 2 + fuzzy(needle, c.title.toLowerCase()) : 1 }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(({ c }) => ({
+      id: `slash:${c.name}`,
+      label: `/${c.name}${c.args ? ` <${c.args}>` : ''}`,
+      hint: c.title,
+      icon: c.icon,
+      ...(c.args ? { insert: `/${c.name} ` } : { run: () => runSlash(c) }),
+    }));
+}
+
 function fileItems(files: string[], query: string): MenuItem[] {
   const needle = query.toLowerCase();
   const ranked = needle
@@ -64,7 +83,7 @@ function fileItems(files: string[], query: string): MenuItem[] {
 }
 
 /**
- * The pop-up list over the composer: `@` lists project files. Returns the list to draw,
+ * The pop-up list over the composer: `@` lists project files, `/` at the start lists commands. Returns the list to draw,
  * a key handler to run first in the textarea's onKeyDown (true when it used the key),
  * and a caret tracker for onSelect.
  */
@@ -72,18 +91,24 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
   const tree = useStore((s) => s.tree);
   const ignored = useStore((s) => s.ignored);
   const open = useStore((s) => s.active);
+  // Which commands are offered depends on these.
+  const status = useStore((s) => s.thread.status);
+  const mode = useStore((s) => s.thread.mode);
   const files = useMemo(() => visibleFiles(tree, ignored), [tree, ignored]);
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
   // Escape hides the list for the token it was open on, until the caret leaves it.
   const [dismissed, setDismissed] = useState<number | null>(null);
-  const token = tokenAt(text, Math.min(caret, text.length), '@');
+  const at = Math.min(caret, text.length);
+  const slash = tokenAt(text, at, '/');
+  const token = slash?.start === 0 ? slash : tokenAt(text, at, '@');
   const items = useMemo(() => {
     if (!token) return [];
+    if (token.trigger === '/') return slashItems(token.query);
     // With nothing typed yet, the open file comes first: the usual thing to point at.
     const order = !token.query && open && files.includes(open) ? [open, ...files.filter((f) => f !== open)] : files;
     return fileItems(order, token.query);
-  }, [token?.query, token?.start, files, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [token?.trigger, token?.query, token?.start, files, open, status, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = !!token && dismissed !== token.start && items.length > 0;
 
   useEffect(() => setSel(0), [token?.query, token?.start]);
@@ -94,8 +119,9 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
   const pick = (item: MenuItem) => {
     if (!token) return;
     const end = token.start + token.trigger.length + token.query.length;
-    const next = text.slice(0, token.start) + item.insert + text.slice(end).replace(/^ /, '');
-    const at = token.start + item.insert.length;
+    const insert = item.insert ?? '';
+    const next = text.slice(0, token.start) + insert + text.slice(end).replace(/^ /, '');
+    const at = token.start + insert.length;
     setText(next);
     setCaret(at);
     requestAnimationFrame(() => {
@@ -104,6 +130,7 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
       el.focus();
       el.setSelectionRange(at, at);
     });
+    item.run?.();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -129,7 +156,7 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
   };
 
   const onCaret = () => setCaret(ref.current?.selectionStart ?? 0);
-  const menu = shown ? <ComposerMenu items={items} sel={Math.min(sel, items.length - 1)} onHover={setSel} onPick={pick} title="Files" /> : null;
+  const menu = shown ? <ComposerMenu items={items} sel={Math.min(sel, items.length - 1)} onHover={setSel} onPick={pick} title={token?.trigger === '/' ? 'Commands' : 'Files'} /> : null;
   return { menu, onKeyDown, onCaret, files };
 }
 
@@ -152,7 +179,7 @@ function ComposerMenu({ items, sel, onHover, onPick, title }: { items: MenuItem[
         >
           <Icon name={i.icon} size={14} color={i.iconColor ?? 'var(--text-3)'} />
           <span className="vx-ellipsis">{i.label}</span>
-          {i.hint && <span className="mono muted vx-ellipsis vx-cmenu-hint">{i.hint}</span>}
+          {i.hint && <span className={`${i.id.startsWith('file:') ? 'mono ' : ''}muted vx-ellipsis vx-cmenu-hint`}>{i.hint}</span>}
         </div>
       ))}
       <div className="vx-cmenu-foot muted">

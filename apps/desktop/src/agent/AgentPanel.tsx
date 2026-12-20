@@ -15,6 +15,7 @@ import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
 import { mentionedFiles, useComposerMenu } from './composerMenu';
+import { runSlash, slashOf } from './slashCommands';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -655,6 +656,13 @@ function Composer() {
   const cmenu = useComposerMenu(text, setText, ref);
   const submit = () => {
     if (gate || (!text.trim() && !atts.length)) return;
+    // "/new" or "/stop" typed out in full runs the command instead of sending it.
+    const slash = !atts.length && slashOf(text);
+    if (slash) {
+      setText('');
+      runSlash(slash);
+      return;
+    }
     // Files named with @ go along as attachments. A reply to an open card cannot carry
     // files, so there the @path stays plain text and veeria reads the file itself.
     const root = useStore.getState().project?.rootPath;
