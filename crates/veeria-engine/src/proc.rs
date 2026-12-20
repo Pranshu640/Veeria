@@ -94,6 +94,41 @@ pub fn appimage_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(String
     out
 }
 
+/// `script` run by the platform shell: `sh -c` on unix, `cmd /d /s /c` on Windows.
+///
+/// On Windows the script goes to cmd.exe as typed. Rust's argument quoting writes `"` as
+/// `\"`, which cmd does not understand, so `echo "a b"` would arrive as `echo \"a b\"`.
+/// With `/s`, cmd strips the outer pair of quotes and runs the rest unchanged (the same
+/// command line Node's `child_process` builds).
+pub fn shell(script: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut c = command("cmd");
+        c.raw_arg(format!("/d /s /c \"{script}\""));
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = command("sh");
+        c.arg("-c").arg(script);
+        c
+    }
+}
+
+/// Stops the process `pid` and every process it started (`taskkill /T /F`). Windows has no
+/// process groups to signal, and killing only the shell leaves a dev server it started running.
+#[cfg(windows)]
+pub async fn kill_tree(pid: u32) {
+    use std::process::Stdio;
+    let _ = command("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
 #[cfg(test)]
 mod tests {
     #[tokio::test]
@@ -160,5 +195,36 @@ mod tests {
         // Not an AppImage: nothing changes.
         let plain = env.iter().filter(|(k, _)| *k != "APPIMAGE");
         assert!(super::appimage_env(plain.map(|(k, v)| (k.to_string(), v.clone()))).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_shell_gets_the_script_as_typed() {
+        let out = super::shell(r#"echo "a  b" 'c'"#).output().await.unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        if cfg!(windows) {
+            // cmd's echo prints its quotes; Rust's own quoting would have added backslashes.
+            assert_eq!(text.trim(), r#""a  b" 'c'"#);
+        } else {
+            assert_eq!(text.trim(), "a  b c");
+        }
+    }
+
+    /// A command that started a background child: stopping it stops the child too.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn kill_tree_stops_what_the_shell_started() {
+        let d = tempfile::tempdir().unwrap();
+        let marker = d.path().join("late.txt");
+        let script = format!(
+            "start /b cmd /c \"ping -n 4 127.0.0.1 >nul & echo late> {}\" & ping -n 30 127.0.0.1 >nul",
+            marker.display()
+        );
+        let mut child = super::shell(&script).spawn().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        super::kill_tree(child.id().unwrap()).await;
+        let _ = child.wait().await;
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert!(!marker.exists(), "the background child kept running");
     }
 }
