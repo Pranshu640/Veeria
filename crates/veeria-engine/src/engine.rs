@@ -6785,6 +6785,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_panic_while_holding_engine_locks_does_not_break_later_calls() {
+        let d = tempfile::tempdir().unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: None,
+        })
+        .await
+        .unwrap();
+        let held = e.clone();
+        let r = std::thread::spawn(move || {
+            let _st = held.0.st.lk();
+            let _logs = held.0.logs.lk();
+            panic!("a bug in one request");
+        })
+        .join();
+        assert!(r.is_err());
+        assert!(e.0.st.is_poisoned() && e.0.logs.is_poisoned());
+        // Later calls still answer, with errors where the input is wrong.
+        e.log(None, LogSource::Engine, LogLevel::Info, "still logging");
+        assert!(e.log_recent(None).iter().any(|l| l.text == "still logging"));
+        assert!(e.command_cancel("cmd_nope").is_err());
+        assert!(e
+            .create_thread("prj_nope", None, ThreadMode::Review)
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn repo_check_command_needs_trust_per_exact_command() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
