@@ -211,23 +211,31 @@ fn tokenize(s: &str) -> std::result::Result<Vec<Tok>, String> {
     Ok(out)
 }
 
-/// The text inside `$(...)` and backticks (outside single quotes).
+/// The text inside `$(...)`, backticks and process substitutions `<(...)` and
+/// `>(...)` (outside single quotes; process substitution outside double quotes).
 fn substitutions(s: &str) -> Vec<String> {
     let b: Vec<char> = s.chars().collect();
     let mut out = vec![];
     let mut i = 0;
     let mut single = false;
+    let mut double = false;
     while i < b.len() {
+        let opens = match b[i] {
+            '$' => !single,
+            '<' | '>' => !single && !double,
+            _ => false,
+        } && b.get(i + 1) == Some(&'(');
         match b[i] {
-            '\'' => single = !single,
-            '\\' => i += 1,
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '\\' if !single => i += 1,
             '`' if !single => {
                 if let Some(j) = (i + 1..b.len()).find(|&j| b[j] == '`') {
                     out.push(b[i + 1..j].iter().collect());
                     i = j;
                 }
             }
-            '$' if !single && b.get(i + 1) == Some(&'(') => {
+            _ if opens => {
                 let mut d = 0;
                 let start = i + 2;
                 let mut j = i + 1;
