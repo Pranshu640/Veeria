@@ -591,6 +591,18 @@ impl Gate {
         Ok(proposal)
     }
 
+    /// Takes back a proposal the person has not seen (it failed veeria's checks
+    /// before review): the step is planned again and its hunks are gone.
+    pub fn withdraw(&mut self, step_id: &str) -> R<()> {
+        if let Some(old) = self.proposals.remove(step_id) {
+            for h in old.hunks {
+                self.hunk_step.remove(&h.id);
+            }
+        }
+        self.step_mut(step_id)?.status = StepStatus::Planned;
+        Ok(())
+    }
+
     pub fn proposal(&self, step_id: &str) -> R<&Proposal> {
         self.proposals
             .get(step_id)
