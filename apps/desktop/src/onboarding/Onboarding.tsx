@@ -5,6 +5,7 @@ import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from '../shell/Icon';
 import { openFolder, recentProjects } from '../state/workspace';
 import { openSample } from './sample';
+import { showChord } from '../commands/registry';
 
 const STEPS = ['how you review', 'how it looks', 'how it runs', 'first project'] as const;
 
@@ -139,7 +140,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
         <div className="vx-onb-nav">
           {i > 0 && <button className="btn ghost" onClick={() => setI(i - 1)}>Back</button>}
-          {i < STEPS.length - 1 && <button className="btn primary" onClick={next}>Continue <kbd>↵</kbd></button>}
+          {i < STEPS.length - 1 && <button className="btn primary" onClick={next}>Continue <kbd>{showChord('enter')}</kbd></button>}
           <span style={{ flex: 1 }} />
           <button className="btn ghost vx-onb-skip" onClick={finish}>{i < STEPS.length - 1 ? 'Skip setup' : 'Not now'}</button>
         </div>

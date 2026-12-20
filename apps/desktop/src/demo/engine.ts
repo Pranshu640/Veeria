@@ -427,6 +427,13 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       }
       case 'commands_list':
         return [...runs.values()].filter((r) => r.threadId === (args as ClientCalls['commands_list']).threadId);
+      case 'thread_cancel': {
+        // As the core: waiting commands are declined and the thread rests.
+        for (const r of runs.values()) if (r.status === 'pending') setRun({ ...r, status: 'rejected' });
+        for (const r of runs.values()) if (r.status === 'running') cancelled.add(r.id);
+        status('idle', 'sleep', 'resting');
+        return;
+      }
       case 'thread_send': {
         const { text } = args as ClientCalls['thread_send'];
         if (current.title === 'New thread') current.title = text.split('\n')[0].slice(0, 60);

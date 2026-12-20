@@ -200,6 +200,13 @@ A small task list. Express API in src/, React web app in web/.
 
 Run \`npm run dev\` and open http://localhost:3000.
 `,
+  '.veeria/commands/review-route.md': `---
+description: Review a route for missing session checks
+---
+Review the $1 route in src/routes for missing session checks and input validation. Focus on $2.
+`,
+  '.claude/commands/summarize.md': `Summarize what changed in this thread so far, file by file.
+`,
 };
 
 /** Files that exist in the project tree (empty strings above are files the plan creates). */

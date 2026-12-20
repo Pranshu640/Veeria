@@ -182,6 +182,7 @@ function EditorHeader({ g }: { g: number }) {
   const step = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId) : undefined));
   const total = useStore((s) => s.plan?.steps.length ?? 0);
   const applyKey = useShortcut('lumi.apply');
+  const previewKey = useShortcut('view.markdownPreview');
   const conflict = useStore((s) => (active ? s.conflicts[active] : undefined));
   const open = useStore((s) => (s.currentStepId ? Object.values(s.hunks).filter((h) => h.stepId === s.currentStepId && h.decision === 'pending').length : 0));
   const trailState = useTrail();
@@ -195,7 +196,7 @@ function EditorHeader({ g }: { g: number }) {
       <span className="muted vx-crumbs-path">{crumbs.join(' › ')}{trail.length ? <span className="vx-crumbs-sym" data-testid="crumbs-symbols">{' › ' + trail.join(' › ')}</span> : null}</span>
       <span style={{ flex: 1 }} />
       {isMarkdown(active) && !here && (
-        <button className="btn ghost sm" title="Open preview to the side (⌘⇧V)" onClick={() => useStore.getState().splitRight(MD_PREFIX + active)}>
+        <button className="btn ghost sm" title={`Open preview to the side (${previewKey ?? showChord('mod+shift+v')})`} onClick={() => useStore.getState().splitRight(MD_PREFIX + active)}>
           Preview
         </button>
       )}
