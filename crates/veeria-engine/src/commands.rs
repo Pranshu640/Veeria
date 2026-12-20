@@ -589,6 +589,8 @@ pub struct Finished {
     pub timed_out: bool,
     pub cancelled: bool,
     pub ms: u64,
+    /// The shell's pid, which leads the command's process group on Unix.
+    pub pid: Option<u32>,
 }
 
 /// Runs `cmd` through the platform shell in `cwd`. Output chunks are sent on
@@ -596,6 +598,17 @@ pub struct Finished {
 pub async fn run(
     cmd: &str,
     cwd: &Path,
+    chunks: mpsc::UnboundedSender<(Stream, String)>,
+    stop: oneshot::Receiver<()>,
+) -> Result<Finished> {
+    run_for(cmd, cwd, TIMEOUT, chunks, stop).await
+}
+
+/// `run` with its own time limit.
+pub async fn run_for(
+    cmd: &str,
+    cwd: &Path,
+    timeout: Duration,
     chunks: mpsc::UnboundedSender<(Stream, String)>,
     stop: oneshot::Receiver<()>,
 ) -> Result<Finished> {
@@ -658,7 +671,7 @@ pub async fn run(
     let b = pump(Box::new(child.stderr.take().unwrap()), Stream::Stderr, tx);
     let mut kept = String::new();
     let mut stop = stop;
-    let deadline = tokio::time::sleep(TIMEOUT);
+    let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let mut timed_out = false;
     let mut cancelled = false;
@@ -722,6 +735,7 @@ pub async fn run(
         timed_out,
         cancelled,
         ms: started.elapsed().as_millis() as u64,
+        pid,
     })
 }
 

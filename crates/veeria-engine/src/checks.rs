@@ -159,64 +159,33 @@ async fn ts_undefined(root: &Path, file: &str) -> Option<Vec<(u32, String)>> {
     )
 }
 
-/// Runs the project's check command (tests or linter), with a timeout.
+/// Lines of a check command's output shown with its result (the end).
+const CHECK_LINES: usize = 40;
+/// Longest output line shown; longer lines are cut in the middle.
+const CHECK_LINE_CHARS: usize = 400;
+
+/// Runs the project's check command (tests or linter), with a timeout. It finishes
+/// when the command exits: a process it left in the background cannot hold it
+/// open, and is stopped once the check is done.
 pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -> CheckResult {
-    let mut c = crate::proc::shell(cmd);
-    c.current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // Its own process group, so a timeout stops the test runner the shell started
-    // too, not only the shell.
-    #[cfg(unix)]
-    c.process_group(0);
-    let run = async {
-        let child = c.spawn()?;
-        let pid = child.id();
-        let out = child.wait_with_output();
-        tokio::pin!(out);
-        let r = tokio::select! {
-            r = &mut out => Ok(r),
-            _ = tokio::time::sleep(timeout) => {
-                // Windows finds the tree through the shell, so stop it while the shell
-                // still runs (`out` owns the child and kills it when dropped).
-                #[cfg(windows)]
-                if let Some(pid) = pid {
-                    crate::proc::kill_tree(pid).await;
-                }
-                Err(())
-            }
-        };
-        Ok::<_, std::io::Error>((pid, r))
-    };
-    let (passed, detail) = match run.await {
-        Ok((pid, Err(()))) => {
+    let (chunks, _ignored) = tokio::sync::mpsc::unbounded_channel();
+    let (_keep_open, stop) = tokio::sync::oneshot::channel();
+    let run = crate::commands::run_for(cmd, root, timeout, chunks, stop).await;
+    let (passed, detail) = match run {
+        Err(e) => (false, format!("could not run `{cmd}`: {e}")),
+        Ok(f) => {
             #[cfg(unix)]
-            if let Some(pid) = pid {
+            if let Some(pid) = f.pid {
                 crate::commands::signal_group(pid, libc::SIGKILL);
             }
-            #[cfg(not(unix))]
-            let _ = pid;
-            (
-                false,
-                format!("`{cmd}` timed out after {} s", timeout.as_secs()),
-            )
-        }
-        Err(e) | Ok((_, Ok(Err(e)))) => (false, format!("could not run `{cmd}`: {e}")),
-        Ok((_, Ok(Ok(o)))) => {
-            let mut out = String::from_utf8_lossy(&o.stdout).to_string();
-            out.push_str(&String::from_utf8_lossy(&o.stderr));
-            let tail: String = out
-                .lines()
-                .rev()
-                .take(40)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n");
-            (o.status.success(), tail)
+            if f.timed_out {
+                (
+                    false,
+                    format!("`{cmd}` timed out after {} s", timeout.as_secs()),
+                )
+            } else {
+                (f.exit_code == Some(0), check_tail(&f.output))
+            }
         }
     };
     CheckResult {
@@ -225,6 +194,27 @@ pub async fn command(step_id: &str, root: &Path, cmd: &str, timeout: Duration) -
         passed,
         detail: Some(detail).filter(|d| !d.is_empty()),
     }
+}
+
+/// The last lines of a check's output, each cut to a readable length.
+fn check_tail(out: &str) -> String {
+    let lines: Vec<&str> = out.lines().collect();
+    lines[lines.len().saturating_sub(CHECK_LINES)..]
+        .iter()
+        .map(|l| {
+            let n = l.chars().count();
+            if n <= CHECK_LINE_CHARS {
+                return l.to_string();
+            }
+            let head: String = l.chars().take(CHECK_LINE_CHARS / 2).collect();
+            let tail: String = l.chars().skip(n - CHECK_LINE_CHARS / 2).collect();
+            format!(
+                "{head} … ({} characters cut) … {tail}",
+                n - CHECK_LINE_CHARS
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 async fn git(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
@@ -944,6 +934,70 @@ mod tests {
             let state = stat.rsplit(')').next().unwrap().split_whitespace().next();
             assert_eq!(state, Some("Z"), "sleep still running: {stat}");
         }
+    }
+
+    /// A passing check that leaves a process in the background holding its
+    /// output used to wait for that process and report a timeout.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_process_does_not_time_out_a_passing_check() {
+        let d = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let r = command(
+            "s",
+            d.path(),
+            "sleep 30 & echo $! > pid; echo tests passed",
+            Duration::from_secs(10),
+        )
+        .await;
+        assert!(r.passed, "{:?}", r.detail);
+        assert!(r.detail.unwrap().contains("tests passed"));
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "waited for sleep"
+        );
+        let pid = std::fs::read_to_string(d.path().join("pid")).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        if alive {
+            // A zombie still answers kill -0 until it is reaped; it must not run.
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            assert!(
+                state.trim().starts_with('Z'),
+                "sleep still running: {state}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn check_output_is_bounded() {
+        let d = tempfile::tempdir().unwrap();
+        let r = command(
+            "s",
+            d.path(),
+            "i=0; while [ $i -lt 100 ]; do echo line $i; i=$((i+1)); done; head -c 100000 /dev/zero | tr '\\0' x; echo",
+            Duration::from_secs(10),
+        )
+        .await;
+        let detail = r.detail.unwrap();
+        assert_eq!(detail.lines().count(), CHECK_LINES);
+        assert!(detail.contains("characters cut"), "{}", &detail[..200]);
+        assert!(
+            detail.len() < CHECK_LINES * (CHECK_LINE_CHARS + 64),
+            "{}",
+            detail.len()
+        );
+        assert!(detail.starts_with("line 61"), "{}", &detail[..40]);
     }
 
     fn diag(line: u32, msg: &str, code: &str, sev: Severity) -> LspDiagnostic {
