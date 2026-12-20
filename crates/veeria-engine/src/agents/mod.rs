@@ -282,9 +282,11 @@ impl Session {
 /// veeria's agent prompt, reworded for a CLI that has its own read tools and
 /// gets veeria's tools over MCP.
 pub fn instructions(agent_md: &str) -> String {
+    // A checkout with CRLF line endings must give the same text.
+    let agent_md = agent_md.replace("\r\n", "\n");
     let body = match agent_md.strip_prefix("---") {
         Some(rest) => rest.split_once("\n---").map(|(_, b)| b).unwrap_or(rest),
-        None => agent_md,
+        None => &agent_md,
     };
     body.trim_start_matches('\n')
         .replace(
@@ -631,6 +633,7 @@ mod tests {
         );
         assert!(s.contains("veeria_propose"));
         assert!(s.contains("MCP server named veeria"));
+        assert_eq!(instructions(&md.replace('\n', "\r\n")), s);
     }
 
     #[test]
