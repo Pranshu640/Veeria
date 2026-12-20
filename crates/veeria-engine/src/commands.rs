@@ -879,9 +879,12 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (_stop_tx, stop) = oneshot::channel();
-        let f = run("echo out; echo err 1>&2; exit 3", d.path(), tx, stop)
-            .await
-            .unwrap();
+        let script = if cfg!(windows) {
+            "echo out& echo err 1>&2& exit 3"
+        } else {
+            "echo out; echo err 1>&2; exit 3"
+        };
+        let f = run(script, d.path(), tx, stop).await.unwrap();
         assert_eq!(f.exit_code, Some(3));
         assert!(
             f.output.contains("out") && f.output.contains("err"),
@@ -898,7 +901,12 @@ mod tests {
         let (stop_tx, stop) = oneshot::channel();
         let h = tokio::spawn({
             let p = d.path().to_path_buf();
-            async move { run("sleep 30", &p, tx, stop).await }
+            let long = if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >nul"
+            } else {
+                "sleep 30"
+            };
+            async move { run(long, &p, tx, stop).await }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         stop_tx.send(()).unwrap();
