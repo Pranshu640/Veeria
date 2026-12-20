@@ -502,7 +502,7 @@ fn is_executable(p: &Path) -> bool {
 
 /// A command for a CLI with veeria's PATH. Killed when dropped.
 pub fn command(bin: &Path) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new(bin);
+    let mut c = crate::proc::command(bin);
     c.env("PATH", search_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

@@ -540,11 +540,11 @@ pub async fn run(
 ) -> Result<Finished> {
     let started = std::time::Instant::now();
     let mut c = if cfg!(windows) {
-        let mut c = tokio::process::Command::new("cmd");
+        let mut c = crate::proc::command("cmd");
         c.arg("/C").arg(cmd);
         c
     } else {
-        let mut c = tokio::process::Command::new("sh");
+        let mut c = crate::proc::command("sh");
         c.arg("-c").arg(cmd);
         c
     };

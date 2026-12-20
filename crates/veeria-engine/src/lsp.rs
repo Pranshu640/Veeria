@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::oneshot;
 use veeria_protocol::{
     LspCodeAction, LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit,
@@ -89,7 +89,7 @@ fn tsc_name() -> &'static str {
 
 /// True when `program --version` says TypeScript 7 or later (the native build with `--lsp`).
 fn is_native_tsc(program: &Path) -> bool {
-    std::process::Command::new(program)
+    crate::proc::std_command(program)
         .arg("--version")
         .output()
         .ok()
@@ -297,7 +297,7 @@ impl LspClient {
         on_diagnostics: impl Fn(String, Vec<LspDiagnostic>) + Send + Sync + 'static,
     ) -> Result<Arc<LspClient>> {
         let on_diagnostics: OnDiagnostics = Arc::new(on_diagnostics);
-        let mut child = Command::new(&cmd.program)
+        let mut child = crate::proc::command(&cmd.program)
             .args(&cmd.args)
             .current_dir(root)
             .stdin(Stdio::piped())
