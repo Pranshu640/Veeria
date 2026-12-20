@@ -1645,13 +1645,17 @@ mod tests {
                 .await
                 .unwrap();
             let mut order = vec![];
+            // A new prompt stops the last turn's task if it has not quite ended,
+            // which reports Idle once more before this turn's Busy.
+            let mut busy = false;
             loop {
                 let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
                     .await
                     .expect("an event")
                     .unwrap();
                 match ev {
-                    AgentEvent::Idle => break,
+                    AgentEvent::Busy => busy = true,
+                    AgentEvent::Idle if busy => break,
                     AgentEvent::Error(e) => errors.push(format!("turn {turn}: {e}")),
                     AgentEvent::Note(_) => notes += 1,
                     AgentEvent::Usage(u) => prompt_max = prompt_max.max(u.input),
@@ -1661,6 +1665,7 @@ mod tests {
             }
             // All three reads start before any finishes, results in call order.
             let states: Vec<ToolState> = order.iter().map(|o| o.1).collect();
+            assert!(states.len() >= 3, "turn {turn}: {order:?} {errors:?}");
             assert_eq!(&states[..3], &[ToolState::Run; 3], "turn {turn}: {order:?}");
         }
         assert!(errors.is_empty(), "{errors:?}");
