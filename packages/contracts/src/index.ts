@@ -13,6 +13,7 @@ import type {
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents, AgentStart, CheckTrustSet,
   LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename, LspDocumentSymbols, LspFormat, LspCodeActions, LspCodeActionResolve,
+  AttachPaste,
   ThreadRename, ThreadDelete,
 } from './generated/veeria';
 
@@ -91,6 +92,7 @@ export interface ClientCalls {
   lsp_format: LspFormat;
   lsp_code_actions: LspCodeActions;
   lsp_code_action_resolve: LspCodeActionResolve;
+  attach_paste: AttachPaste;
   thread_rename: ThreadRename;
   thread_delete: ThreadDelete;
 }

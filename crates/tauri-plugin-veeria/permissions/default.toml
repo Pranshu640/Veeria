@@ -77,4 +77,5 @@ permissions = [
   "allow-models-keys",
   "allow-models-remove-key",
   "allow-agents-status",
+  "allow-attach-paste",
 ]

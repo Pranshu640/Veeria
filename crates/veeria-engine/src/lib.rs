@@ -14,6 +14,7 @@ pub mod learn;
 pub mod lsp;
 pub mod metrics;
 pub mod opencode;
+pub mod pasted;
 pub mod proc;
 pub mod risk;
 pub mod search;

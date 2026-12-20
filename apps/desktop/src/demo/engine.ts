@@ -425,6 +425,12 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (run?.status === 'running') cancelled.add(runId);
         return;
       }
+      case 'attach_paste': {
+        // As the core: images only; the path is where the core would have saved it.
+        const { name } = args as ClientCalls['attach_paste'];
+        if (!/\.(png|jpe?g|gif|webp)$/i.test(name)) throw new Error('Only images can be pasted (PNG, JPEG, GIF or WebP)');
+        return `/demo/pasted/${++runSeq}/${name}`;
+      }
       case 'commands_list':
         return [...runs.values()].filter((r) => r.threadId === (args as ClientCalls['commands_list']).threadId);
       case 'thread_cancel': {

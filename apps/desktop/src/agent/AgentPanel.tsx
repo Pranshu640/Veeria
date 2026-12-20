@@ -14,6 +14,7 @@ import { Tip } from '../onboarding/Tips';
 import { Markdown } from './Markdown';
 import { CommandCard } from './CommandCard';
 import { isImageName, listenForOsDrops, pickAttachments } from './attachFiles';
+import { pasteImages } from './pasteImages';
 import { mentionedFiles, useComposerMenu } from './composerMenu';
 import { expandSlash, runSlash, slashOf } from './slashCommands';
 import { rememberPrompt, usePromptHistory } from './promptHistory';
@@ -652,6 +653,7 @@ function Composer() {
   const gate = useStore((s) => s.feed.some((f) => f.kind === 'questions' && f.set.required && !f.cleared));
   const replyTo = useReplyTo();
   const picker = useRef<HTMLInputElement>(null);
+  const [pasteErr, setPasteErr] = useState<string | null>(null);
   // The desktop app asks the OS for paths; the browser demo only has file names.
   const attachClick = () => void pickAttachments().then((done) => done || picker.current?.click());
   const cmenu = useComposerMenu(text, setText, ref);
@@ -689,6 +691,11 @@ function Composer() {
           <Icon name="ask" size={13} /> {replyHint[replyTo].hint}
         </div>
       )}
+      {pasteErr && (
+        <div className="vx-composer-gate" role="alert" data-testid="paste-error">
+          <Icon name="ask" size={13} /> {pasteErr}
+        </div>
+      )}
       <SendAskCard />
       <div className="vx-composer-box">
         {cmenu.menu}
@@ -721,6 +728,7 @@ function Composer() {
           rows={2}
           value={text}
           placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
+          onPaste={(e) => { setPasteErr(null); void pasteImages(e).then(setPasteErr); }}
           onChange={(e) => { setText(e.target.value); cmenu.onCaret(); }}
           onSelect={cmenu.onCaret}
           aria-controls={cmenu.menu ? 'vx-cmenu' : undefined}
