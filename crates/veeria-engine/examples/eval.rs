@@ -12,8 +12,8 @@
 //! and a half to answer its first prompt); `--no-warmup` skips it.
 //!
 //! `--db` prints the metrics of real use from a copy of the app's veeria.db
-//! (the default path is the macOS app data folder). Keys for native providers
-//! come from the keychain as in the app, or from VEERIA_<PROVIDER>_KEY.
+//! (the default path is the macOS app data folder). A native provider's key
+//! comes from VEERIA_<PROVIDER>_KEY (VEERIA_ANTHROPIC_KEY, VEERIA_GROQ_KEY...).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
