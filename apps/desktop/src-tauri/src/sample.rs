@@ -55,7 +55,7 @@ pub async fn sample_create(
     // Start with a clean history so the git panel only shows lumi's changes. Best effort:
     // without git the core still opens the folder.
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        crate::git::command("git")
             .args(args)
             .current_dir(&root)
             .env("GIT_TERMINAL_PROMPT", "0")

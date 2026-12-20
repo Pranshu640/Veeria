@@ -5,8 +5,22 @@
 use serde::Serialize;
 use std::process::Command;
 
+/// `Command::new(program)` without a console window on Windows, where the app has no console
+/// of its own and each git call would otherwise flash one.
+pub(crate) fn command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = command("git")
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
