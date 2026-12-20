@@ -9,6 +9,7 @@ use lang::Lang;
 use similar::TextDiff;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 use symbols::{FileSymbols, Symbol};
 use veeria_protocol::{
@@ -55,6 +56,25 @@ pub fn parse(path: &str, source: &str) -> Option<FileSymbols> {
 pub struct ProjectIndex {
     root: PathBuf,
     files: BTreeMap<String, (Option<SystemTime>, FileSymbols)>,
+    /// Name lookups for call resolution, built on first use after a change.
+    lookup: OnceLock<Lookup>,
+}
+
+/// Where each name is defined and who calls it, in file and source order.
+#[derive(Default)]
+struct Lookup {
+    /// Short name -> functions and methods with that name (no classes or routes).
+    defs: HashMap<String, Vec<Def>>,
+    /// Called name -> symbols whose body calls it, each listed once, as (file,
+    /// index into the file's symbols).
+    callers: HashMap<String, Vec<(Arc<str>, usize)>>,
+}
+
+/// What call resolution needs to know about a definition.
+struct Def {
+    file: Arc<str>,
+    qualified: String,
+    class: Option<String>,
 }
 
 impl ProjectIndex {
@@ -62,6 +82,7 @@ impl ProjectIndex {
         Self {
             root: root.into(),
             files: BTreeMap::new(),
+            lookup: OnceLock::new(),
         }
     }
 
@@ -72,6 +93,7 @@ impl ProjectIndex {
     /// Rescans the project, re-parsing only files whose mtime changed. Parsing runs on
     /// all cores; the walk and the result are the same as a one-thread scan.
     pub fn refresh(&mut self) {
+        self.lookup = OnceLock::new();
         let mut seen = HashSet::new();
         let mut stack = vec![self.root.clone()];
         let mut count = 0;
@@ -130,10 +152,13 @@ impl ProjectIndex {
                 self.files.remove(rel);
             }
         }
+        self.lookup = OnceLock::new();
     }
 
     pub fn remove(&mut self, rel: &str) {
-        self.files.remove(rel);
+        if self.files.remove(rel).is_some() {
+            self.lookup = OnceLock::new();
+        }
     }
 
     pub fn file(&self, rel: &str) -> Option<&FileSymbols> {
@@ -144,72 +169,165 @@ impl ProjectIndex {
         self.files.iter().map(|(k, (_, v))| (k, v))
     }
 
-    /// All symbols in the project, by short name.
-    fn by_short(&self) -> HashMap<&str, Vec<(&str, &Symbol)>> {
-        let mut m: HashMap<&str, Vec<(&str, &Symbol)>> = HashMap::new();
-        for (f, fs) in self.files() {
-            for s in &fs.symbols {
-                if s.kind != NodeKind::Class && s.kind != NodeKind::Route {
-                    m.entry(s.short.as_str()).or_default().push((f.as_str(), s));
+    fn lookup(&self) -> &Lookup {
+        self.lookup.get_or_init(|| {
+            let mut l = Lookup::default();
+            for (f, fs) in self.files() {
+                // One shared copy of the path per file.
+                let f: Arc<str> = Arc::from(f.as_str());
+                for (i, s) in fs.symbols.iter().enumerate() {
+                    if s.kind != NodeKind::Class && s.kind != NodeKind::Route {
+                        l.defs.entry(s.short.clone()).or_default().push(Def {
+                            file: f.clone(),
+                            qualified: s.qualified.clone(),
+                            class: s.class.clone(),
+                        });
+                    }
+                    let mut names: Vec<&str> = s.calls.iter().map(|c| c.name.as_str()).collect();
+                    names.sort_unstable();
+                    names.dedup();
+                    for n in names {
+                        l.callers
+                            .entry(n.to_string())
+                            .or_default()
+                            .push((f.clone(), i));
+                    }
                 }
             }
-        }
-        m
+            l
+        })
+    }
+
+    fn symbol(&self, file: &str, i: usize) -> Option<&Symbol> {
+        self.files.get(file).and_then(|(_, fs)| fs.symbols.get(i))
     }
 
     /// Resolves the calls of `sym` (in `file`) to node ids. Returns (target id, certain).
     pub fn resolve_calls(&self, file: &str, sym: &Symbol) -> Vec<(String, bool)> {
-        resolve(&self.by_short(), file, sym.class.as_deref(), &sym.calls)
+        self.resolve(file, sym.class.as_deref(), &sym.calls)
+            .into_iter()
+            .map(|(d, certain)| (node_id(&d.file, &d.qualified), certain))
+            .collect()
     }
 
     /// Cross-file calls, per (caller file, callee file): (call sites, any certain).
     /// Each call site counts once per callee file, so `foo(); foo();` is two calls.
     /// Module-level calls count too.
     pub fn file_calls(&self) -> Vec<((String, String), (u32, bool))> {
-        let idx = self.by_short();
-        let mut m: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+        // Same rules as `resolve`, worked out per callee file: a self call, or a plain
+        // call to a name the caller's own file defines, stays in that file, and only
+        // a single candidate in a first-class language is certain.
+        let defs = &self.lookup().defs;
+        let mut files_of: HashMap<&str, (Vec<&str>, bool)> = HashMap::new();
+        for (name, ds) in defs {
+            let mut fs: Vec<&str> = ds.iter().map(|d| &*d.file).collect();
+            fs.dedup();
+            files_of.insert(name.as_str(), (fs, ds.len() == 1));
+        }
+        let mut m: HashMap<(&str, &str), (u32, bool)> = HashMap::new();
         for (f, fs) in self.files() {
+            let lang_ok = Lang::from_path(f).is_some_and(|l| l.is_first_class());
             let sites = fs
                 .symbols
                 .iter()
-                .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
-                .chain(fs.top_level_calls.iter().map(|c| (None, c)));
-            for (class, call) in sites {
-                // Per callee file: whether any target there is certain.
-                let mut per_file: BTreeMap<String, bool> = BTreeMap::new();
-                for (id, certain) in resolve(&idx, f, class, std::slice::from_ref(call)) {
-                    let Some((to, _)) = id.split_once("::") else {
-                        continue;
-                    };
-                    if to == f {
-                        continue;
-                    }
-                    *per_file.entry(to.to_string()).or_insert(false) |= certain;
+                .flat_map(|s| s.calls.iter())
+                .chain(fs.top_level_calls.iter());
+            for call in sites {
+                let Some((to_files, single)) = files_of.get(call.name.as_str()) else {
+                    continue;
+                };
+                let self_call = matches!(
+                    call.receiver.as_deref(),
+                    Some("this") | Some("self") | Some("cls")
+                );
+                if self_call || (call.receiver.is_none() && to_files.contains(&f.as_str())) {
+                    continue;
                 }
-                for (to, certain) in per_file {
-                    let e = m.entry((f.clone(), to)).or_insert((0, false));
-                    e.0 += 1;
-                    e.1 |= certain;
+                let certain = lang_ok && *single && call.receiver.is_none();
+                for to in to_files {
+                    if *to != f.as_str() {
+                        let e = m.entry((f.as_str(), to)).or_insert((0, false));
+                        e.0 += 1;
+                        e.1 |= certain;
+                    }
                 }
             }
         }
-        m.into_iter().collect()
+        let mut out: Vec<_> = m
+            .into_iter()
+            .map(|((a, b), v)| ((a.to_string(), b.to_string()), v))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
     }
 
     /// Who calls `short`? Returns (caller file, caller symbol, certain).
-    pub fn callers_of(&self, target_file: &str, target: &Symbol) -> Vec<(String, Symbol, bool)> {
-        let idx = self.by_short();
-        let tid = node_id(target_file, &target.qualified);
+    pub fn callers_of(&self, target_file: &str, target: &Symbol) -> Vec<(&str, &Symbol, bool)> {
+        let Some(sites) = self.lookup().callers.get(&target.short) else {
+            return vec![];
+        };
         let mut out = vec![];
-        for (f, fs) in self.files() {
-            for s in &fs.symbols {
-                if !s.calls.iter().any(|c| c.name == target.short) {
-                    continue;
+        for (f, i) in sites {
+            let Some(s) = self.symbol(f, *i) else {
+                continue;
+            };
+            // Only calls by this name can reach the target; the first one that does
+            // decides whether the edge is certain.
+            let calls: Vec<symbols::Call> = s
+                .calls
+                .iter()
+                .filter(|c| c.name == target.short)
+                .cloned()
+                .collect();
+            if let Some((_, certain)) = self
+                .resolve(f, s.class.as_deref(), &calls)
+                .into_iter()
+                .find(|(d, _)| &*d.file == target_file && d.qualified == target.qualified)
+            {
+                out.push((&**f, s, certain));
+            }
+        }
+        out
+    }
+
+    /// Resolves calls made from `file` (inside `class`, if a method) to the
+    /// definitions they may reach: (definition, certain), each once, in call order.
+    fn resolve(
+        &self,
+        file: &str,
+        class: Option<&str>,
+        calls: &[symbols::Call],
+    ) -> Vec<(&Def, bool)> {
+        let lang_ok = Lang::from_path(file).is_some_and(|l| l.is_first_class());
+        let defs = &self.lookup().defs;
+        let mut out: Vec<(&Def, bool)> = vec![];
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        for c in calls {
+            let Some(cands) = defs.get(&c.name) else {
+                continue;
+            };
+            let self_call = matches!(
+                c.receiver.as_deref(),
+                Some("this") | Some("self") | Some("cls")
+            );
+            let picked: Vec<&Def> = if self_call {
+                cands
+                    .iter()
+                    .filter(|d| &*d.file == file && d.class.as_deref() == class)
+                    .collect()
+            } else {
+                let same_file: Vec<&Def> = cands.iter().filter(|d| &*d.file == file).collect();
+                if !same_file.is_empty() && c.receiver.is_none() {
+                    same_file
+                } else {
+                    cands.iter().collect()
                 }
-                for (id, certain) in resolve(&idx, f, s.class.as_deref(), &s.calls) {
-                    if id == tid {
-                        out.push((f.clone(), s.clone(), certain));
-                    }
+            };
+            // Certain only for an unambiguous plain or self call in a first-class language.
+            let certain = lang_ok && picked.len() == 1 && (c.receiver.is_none() || self_call);
+            for d in picked {
+                if seen.insert((&*d.file, d.qualified.as_str())) {
+                    out.push((d, certain));
                 }
             }
         }
@@ -267,48 +385,6 @@ fn rel_path(root: &Path, p: &Path) -> String {
         .unwrap_or(p)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-fn resolve(
-    idx: &HashMap<&str, Vec<(&str, &Symbol)>>,
-    file: &str,
-    class: Option<&str>,
-    calls: &[symbols::Call],
-) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = vec![];
-    let mut seen = HashSet::new();
-    for c in calls {
-        let Some(cands) = idx.get(c.name.as_str()) else {
-            continue;
-        };
-        let self_call = matches!(
-            c.receiver.as_deref(),
-            Some("this") | Some("self") | Some("cls")
-        );
-        let picked: Vec<&(&str, &Symbol)> = if self_call {
-            cands
-                .iter()
-                .filter(|(f, s)| *f == file && s.class.as_deref() == class)
-                .collect()
-        } else {
-            let same_file: Vec<_> = cands.iter().filter(|(f, _)| *f == file).collect();
-            if !same_file.is_empty() && c.receiver.is_none() {
-                same_file
-            } else {
-                cands.iter().collect()
-            }
-        };
-        let lang_ok = Lang::from_path(file).is_some_and(|l| l.is_first_class());
-        // Certain only for an unambiguous plain or self call in a first-class language.
-        let certain = lang_ok && picked.len() == 1 && (c.receiver.is_none() || self_call);
-        for (f, s) in picked {
-            let id = node_id(f, &s.qualified);
-            if seen.insert(id.clone()) {
-                out.push((id, certain));
-            }
-        }
-    }
-    out
 }
 
 /// How a symbol changed between two versions of a file.
@@ -506,7 +582,7 @@ pub fn build_delta(
             // Callers (one hop up) from the rest of the project.
             if let Some(after) = &d.after {
                 for (cf, cs, certain) in index.callers_of(ch.file, after) {
-                    let cid = node_id(&cf, &cs.qualified);
+                    let cid = node_id(cf, &cs.qualified);
                     if cid == id {
                         continue;
                     }
@@ -689,7 +765,7 @@ pub fn plan_graph(
             if let Some(s) = existing {
                 for (cf, cs, certain) in index.callers_of(file, s) {
                     edges.insert(
-                        (node_id(&cf, &cs.qualified), id.clone()),
+                        (node_id(cf, &cs.qualified), id.clone()),
                         if certain {
                             EdgeStatus::Existing
                         } else {
@@ -800,7 +876,7 @@ pub fn symbol_graph(index: &ProjectIndex, file: &str, qualified: &str) -> GraphD
         });
     }
     for (cf, cs, certain) in index.callers_of(file, &sym) {
-        let cid = node_id(&cf, &cs.qualified);
+        let cid = node_id(cf, &cs.qualified);
         edges.push(GraphEdge {
             id: format!("{cid}->{id}"),
             from: cid,
@@ -1009,5 +1085,72 @@ mod tests {
             NodeStatus::Modified
         );
         assert_eq!(g.root_id, "app.py::main");
+    }
+
+    #[test]
+    fn lookups_follow_file_changes() {
+        let mut idx = ProjectIndex::new("/nowhere");
+        idx.set_file("a.py", "from b import foo\n\ndef run():\n    foo()\n");
+        idx.set_file("b.py", "def foo():\n    return 1\n");
+        let run = idx.file("a.py").unwrap().symbols[0].clone();
+        let foo = idx.file("b.py").unwrap().symbols[0].clone();
+        assert_eq!(
+            idx.resolve_calls("a.py", &run),
+            vec![("b.py::foo".to_string(), true)]
+        );
+        assert_eq!(idx.callers_of("b.py", &foo).len(), 1);
+
+        // foo moves to c.py: the cached lookups must not keep the old answer.
+        idx.set_file("b.py", "def bar():\n    return 1\n");
+        idx.set_file("c.py", "def foo():\n    return 2\n");
+        assert_eq!(
+            idx.resolve_calls("a.py", &run),
+            vec![("c.py::foo".to_string(), true)]
+        );
+        assert!(idx.callers_of("b.py", &foo).is_empty());
+        assert_eq!(idx.callers_of("c.py", &foo)[0].0, "a.py");
+        idx.remove("a.py");
+        assert!(idx.callers_of("c.py", &foo).is_empty());
+        assert!(idx.file_calls().is_empty());
+    }
+
+    #[test]
+    fn file_calls_match_resolving_each_call_site() {
+        let mut idx = ProjectIndex::new("/nowhere");
+        let files = [
+            ("a.ts", "export function get() { return load(); }\nfunction load() { return db.get(); }\nclass A { run() { this.get(); return helper(); } get() { return get(); } }\nsave();\n"),
+            ("b.ts", "export function get() { return 1; }\nexport function helper() { return save(); }\n"),
+            ("c.ts", "export function save() { return get(); }\nexport function helper() { return x.helper(); }\n"),
+            ("d.py", "def save():\n    return get()\n\nclass D:\n    def get(self):\n        return self.get()\n"),
+            ("e.rb", "def run\n  save()\nend\n"),
+        ];
+        for (f, src) in files {
+            idx.set_file(f, src);
+        }
+        // The same answer, one call site at a time through `resolve`.
+        let mut want: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+        for (f, fs) in idx.files() {
+            let sites = fs
+                .symbols
+                .iter()
+                .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
+                .chain(fs.top_level_calls.iter().map(|c| (None, c)));
+            for (class, call) in sites {
+                let mut per_file: BTreeMap<String, bool> = BTreeMap::new();
+                for (d, certain) in idx.resolve(f, class, std::slice::from_ref(call)) {
+                    if &*d.file != f.as_str() {
+                        *per_file.entry(d.file.to_string()).or_insert(false) |= certain;
+                    }
+                }
+                for (to, certain) in per_file {
+                    let e = want.entry((f.clone(), to)).or_insert((0, false));
+                    e.0 += 1;
+                    e.1 |= certain;
+                }
+            }
+        }
+        let want: Vec<_> = want.into_iter().collect();
+        assert!(want.len() > 5, "{want:?}");
+        assert_eq!(idx.file_calls(), want);
     }
 }

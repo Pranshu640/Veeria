@@ -467,7 +467,7 @@ impl Gate {
                 self.index
                     .callers_of(&file, s)
                     .iter()
-                    .any(|(f, _, _)| f != &file)
+                    .any(|(f, _, _)| *f != file)
             })
             .map(|s| s.qualified)
             .collect();
