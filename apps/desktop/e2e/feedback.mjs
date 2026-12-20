@@ -64,6 +64,23 @@ await step('a long non-ASCII report still fits GitHub\'s URL limit', async () =>
   await dialog.getByLabel('What happened').press('Escape');
   return u.length <= 8192 && decodeURIComponent(u).includes('(cut:');
 });
+await step('a report that cannot gather diagnostics can still be sent', async () => {
+  await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { configurable: true, get() { throw new Error('no agent'); } }));
+  await dialog.waitFor({ state: 'detached', timeout: 3000 });
+  await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
+  await dialog.waitFor({ timeout: 3000 });
+  await dialog.getByLabel('What happened').fill('Diagnostics broke.');
+  await dialog.getByRole('checkbox').check();
+  const pre = dialog.locator('.vx-fb-preview pre');
+  await pre.filter({ hasText: 'Diagnostics broke.' }).filter({ hasText: 'could not add diagnostics: no agent' }).waitFor({ state: 'attached', timeout: 3000 });
+  return dialog.getByRole('button', { name: 'Copy report' }).isEnabled();
+});
+await step('a browser that will not open leaves a note instead of nothing', async () => {
+  await page.evaluate(() => { window.open = () => { throw new Error('blocked'); }; });
+  await dialog.getByRole('button', { name: 'Open as GitHub issue' }).click();
+  await dialog.getByRole('status').filter({ hasText: 'Could not open the browser' }).waitFor({ timeout: 3000 });
+  await dialog.getByLabel('What happened').press('Escape');
+});
 
 await browser.close();
 process.exit(failed ? 1 : 0);
