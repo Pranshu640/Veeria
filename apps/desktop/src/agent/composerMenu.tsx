@@ -1,0 +1,163 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useStore } from '../state/store';
+import { Icon, type IconName } from '../shell/Icon';
+import { fileIcon } from '../shell/Explorer';
+import { fuzzy, visibleFiles } from '../palette/fuzzy';
+import '../styles/composer-menu.css';
+
+/** One row of the composer's pop-up list. */
+export interface MenuItem {
+  id: string;
+  label: string;
+  hint?: string;
+  icon: IconName;
+  iconColor?: string;
+  /** Text that replaces the typed token (trigger and query). */
+  insert: string;
+}
+
+/** The token being typed at the caret: "@src/ta" with its start offset. */
+export interface Token { trigger: string; start: number; query: string }
+
+/**
+ * The `@` token that ends at the caret, if any. It starts at the beginning of the text
+ * or after whitespace and has no whitespace inside, so "me@example.com" is not a mention.
+ */
+export function tokenAt(text: string, caret: number, trigger: string): Token | null {
+  const head = text.slice(0, caret);
+  const at = head.lastIndexOf(trigger);
+  if (at < 0) return null;
+  if (at > 0 && !/\s/.test(head[at - 1])) return null;
+  const query = head.slice(at + trigger.length);
+  if (/\s/.test(query)) return null;
+  return { trigger, start: at, query };
+}
+
+/** Project files named in a message as `@path`, in order, each once. */
+export function mentionedFiles(text: string, files: Iterable<string>): string[] {
+  const known = new Set(files);
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:^|\s)@([^\s]+)/g)) {
+    // A mention at the end of a sentence keeps its full stop or comma out of the path.
+    const raw = m[1];
+    const path = known.has(raw) ? raw : raw.replace(/[.,;:!?)\]]+$/, '');
+    if (known.has(path) && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+const MAX_ROWS = 8;
+
+function fileItems(files: string[], query: string): MenuItem[] {
+  const needle = query.toLowerCase();
+  const ranked = needle
+    ? files
+        .map((f) => ({ f, score: fuzzy(needle, f.split('/').pop()!.toLowerCase()) * 2 + fuzzy(needle, f.toLowerCase()) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.f.length - b.f.length)
+        .map((x) => x.f)
+    : files;
+  return ranked.slice(0, MAX_ROWS).map((f) => {
+    const fi = fileIcon(f);
+    return { id: `file:${f}`, label: f.split('/').pop()!, hint: f, icon: fi.icon, iconColor: fi.color, insert: `@${f} ` };
+  });
+}
+
+/**
+ * The pop-up list over the composer: `@` lists project files. Returns the list to draw,
+ * a key handler to run first in the textarea's onKeyDown (true when it used the key),
+ * and a caret tracker for onSelect.
+ */
+export function useComposerMenu(text: string, setText: (t: string) => void, ref: RefObject<HTMLTextAreaElement | null>) {
+  const tree = useStore((s) => s.tree);
+  const ignored = useStore((s) => s.ignored);
+  const open = useStore((s) => s.active);
+  const files = useMemo(() => visibleFiles(tree, ignored), [tree, ignored]);
+  const [caret, setCaret] = useState(0);
+  const [sel, setSel] = useState(0);
+  // Escape hides the list for the token it was open on, until the caret leaves it.
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const token = tokenAt(text, Math.min(caret, text.length), '@');
+  const items = useMemo(() => {
+    if (!token) return [];
+    // With nothing typed yet, the open file comes first: the usual thing to point at.
+    const order = !token.query && open && files.includes(open) ? [open, ...files.filter((f) => f !== open)] : files;
+    return fileItems(order, token.query);
+  }, [token?.query, token?.start, files, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = !!token && dismissed !== token.start && items.length > 0;
+
+  useEffect(() => setSel(0), [token?.query, token?.start]);
+  useEffect(() => {
+    if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
+  }, [token?.start, dismissed]);
+
+  const pick = (item: MenuItem) => {
+    if (!token) return;
+    const end = token.start + token.trigger.length + token.query.length;
+    const next = text.slice(0, token.start) + item.insert + text.slice(end).replace(/^ /, '');
+    const at = token.start + item.insert.length;
+    setText(next);
+    setCaret(at);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!shown || e.nativeEvent.isComposing) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      setSel((s) => (s + d + items.length) % items.length);
+      return true;
+    }
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+      e.preventDefault();
+      pick(items[Math.min(sel, items.length - 1)]);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(token!.start);
+      return true;
+    }
+    return false;
+  };
+
+  const onCaret = () => setCaret(ref.current?.selectionStart ?? 0);
+  const menu = shown ? <ComposerMenu items={items} sel={Math.min(sel, items.length - 1)} onHover={setSel} onPick={pick} title="Files" /> : null;
+  return { menu, onKeyDown, onCaret, files };
+}
+
+function ComposerMenu({ items, sel, onHover, onPick, title }: { items: MenuItem[]; sel: number; onHover: (i: number) => void; onPick: (i: MenuItem) => void; title: string }) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.querySelector('.vx-cmenu-row.on')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
+  return (
+    <div className="vx-cmenu" ref={list} role="listbox" id="vx-cmenu" aria-label={title} data-testid="composer-menu">
+      <div className="vx-cmenu-group">{title}</div>
+      {items.map((i, idx) => (
+        <div
+          key={i.id}
+          id={`vx-cmenu-${idx}`}
+          role="option"
+          aria-selected={idx === sel}
+          className={`vx-cmenu-row ${idx === sel ? 'on' : ''}`}
+          onMouseEnter={() => onHover(idx)}
+          // mousedown keeps the focus (and the caret) in the textarea.
+          onMouseDown={(e) => { e.preventDefault(); onPick(i); }}
+        >
+          <Icon name={i.icon} size={14} color={i.iconColor ?? 'var(--text-3)'} />
+          <span className="vx-ellipsis">{i.label}</span>
+          {i.hint && <span className="mono muted vx-ellipsis vx-cmenu-hint">{i.hint}</span>}
+        </div>
+      ))}
+      <div className="vx-cmenu-foot muted">
+        <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>↵</kbd> or <kbd>⇥</kbd> to pick, <kbd>esc</kbd> to close
+      </div>
+    </div>
+  );
+}

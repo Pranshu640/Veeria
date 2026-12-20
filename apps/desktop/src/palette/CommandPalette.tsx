@@ -5,6 +5,7 @@ import { openFolder, recentProjects } from '../state/workspace';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 import { symbolsOf } from './symbols';
+import { fuzzy, visibleFiles } from './fuzzy';
 
 interface Item { id: string; group: string; label: string; hint?: string; keys?: string; icon: IconName; iconColor?: string; run: () => void; score?: number }
 
@@ -28,18 +29,13 @@ useStore.subscribe((s, prev) => {
   }
 });
 
-function isUnderIgnored(path: string, ignored: Set<string>) {
-  for (let i = path.indexOf('/'); i > 0; i = path.indexOf('/', i + 1)) if (ignored.has(path.slice(0, i))) return true;
-  return false;
-}
-
 export function CommandPalette() {
   const open = useStore((s) => s.paletteOpen);
   const initial = useStore((s) => s.palettePrefix);
   const tree = useStore((s) => s.tree);
   const ignored = useStore((s) => s.ignored);
   // Like most editors, quick open leaves out what .gitignore excludes (build output, deps).
-  const files = useMemo(() => (ignored.size ? tree.filter((f) => !ignored.has(f) && !isUnderIgnored(f, ignored)) : tree), [tree, ignored]);
+  const files = useMemo(() => visibleFiles(tree, ignored), [tree, ignored]);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -190,14 +186,4 @@ export function CommandPalette() {
       </div>
     </div>
   );
-}
-
-function fuzzy(needle: string, hay: string) {
-  if (!hay) return 0;
-  const at = hay.indexOf(needle);
-  if (at >= 0) return 100 - Math.min(at, 50) + (at === 0 ? 20 : 0);
-  let i = 0;
-  let gaps = 0;
-  for (const ch of hay) { if (ch === needle[i]) i++; else if (i > 0 && i < needle.length) gaps++; }
-  return i === needle.length ? Math.max(1, 30 - gaps) : 0;
 }
