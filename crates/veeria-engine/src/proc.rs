@@ -34,7 +34,11 @@ pub fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
 mod tests {
     #[tokio::test]
     async fn builders_run_the_program() {
-        let git = super::command("git").arg("--version").output().await.unwrap();
+        let git = super::command("git")
+            .arg("--version")
+            .output()
+            .await
+            .unwrap();
         assert!(git.status.success());
         let git = super::std_command("git").arg("--version").output().unwrap();
         assert!(git.status.success());
