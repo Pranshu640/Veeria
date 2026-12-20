@@ -319,6 +319,9 @@ async fn run_task(
     let pid = opened.project.id.clone();
     let mut settings = opened.settings.clone();
     settings.model = model.to_string();
+    // Only the free pool may take over from a limited model: a fallback on a
+    // provider without a key would end the task with an error.
+    settings.fallback_models.clear();
     let check = check_command(&task.project);
     settings.check_command = Some(check.into());
     engine.update_settings(&pid, settings)?;
