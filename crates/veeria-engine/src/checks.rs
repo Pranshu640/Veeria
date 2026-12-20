@@ -290,14 +290,21 @@ pub async fn snapshot(
     let idx = tmp.to_string_lossy().to_string();
     let env = [("GIT_INDEX_FILE", idx.as_str())];
     let result = async {
-        git(root, &["add", "-A", "."], &env).await?;
+        // Keep the bytes as they are on disk: with `core.autocrlf` (the Windows default)
+        // `git add` would store LF, and a rewind writes blobs back verbatim.
+        git(root, &["-c", "core.autocrlf=false", "add", "-A", "."], &env).await?;
         let mut message = message.to_string();
         let mut trailers = vec![];
         let prefix = git(root, &["rev-parse", "--show-prefix"], &[]).await?;
         for f in protect {
             let p = root.join(f);
             if p.exists() {
-                git(root, &["add", "-f", "--", f], &env).await?;
+                git(
+                    root,
+                    &["-c", "core.autocrlf=false", "add", "-f", "--", f],
+                    &env,
+                )
+                .await?;
             }
             // Store the exact bytes: `git add` runs clean filters (line endings from
             // .gitattributes), and restore writes blobs back verbatim.
@@ -617,6 +624,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(staged, "");
+    }
+
+    /// With `core.autocrlf` on (Git for Windows' default), a rewind keeps CRLF files CRLF.
+    #[tokio::test]
+    async fn restore_keeps_crlf_with_autocrlf() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        ensure_repo(root).await.unwrap();
+        git(root, &["config", "core.autocrlf", "true"], &[])
+            .await
+            .unwrap();
+        std::fs::write(root.join("a.js"), "one\r\ntwo\r\n").unwrap();
+        let c1 = snapshot(root, "before-s1", "before step 1", &[])
+            .await
+            .unwrap();
+        std::fs::write(root.join("a.js"), "changed\r\n").unwrap();
+        snapshot(root, "s1", "step 1", &[]).await.unwrap();
+        restore_files(root, &c1, &["a.js".into()]).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.js")).unwrap(),
+            "one\r\ntwo\r\n"
+        );
     }
 
     async fn sh(dir: &Path, args: &[&str]) {
