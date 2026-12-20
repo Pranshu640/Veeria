@@ -167,7 +167,7 @@ export function CommandPalette() {
         <div className="vx-palette-list" ref={listRef} id="vx-palette-list" role="listbox" aria-label="Results" tabIndex={-1}>
           {items.length === 0 && (
             <div className="vx-palette-empty muted">
-              Nothing matches "{text}". {text && <>Press <kbd>↵</kbd> to ask veeria instead.</>}
+              Nothing matches "{text}". {text && <>Press <kbd>{showChord('enter')}</kbd> to ask veeria instead.</>}
             </div>
           )}
           {groups.map((g, gi) => (

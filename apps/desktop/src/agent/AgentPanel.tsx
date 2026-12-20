@@ -590,7 +590,7 @@ function StepCard({ stepId }: { stepId: string }) {
         <div className="vx-block-actions">
           {routineOpen > 0 ? (
             <button className="btn primary sm" onClick={() => useStore.getState().acceptRoutine(step.id)} data-testid="accept-routine">
-              {riskyOpen ? `Accept ${routineOpen} routine` : 'Accept and apply'} <kbd>⇧↵</kbd>
+              {riskyOpen ? `Accept ${routineOpen} routine` : 'Accept and apply'} <kbd>{showChord('shift+enter')}</kbd>
             </button>
           ) : (
             <button className="btn primary sm" disabled={open > 0} onClick={() => applyStep(step.id)}>
