@@ -7134,6 +7134,8 @@ mod tests {
         assert_eq!(last["finished"], CommandStatus::Done);
     }
 
+    // The fake agent is a shell script.
+    #[cfg(unix)]
     #[tokio::test]
     async fn project_opens_when_the_agent_cannot_start() {
         use std::os::unix::fs::PermissionsExt;
