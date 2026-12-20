@@ -76,6 +76,13 @@ pub fn pty_open(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "veeria");
     cmd.env_remove("VEERIA_OPENCODE_BIN");
+    // From an AppImage: the shell gets the person's environment, not the image's GTK setup.
+    for (k, v) in veeria_engine::proc::env_fixes() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;

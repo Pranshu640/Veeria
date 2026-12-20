@@ -5,18 +5,10 @@
 use serde::Serialize;
 use std::process::Command;
 
-/// `Command::new(program)` without a console window on Windows, where the app has no console
-/// of its own and each git call would otherwise flash one.
+/// `Command::new(program)` through the engine's builder: no console window on Windows (each
+/// git call would otherwise flash one) and no AppImage environment on Linux.
 pub(crate) fn command(program: &str) -> Command {
-    #[allow(unused_mut)]
-    let mut c = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    c
+    veeria_engine::proc::std_command(program)
 }
 
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
