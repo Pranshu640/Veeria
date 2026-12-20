@@ -536,7 +536,7 @@ pub fn build_delta(
             // Callers (one hop up) from the rest of the project.
             if let Some(after) = &d.after {
                 for (cf, cs, certain) in index.callers_of(ch.file, after) {
-                    let cid = node_id(&cf, &cs.qualified);
+                    let cid = node_id(cf, &cs.qualified);
                     if cid == id {
                         continue;
                     }
@@ -719,7 +719,7 @@ pub fn plan_graph(
             if let Some(s) = existing {
                 for (cf, cs, certain) in index.callers_of(file, s) {
                     edges.insert(
-                        (node_id(&cf, &cs.qualified), id.clone()),
+                        (node_id(cf, &cs.qualified), id.clone()),
                         if certain {
                             EdgeStatus::Existing
                         } else {
@@ -830,7 +830,7 @@ pub fn symbol_graph(index: &ProjectIndex, file: &str, qualified: &str) -> GraphD
         });
     }
     for (cf, cs, certain) in index.callers_of(file, &sym) {
-        let cid = node_id(&cf, &cs.qualified);
+        let cid = node_id(cf, &cs.qualified);
         edges.push(GraphEdge {
             id: format!("{cid}->{id}"),
             from: cid,
