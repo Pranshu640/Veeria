@@ -304,3 +304,83 @@ async fn a_scripted_agent_is_reviewed_hunk_by_hunk_and_told_the_outcome() {
     )));
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn applied_steps_rewind_and_the_rewind_can_be_undone() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+    let tasks0 = read("src/tasks.js");
+    let users0 = read("src/users.js");
+
+    // Both steps are accepted and applied.
+    let mut applied = vec![];
+    for (step, content) in [
+        (&plan.steps[0], tasks_after(&tasks0)),
+        (
+            &plan.steps[1],
+            format!("{users0}\nexport const MAX_USERS = 1000;\n"),
+        ),
+    ] {
+        let (call, hunks) = propose(&agent, &mut rx, step, &content, json!([])).await;
+        for h in &hunks {
+            e.hunk_decide(&h.id, HunkDecision::Accepted, None, None)
+                .unwrap();
+        }
+        e.step_apply(&step.id).await.unwrap();
+        agent.answer(&call).await;
+        assert_eq!(read(&step.file), content);
+        applied.push(content);
+    }
+
+    let list = e.checkpoints_list(&t.id).unwrap();
+    let ids: Vec<_> = list.iter().map(|c| c.step_id.clone()).collect();
+    assert_eq!(
+        ids,
+        vec![plan.steps[1].id.clone(), plan.steps[0].id.clone()]
+    );
+    assert!(list.iter().all(|c| !c.can_undo_rewind));
+
+    // Rewinding to step 1 shows, then restores, both files as they were before it.
+    let s1 = &plan.steps[0].id;
+    let preview = e.checkpoint_preview(s1, false).await.unwrap();
+    let mut files: Vec<_> = preview.files.iter().map(|f| f.path.clone()).collect();
+    files.sort();
+    assert_eq!(files, vec!["src/tasks.js", "src/users.js"]);
+    assert_eq!(preview.steps.len(), 2);
+    let mut restored = e.checkpoint_rewind(s1).await.unwrap();
+    restored.sort();
+    assert_eq!(restored, files);
+    assert_eq!(
+        (read("src/tasks.js"), read("src/users.js")),
+        (tasks0.clone(), users0.clone())
+    );
+    assert!(e
+        .checkpoints_list(&t.id)
+        .unwrap()
+        .iter()
+        .any(|c| &c.step_id == s1 && c.can_undo_rewind));
+    // A second rewind (a double click) changes nothing.
+    assert!(e.checkpoint_rewind(s1).await.is_err());
+
+    // The person edits one file after the rewind: undo asks before touching it.
+    let mine = format!("{users0}// mine\n");
+    std::fs::write(root.join("src/users.js"), &mine).unwrap();
+    let err = e
+        .checkpoint_undo_rewind(s1, &[], &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("src/users.js"), "{err}");
+    assert_eq!(read("src/tasks.js"), tasks0);
+    // Keeping their edit undoes the rest.
+    e.checkpoint_undo_rewind(s1, &["src/users.js".to_string()], &[])
+        .await
+        .unwrap();
+    assert_eq!(read("src/tasks.js"), applied[0]);
+    assert_eq!(read("src/users.js"), mine);
+    e.shutdown().await;
+}
