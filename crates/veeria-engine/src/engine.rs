@@ -6737,6 +6737,20 @@ fn clip(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    /// An engine for tests that need an open project but not the agent. Its
+    /// `opencode` is a plain file that cannot run, so opening a project does not
+    /// start the real OpenCode sidecar (seconds and a server process per test).
+    async fn engine_without_agent(d: &Path) -> Engine {
+        let bin = d.join("not-opencode");
+        std::fs::write(&bin, "").unwrap();
+        Engine::start(EngineConfig {
+            data_dir: d.join("data"),
+            opencode_bin: Some(bin),
+        })
+        .await
+        .unwrap()
+    }
+
     #[test]
     fn coach_names_match_however_the_person_qualifies_them() {
         let fs = graph::parse(
@@ -7257,12 +7271,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7323,12 +7332,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7419,12 +7423,7 @@ mod tests {
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.py"), "def a():\n    return 1\n").unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let pid = e
             .open_project(root.to_str().unwrap())
             .await
@@ -7535,12 +7534,7 @@ mod tests {
             std::fs::create_dir_all(r.join("src")).unwrap();
             std::fs::write(r.join("index.js"), format!("// {t}\n")).unwrap();
         }
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let a = e
             .open_project(ra.to_str().unwrap())
             .await
@@ -7607,12 +7601,7 @@ mod tests {
             "def total(xs):\n    return sum(xs)\n",
         )
         .unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
         let pid = opened.project.id.clone();
         let root_c = std::fs::canonicalize(&root).unwrap();
@@ -7702,12 +7691,7 @@ mod tests {
         let py = "x: int = \"oops\"\n";
         std::fs::write(root.join("main.py"), py).unwrap();
         std::fs::write(root.join("README.md"), "# hi\n").unwrap();
-        let e = Engine::start(EngineConfig {
-            data_dir: d.path().join("data"),
-            opencode_bin: None,
-        })
-        .await
-        .unwrap();
+        let e = engine_without_agent(d.path()).await;
         let opened = e.open_project(root.to_str().unwrap()).await.unwrap();
         let pid = opened.project.id.clone();
         assert!(e.lsp_sync(&pid, "README.md", "# hi\n").await.is_err());
