@@ -267,16 +267,38 @@ fn base(w: &str) -> String {
     w.strip_suffix(".exe").unwrap_or(w).to_ascii_lowercase()
 }
 
-/// The program a segment runs and its arguments, after env assignments and
-/// wrappers such as `env`, `nohup`, `time`, `xargs` or `npx`.
+/// The program a segment runs and its arguments, after env assignments,
+/// wrappers such as `env`, `nohup`, `time`, `xargs` or `npx`, and shell syntax
+/// that only groups commands: `(`, `{`, `!`, `if`/`then`/`do`..., a function's
+/// `name()` and a `case` pattern.
 fn program(words: &[String]) -> Option<(String, Vec<String>)> {
     let mut i = 0;
     while i < words.len() {
-        let w = &words[i];
+        let w = words[i].trim_start_matches(['(', '{']);
+        if w.is_empty() || is_keyword(w) || (w.ends_with(')') && !w.contains('(')) {
+            i += 1;
+            continue;
+        }
+        if w.contains("()") {
+            i += 1;
+            continue;
+        }
+        if w == "function" {
+            // `function name { cmd`: the name is not the command.
+            i += 2;
+            continue;
+        }
+        if w == "case" {
+            // `case x in a) cmd`: the command starts after the pattern.
+            i += 1;
+            while i < words.len() && !words[i].ends_with(')') {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
         let b = base(w);
-        if w.contains('=') && !w.starts_with('-') && !w.starts_with('=') && i == 0
-            || (i > 0 && w.contains('=') && is_wrapper(&base(&words[i - 1])))
-        {
+        if is_assignment(w) {
             i += 1;
             continue;
         }
@@ -294,6 +316,37 @@ fn program(words: &[String]) -> Option<(String, Vec<String>)> {
         return Some((b, words[i + 1..].to_vec()));
     }
     None
+}
+
+/// Shell reserved words that come before a command without being one.
+fn is_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "!" | "if"
+            | "then"
+            | "else"
+            | "elif"
+            | "fi"
+            | "do"
+            | "done"
+            | "while"
+            | "until"
+            | "esac"
+            | "}"
+            | ")"
+    )
+}
+
+/// `NAME=value`, a variable set for the command that follows.
+fn is_assignment(w: &str) -> bool {
+    match w.split_once('=') {
+        Some((name, _)) => {
+            let mut c = name.chars();
+            matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+                && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        }
+        None => false,
+    }
 }
 
 fn is_wrapper(b: &str) -> bool {
