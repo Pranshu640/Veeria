@@ -1296,6 +1296,7 @@ fn uri_path(u: &str, windows: bool) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
+            // Decoded on bytes: a `%` before a multibyte character must not split it.
             let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
             if let Some(b) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(b);
@@ -1358,6 +1359,15 @@ mod tests {
         let u = uri_for(p);
         assert_eq!(u, "file:///tmp/my%20project/a%23b.py");
         assert_eq!(path_from_uri(&u), "/tmp/my project/a#b.py");
+    }
+
+    #[test]
+    fn uris_with_stray_percents_and_unencoded_text_do_not_panic() {
+        // A server may send a path it did not encode: `%` then a multibyte character.
+        assert_eq!(path_from_uri("file:///p/%aé.ts"), "/p/%aé.ts");
+        assert_eq!(path_from_uri("file:///p/%éa.ts"), "/p/%éa.ts");
+        assert_eq!(path_from_uri("file:///p/é%20x/%zz%"), "/p/é x/%zz%");
+        assert_eq!(path_from_uri("file:///p/%C3%A9.ts"), "/p/é.ts");
     }
 
     #[test]
