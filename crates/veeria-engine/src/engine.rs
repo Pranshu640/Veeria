@@ -4458,6 +4458,14 @@ impl Engine {
             .usage_since(today.saturating_sub(days.unwrap_or(30) as u64))
     }
 
+    /// Agent metrics per model and harness version (metrics.rs).
+    pub fn metrics_report(
+        &self,
+        filter: &crate::metrics::Filter,
+    ) -> Result<crate::metrics::Report> {
+        crate::metrics::report(&self.0.store, filter)
+    }
+
     /// Recently opened projects, newest first.
     pub fn projects_recent(&self) -> Result<Vec<ProjectSummary>> {
         Ok(self
