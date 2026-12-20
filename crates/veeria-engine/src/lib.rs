@@ -13,6 +13,7 @@ pub mod keys;
 pub mod learn;
 pub mod lsp;
 pub mod opencode;
+pub mod proc;
 pub mod risk;
 pub mod search;
 pub mod store;
