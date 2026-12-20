@@ -379,6 +379,32 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!p) throw new Error('This demo only keeps the canned threads');
         return p;
       }
+      case 'thread_rename': {
+        const { threadId, title } = args as ClientCalls['thread_rename'];
+        const t = title.split(/\s+/).filter(Boolean).join(' ').slice(0, 120);
+        if (!t) throw new Error('a chat needs a title');
+        const p = PAST.find((x) => x.thread.id === threadId);
+        if (p) p.thread = { ...p.thread, title: t, updatedAt: Date.now() };
+        else if (threadId === current.id) current = { ...current, title: t, updatedAt: Date.now() };
+        else throw new Error(`unknown thread ${threadId}`);
+        const thread = { id: threadId, projectId: 'demo', title: t, mode: 'review' as const, status: p ? p.thread.status : ('idle' as const) };
+        // The UI drops events of other threads only on the real core, so the demo only tells about its live one.
+        if (threadId === current.id) emit({ type: 'thread.updated', thread });
+        return thread;
+      }
+      case 'thread_delete': {
+        // As the core: refused while one of the thread's steps is under review.
+        const { threadId } = args as ClientCalls['thread_delete'];
+        const i = PAST.findIndex((x) => x.thread.id === threadId);
+        if (i >= 0) PAST.splice(i, 1);
+        else if (threadId === current.id) {
+          if (stage === 'running') throw new Error('this chat has a change under review: finish or skip that step before deleting the chat');
+          current = { ...current, title: 'New thread', updatedAt: Date.now() };
+          stage = 'idle';
+        } else throw new Error(`unknown thread ${threadId}`);
+        emit({ type: 'thread.deleted', threadId, projectId: 'demo' });
+        return;
+      }
       case 'command_answer': {
         const { runId, approve, note } = args as ClientCalls['command_answer'];
         const run = runs.get(runId);
