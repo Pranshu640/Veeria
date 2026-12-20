@@ -3771,7 +3771,10 @@ impl Engine {
         };
         let cleared = {
             let mut st = self.0.st.lk();
-            let q = st.qsets.get_mut(set_id).unwrap();
+            let q = st
+                .qsets
+                .get_mut(set_id)
+                .ok_or_else(|| anyhow!("unknown question set {set_id}"))?;
             for k in answers.keys() {
                 *q.attempts.entry(k.clone()).or_insert(0) += 1;
             }
