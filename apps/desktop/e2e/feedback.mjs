@@ -66,7 +66,9 @@ await step('a long non-ASCII report still fits GitHub\'s URL limit', async () =>
 });
 await step('a report that cannot gather diagnostics can still be sent', async () => {
   await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { configurable: true, get() { throw new Error('no agent'); } }));
+  await dialog.waitFor({ state: 'detached', timeout: 3000 });
   await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
+  await dialog.waitFor({ timeout: 3000 });
   await dialog.getByLabel('What happened').fill('Diagnostics broke.');
   await dialog.getByRole('checkbox').check();
   const pre = dialog.locator('.vx-fb-preview pre');
