@@ -579,6 +579,20 @@ pub fn keep_line(r: &Row) -> Option<String> {
     ))
 }
 
+/// [`keep_line`] for one model on one harness, from everything stored.
+pub fn keep_line_for(store: &Store, model: &str, harness: &str) -> Option<String> {
+    let f = Filter {
+        model: Some(model.into()),
+        ..Default::default()
+    };
+    let r = report(store, &f).ok()?;
+    let row = r
+        .rows
+        .iter()
+        .find(|x| x.model == model && x.harness == harness)?;
+    keep_line(row)
+}
+
 /// What changed from `a` to `b`, metric by metric, for the totals and for
 /// each model in both.
 pub fn diff(a: &Report, b: &Report) -> String {

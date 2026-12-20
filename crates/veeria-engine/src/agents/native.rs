@@ -106,6 +106,12 @@ impl Api {
         .to_string()
     }
 
+    /// Whether the API takes `stream_options.include_usage` (token counts in
+    /// the last streamed chunk). Others may still send usage on their own.
+    fn streams_usage(self) -> bool {
+        matches!(self, Api::OpenAi | Api::OpenRouter)
+    }
+
     fn chat_path(self) -> &'static str {
         match self {
             Api::Anthropic => "/messages",
@@ -504,6 +510,38 @@ pub struct Reply {
     pub calls: Vec<Call>,
     /// Anthropic thinking blocks, sent back as they came.
     pub thinking: Vec<Value>,
+    /// Tokens the call used, when the provider said.
+    pub usage: crate::metrics::Tokens,
+}
+
+/// Reads a provider's token counts into `t`. OpenAI-style `prompt_tokens`
+/// include cached tokens; Anthropic counts cache reads and writes apart.
+pub fn read_usage(style: Style, u: &Value, t: &mut crate::metrics::Tokens) {
+    let n = |v: &Value| v.as_u64();
+    match style {
+        Style::OpenAi => {
+            if let Some(i) = n(&u["prompt_tokens"]) {
+                t.input = i;
+            }
+            if let Some(o) = n(&u["completion_tokens"]) {
+                t.output = o;
+            }
+            if let Some(c) = n(&u["prompt_tokens_details"]["cached_tokens"]) {
+                t.cached = c;
+            }
+        }
+        Style::Anthropic => {
+            if let Some(i) = n(&u["input_tokens"]) {
+                let read = n(&u["cache_read_input_tokens"]).unwrap_or(0);
+                let write = n(&u["cache_creation_input_tokens"]).unwrap_or(0);
+                t.input = i + read + write;
+                t.cached = read;
+            }
+            if let Some(o) = n(&u["output_tokens"]) {
+                t.output = o;
+            }
+        }
+    }
 }
 
 /// Folds one streamed event (a parsed `data:` line) into the reply. Returns
@@ -523,6 +561,11 @@ pub fn fold(
     }
     match style {
         Style::OpenAi => {
+            for u in [&ev["usage"], &ev["x_groq"]["usage"]] {
+                if u.is_object() {
+                    read_usage(style, u, &mut r.usage);
+                }
+            }
             let d = &ev["choices"][0]["delta"];
             if d.is_null() {
                 return Ok(None);
@@ -570,6 +613,14 @@ pub fn fold(
             }
         }
         Style::Anthropic => match ev["type"].as_str().unwrap_or("") {
+            "message_start" => {
+                read_usage(style, &ev["message"]["usage"], &mut r.usage);
+                Ok(None)
+            }
+            "message_delta" => {
+                read_usage(style, &ev["usage"], &mut r.usage);
+                Ok(None)
+            }
             "content_block_start" => {
                 let b = &ev["content_block"];
                 match b["type"].as_str() {
@@ -706,6 +757,9 @@ impl Turn {
         for _ in 0..MAX_STEPS {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
             let reply = self.call_model(&message_id).await?;
+            if !reply.usage.is_empty() {
+                self.send(AgentEvent::Usage(reply.usage));
+            }
             if !reply.text.trim().is_empty() {
                 self.send(AgentEvent::MessageDone {
                     message_id: message_id.clone(),
@@ -776,10 +830,13 @@ impl Turn {
 
     async fn call_model(&self, message_id: &str) -> Result<Reply> {
         let style = self.api.style();
-        let body = {
+        let mut body = {
             let h = self.history.lk();
             request_body(style, &self.model, &self.instructions, &h)
         };
+        if self.api.streams_usage() {
+            body["stream_options"] = json!({"include_usage": true});
+        }
         let url = format!("{}{}", self.api.base_url(), self.api.chat_path());
         let r = authed(self.api, http().post(url), &self.key)
             .json(&body)
@@ -911,6 +968,7 @@ fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
             e["message"].as_str().unwrap_or("request failed")
         ));
     }
+    read_usage(style, &v["usage"], &mut r.usage);
     match style {
         Style::OpenAi => {
             let m = &v["choices"][0]["message"];
@@ -1192,6 +1250,33 @@ mod tests {
             .unwrap()
             .iter()
             .any(|t| t["name"] == "veeria_propose"));
+    }
+
+    #[test]
+    fn token_usage_is_read_from_both_styles() {
+        let mut r = Reply::default();
+        let mut th = false;
+        fold(Style::OpenAi, &mut r, &json!({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 80, "prompt_tokens_details": {"cached_tokens": 1000}}}), &mut th).unwrap();
+        assert_eq!(
+            (r.usage.input, r.usage.output, r.usage.cached),
+            (1200, 80, 1000)
+        );
+        let mut r = Reply::default();
+        fold(Style::OpenAi, &mut r, &json!({"choices": [{"delta": {}, "finish_reason": "stop"}], "x_groq": {"usage": {"prompt_tokens": 9, "completion_tokens": 3}}}), &mut th).unwrap();
+        assert_eq!((r.usage.input, r.usage.output), (9, 3));
+        let mut r = Reply::default();
+        fold(Style::Anthropic, &mut r, &json!({"type": "message_start", "message": {"usage": {"input_tokens": 50, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 50, "output_tokens": 1}}}), &mut th).unwrap();
+        fold(
+            Style::Anthropic,
+            &mut r,
+            &json!({"type": "message_delta", "usage": {"output_tokens": 42}}),
+            &mut th,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.usage.input, r.usage.output, r.usage.cached),
+            (1000, 42, 900)
+        );
     }
 
     #[test]
