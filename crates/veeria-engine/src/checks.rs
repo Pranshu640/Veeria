@@ -292,7 +292,20 @@ pub async fn snapshot(
     let result = async {
         // Keep the bytes as they are on disk: with `core.autocrlf` (the Windows default)
         // `git add` would store LF, and a rewind writes blobs back verbatim.
-        git(root, &["-c", "core.autocrlf=false", "add", "-A", "."], &env).await?;
+        git(
+            root,
+            &[
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "core.safecrlf=false",
+                "add",
+                "-A",
+                ".",
+            ],
+            &env,
+        )
+        .await?;
         let mut message = message.to_string();
         let mut trailers = vec![];
         let prefix = git(root, &["rev-parse", "--show-prefix"], &[]).await?;
@@ -301,7 +314,16 @@ pub async fn snapshot(
             if p.exists() {
                 git(
                     root,
-                    &["-c", "core.autocrlf=false", "add", "-f", "--", f],
+                    &[
+                        "-c",
+                        "core.autocrlf=false",
+                        "-c",
+                        "core.safecrlf=false",
+                        "add",
+                        "-f",
+                        "--",
+                        f,
+                    ],
                     &env,
                 )
                 .await?;
