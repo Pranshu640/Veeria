@@ -6,22 +6,33 @@ async function veeria(name: string, args: unknown, ctx: { sessionID: string; abo
   const base = process.env.VEERIA_BRIDGE_URL
   const headers = { "content-type": "application/json", "x-veeria-token": process.env.VEERIA_BRIDGE_TOKEN ?? "" }
   if (!base) return "veeria is not running, so this tool is unavailable. Tell the person."
-  const start = await fetch(`${base}/call`, { method: "POST", headers, body: JSON.stringify({ tool: name, sessionID: ctx.sessionID, args }) })
-  if (!start.ok) return `veeria refused the call: ${await start.text()}`
-  const { id } = (await start.json()) as { id: string }
+  const cancelled = "Cancelled by the person."
+  let id: string
+  try {
+    const start = await fetch(`${base}/call`, { method: "POST", headers, body: JSON.stringify({ tool: name, sessionID: ctx.sessionID, args }), signal: ctx.abort })
+    if (!start.ok) return `veeria refused the call: ${await start.text()}`
+    id = ((await start.json()) as { id: string }).id
+  } catch (e) {
+    if (ctx.abort.aborted) return cancelled
+    throw e
+  }
   const onAbort = () => { fetch(`${base}/cancel/${id}`, { method: "POST", headers }).catch(() => {}) }
   ctx.abort.addEventListener("abort", onAbort)
   try {
     while (!ctx.abort.aborted) {
       try {
-        const r = await fetch(`${base}/wait/${id}`, { headers })
+        // The signal ends the long-poll as soon as the call is cancelled.
+        const r = await fetch(`${base}/wait/${id}`, { headers, signal: ctx.abort })
+        // veeria restarted or dropped the call: no answer will come.
+        if (r.status === 404 || r.status === 401) return "veeria lost track of this call (it may have restarted). Call the tool again."
         const body = (await r.json()) as { done: boolean; output?: string }
         if (body.done) return body.output ?? ""
       } catch {
+        if (ctx.abort.aborted) break
         await new Promise((res) => setTimeout(res, 1000))
       }
     }
-    return "Cancelled by the person."
+    return cancelled
   } finally {
     ctx.abort.removeEventListener("abort", onAbort)
   }

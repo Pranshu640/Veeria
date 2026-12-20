@@ -1084,6 +1084,10 @@ pub enum ServerEvent {
         project_id: Option<Id>,
         settings: SettingsSnapshot,
     },
+    /// OpenCode, started in the background after the project opened, could not start.
+    /// The project stays open; `agent_start` retries.
+    #[serde(rename = "agent.unavailable")]
+    AgentUnavailable { project_id: Id, message: String },
 }
 
 /// Calls from the UI to the core, invoked as `plugin:veeria|<name>`.
@@ -1249,6 +1253,9 @@ pub mod calls {
             pub app: Option<AppSettings>,
             pub project: Option<ProjectSettings>,
         }
+        /// An image pasted into the message box, as base64 (a `data:` prefix allowed).
+        /// Saved under veeria's data folder; returns the path to attach.
+        pub struct AttachPaste { pub name: String, pub data: String }
     }
 }
 

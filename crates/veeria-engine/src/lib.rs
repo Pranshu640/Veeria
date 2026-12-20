@@ -12,7 +12,10 @@ pub mod hunks;
 pub mod keys;
 pub mod learn;
 pub mod lsp;
+pub mod metrics;
 pub mod opencode;
+pub mod pasted;
+pub mod proc;
 pub mod risk;
 pub mod search;
 pub mod store;
@@ -28,6 +31,8 @@ pub(crate) trait LockExt<T: ?Sized> {
 }
 
 impl<T: ?Sized> LockExt<T> for std::sync::Mutex<T> {
+    // The one place `lock()` is allowed (clippy.toml): it recovers a poisoned lock.
+    #[allow(clippy::disallowed_methods)]
     fn lk(&self) -> std::sync::MutexGuard<'_, T> {
         self.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

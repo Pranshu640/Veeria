@@ -8,6 +8,7 @@ import { useOnboarding, openSample } from '../onboarding/sample';
 import type { IconName } from '../shell/Icon';
 import { MD_PREFIX, isMarkdown } from '../preview/kinds';
 import { monaco } from '../editor/monaco';
+import { cycleThread, focusComposer } from '../agent/threadNav';
 
 /** Runs a Monaco action in the editor showing the active file. */
 function editorAction(id: string) {
@@ -118,8 +119,8 @@ export const COMMANDS: Command[] = [
   { id: 'terminal.find', title: 'Find in terminal', category: 'Terminal', keys: ['mod+f'], icon: 'search', scope: 'terminal', when: () => { const s = st(); return !!s.project && s.termOpen && s.bottom === 'terminal'; }, run: () => window.dispatchEvent(new Event('vx-terminal-find')) },
   { id: 'view.markdownPreview', title: 'Open Markdown preview to the side', category: 'View', keys: ['mod+shift+v'], icon: 'learn', when: () => { const a = st().active; return !!a && (isMarkdown(a) || a.startsWith(MD_PREFIX)); }, run: () => { const a = st().active!; if (a.startsWith(MD_PREFIX)) st().open(a.slice(MD_PREFIX.length)); else st().splitRight(MD_PREFIX + a); } },
   { id: 'editor.format', title: 'Format document', category: 'Edit', icon: 'code', hint: 'language server', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.formatDocument') },
-  { id: 'editor.outline', title: 'Go to symbol in file', category: 'Go', icon: 'code', hint: '⌘⇧O', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickOutline') },
-  { id: 'editor.quickFix', title: 'Quick fix', category: 'Edit', icon: 'code', hint: '⌘.', when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickFix') },
+  { id: 'editor.outline', title: 'Go to symbol in file', category: 'Go', icon: 'code', get hint() { return showChord('mod+shift+o'); }, when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickOutline') },
+  { id: 'editor.quickFix', title: 'Quick fix', category: 'Edit', icon: 'code', get hint() { return showChord('mod+.'); }, when: () => !!st().active && !isViewTab(st().active!), run: () => editorAction('editor.action.quickFix') },
   { id: 'view.split', title: 'Split editor right', category: 'View', keys: ['mod+\\'], icon: 'split', menu: 'view', sep: true, when: () => !!st().active, run: () => st().splitRight() },
   { id: 'view.group1', title: 'Focus first editor group', category: 'View', keys: ['mod+1'], when: () => st().groups.length > 1, run: () => st().focusGroup(0) },
   { id: 'view.group2', title: 'Focus second editor group', category: 'View', keys: ['mod+2'], when: () => st().groups.length > 1, run: () => st().focusGroup(1) },
@@ -146,6 +147,10 @@ export const COMMANDS: Command[] = [
 
   // veeria
   { id: 'lumi.newThread', title: 'New thread', category: 'Agent', keys: ['mod+alt+n'], icon: 'plus', menu: 'agent', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
+  { id: 'lumi.stop', title: 'Stop veeria', category: 'Agent', keys: ['mod+alt+.'], icon: 'close', hint: 'ends the running turn', menu: 'agent', when: () => hasProject() && (st().thread.status === 'working' || st().thread.status === 'awaiting-you'), run: () => st().stop() },
+  { id: 'lumi.focus', title: 'Message veeria', category: 'Agent', keys: ['mod+alt+i'], icon: 'send', hint: 'focus the message box', menu: 'agent', when: hasProject, run: focusComposer },
+  { id: 'lumi.nextThread', title: 'Next thread', category: 'Agent', keys: ['mod+alt+]'], icon: 'history', when: hasProject, run: () => void cycleThread(1).catch(() => undefined) },
+  { id: 'lumi.prevThread', title: 'Previous thread', category: 'Agent', keys: ['mod+alt+['], icon: 'history', when: hasProject, run: () => void cycleThread(-1).catch(() => undefined) },
   { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'Agent', keys: ['mod+enter'], icon: 'check', menu: 'agent', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
   { id: 'lumi.explain', title: 'Explain this function', category: 'Agent', icon: 'ask', menu: 'agent', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
   { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'Agent', icon: 'play', hint: 'how this project starts', menu: 'agent', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
@@ -248,6 +253,8 @@ export function matches(e: KeyboardEvent, chord: string): boolean {
 }
 
 const SYM: Record<string, string> = { enter: '↵', tab: '⇥', left: '←', right: '→', up: '↑', down: '↓', escape: 'Esc', space: 'Space', backspace: '⌫', delete: '⌦' };
+// Windows and Linux spell these keys out, as their keyboards and other apps do.
+const WORDS: Record<string, string> = { ...SYM, enter: 'Enter', tab: 'Tab', backspace: 'Backspace', delete: 'Delete' };
 
 /** "mod+shift+t" as ⌘⇧T on macOS and Ctrl+Shift+T elsewhere. */
 export function showChord(chord: string): string {
@@ -255,7 +262,7 @@ export function showChord(chord: string): string {
   // A chord ending in the plus key ("+" or "mod++") splits into empty parts.
   let key = parts.pop()!;
   if (key === '') { key = '+'; while (parts.length && parts[parts.length - 1] === '') parts.pop(); }
-  const k = SYM[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1));
+  const k = (isMac ? SYM : WORDS)[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1));
   if (isMac) {
     const m: Record<string, string> = { ctrl: '⌃', alt: '⌥', shift: '⇧', mod: '⌘', meta: '⌘' };
     const order = ['ctrl', 'alt', 'shift', 'mod', 'meta'];

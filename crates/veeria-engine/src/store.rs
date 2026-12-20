@@ -73,6 +73,15 @@ ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE rewinds ADD COLUMN after_ref TEXT;
 "#,
+    // v6: agent metrics per model and harness version (VEE-099, see metrics.rs).
+    // Kept apart from `events` so deleting a thread's chat keeps the measurements.
+    r#"
+CREATE TABLE agent_metrics (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, thread_id TEXT NOT NULL,
+    step_id TEXT, model TEXT NOT NULL, harness TEXT NOT NULL, kind TEXT NOT NULL,
+    detail TEXT);
+CREATE INDEX agent_metrics_thread ON agent_metrics(thread_id, seq);
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -745,6 +754,68 @@ impl Store {
         Ok(n)
     }
 
+    // ---- agent metrics (metrics.rs)
+
+    pub fn add_metric(&self, m: &MetricRow) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO agent_metrics(at, thread_id, step_id, model, harness, kind, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![m.at as i64, m.thread_id, m.step_id, m.model, m.harness, m.kind, m.detail],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Metric rows since `since` (ms), oldest first.
+    pub fn metrics_since(&self, since: u64) -> Result<Vec<MetricRow>> {
+        self.with(|db| {
+            let mut st = db.prepare(
+                "SELECT at, thread_id, step_id, model, harness, kind, detail FROM agent_metrics WHERE at >= ?1 ORDER BY seq",
+            )?;
+            let rows = st.query_map(params![since as i64], |r| {
+                Ok(MetricRow {
+                    at: r.get::<_, i64>(0)? as u64,
+                    thread_id: r.get(1)?,
+                    step_id: r.get(2)?,
+                    model: r.get(3)?,
+                    harness: r.get(4)?,
+                    kind: r.get(5)?,
+                    detail: r.get(6)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    /// The model and harness of a thread's latest `message` metric.
+    pub fn metric_thread_model(&self, thread_id: &str) -> Result<Option<(String, String)>> {
+        self.with(|db| {
+            db.query_row(
+                "SELECT model, harness FROM agent_metrics WHERE thread_id = ?1 AND kind = 'message' ORDER BY seq DESC LIMIT 1",
+                params![thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })
+    }
+
+    /// Stored proposals for these steps (hunks with their decisions).
+    pub fn proposals_for_steps(&self, step_ids: &[String]) -> Result<Vec<StoredProposal>> {
+        let mut out = vec![];
+        for id in step_ids {
+            let body: Option<String> = self.with(|db| {
+                db.query_row(
+                    "SELECT body FROM proposals WHERE step_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
+            })?;
+            out.extend(body.and_then(|b| uj::<StoredProposal>(&b)));
+        }
+        Ok(out)
+    }
+
     pub fn log_tuning(&self, at: u64, kind: &str, body: &serde_json::Value) -> Result<()> {
         self.with(|db| {
             db.execute(
@@ -787,6 +858,18 @@ fn row_thread(r: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         updated_at: r.get::<_, i64>(6)? as u64,
         message_count: r.get::<_, i64>(7)? as u32,
     })
+}
+
+/// One measurement of an agent run (see metrics.rs for the kinds).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetricRow {
+    pub at: u64,
+    pub thread_id: String,
+    pub step_id: Option<String>,
+    pub model: String,
+    pub harness: String,
+    pub kind: String,
+    pub detail: Option<String>,
 }
 
 /// See [`Store::learning`].

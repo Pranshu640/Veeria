@@ -98,7 +98,7 @@ pub async fn check_version(bin: &Path) -> Result<String> {
     }
     let out = tokio::time::timeout(
         Duration::from_secs(20),
-        Command::new(bin)
+        crate::proc::command(bin)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -447,9 +447,37 @@ fn process_alive(pid: u32) -> bool {
             .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    image_name(pid).is_some()
+}
+
+#[cfg(not(any(unix, windows)))]
 fn process_alive(_pid: u32) -> bool {
     false
+}
+
+/// The executable name of the running process `pid` (`tasklist`), None when there is none.
+#[cfg(windows)]
+fn image_name(pid: u32) -> Option<String> {
+    let out = crate::proc::std_command("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    tasklist_image(&String::from_utf8_lossy(&out.stdout), pid)
+}
+
+/// The image name on the CSV row of `tasklist /FO CSV /NH` for `pid`. With no match
+/// tasklist prints an "INFO:" line instead of a row.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tasklist_image(out: &str, pid: u32) -> Option<String> {
+    out.lines().find_map(|l| {
+        let mut f = l.trim().split("\",\"");
+        let name = f.next()?.strip_prefix('"')?;
+        (f.next()? == pid.to_string()).then(|| name.to_string())
+    })
 }
 
 /// Written into a run's runtime dir so a later start can find a sidecar that outlived
@@ -469,7 +497,13 @@ fn is_opencode_server(pid: u32) -> bool {
         .is_some_and(|c| c.contains("opencode") && c.contains("serve"))
 }
 
-#[cfg(not(unix))]
+/// Windows: the image is the bundled sidecar (`opencode-<target>.exe`) or `opencode.exe`.
+#[cfg(windows)]
+fn is_opencode_server(pid: u32) -> bool {
+    image_name(pid).is_some_and(|n| n.to_ascii_lowercase().starts_with("opencode"))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn is_opencode_server(_pid: u32) -> bool {
     false
 }
@@ -493,7 +527,19 @@ fn stop_process(pid: u32) {
     kill("-KILL");
 }
 
-#[cfg(not(unix))]
+/// Windows has no SIGTERM for a console program without a window: stop it and what it
+/// started (`taskkill /T /F`).
+#[cfg(windows)]
+fn stop_process(pid: u32) {
+    let _ = crate::proc::std_command("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
 fn stop_process(_pid: u32) {}
 
 pub async fn spawn(
@@ -508,7 +554,7 @@ pub async fn spawn(
     let port = free_port()?;
     let password = random_token();
     let log = std::fs::File::create(iso.runtime.join("opencode.log"))?;
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::proc::command(bin);
     iso.apply(&mut cmd);
     // Provider keys come from veeria's own store, per run, never from a file OpenCode keeps.
     cmd.env("OPENCODE_AUTH_CONTENT", auth_json);
@@ -1001,5 +1047,81 @@ mod tests {
         assert!(mine.exists(), "the running veeria's own dir stays");
         let _ = other.kill();
         let _ = other.wait();
+    }
+
+    #[test]
+    fn reads_tasklist_rows() {
+        let row =
+            "\"opencode-x86_64-pc-windows-msvc.exe\",\"4242\",\"Console\",\"1\",\"80,124 K\"\r\n";
+        assert_eq!(
+            tasklist_image(row, 4242).as_deref(),
+            Some("opencode-x86_64-pc-windows-msvc.exe")
+        );
+        assert_eq!(tasklist_image(row, 42), None);
+        let none = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert_eq!(tasklist_image(none, 4242), None);
+    }
+
+    /// The Windows version of the sweep test: a copy of ping.exe named opencode.exe stands
+    /// in for the sidecar, a plain ping for a process that only has a reused pid on file.
+    #[cfg(windows)]
+    #[test]
+    fn sweep_stops_sidecars_left_by_a_dead_veeria_on_windows() {
+        let d = tempfile::tempdir().unwrap();
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let ping = Path::new(&sys).join("System32").join("PING.EXE");
+        let fake = d.path().join("opencode.exe");
+        std::fs::copy(&ping, &fake).unwrap();
+        let long = ["-n", "30", "127.0.0.1"];
+        let quiet = |c: &mut std::process::Command| {
+            c.args(long).stdout(Stdio::null());
+        };
+        let mut sidecar = std::process::Command::new(&fake);
+        quiet(&mut sidecar);
+        let mut sidecar = sidecar.spawn().unwrap();
+        let mut other = std::process::Command::new(&ping);
+        quiet(&mut other);
+        let mut other = other.spawn().unwrap();
+        let mut gone = std::process::Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+
+        let runtime = d.path().join("runtime");
+        let orphan = runtime.join(format!("{dead}-aaaaaaaa"));
+        let reused = runtime.join(format!("{dead}-bbbbbbbb"));
+        let running = runtime.join(format!("{}-cccccccc", other.id()));
+        let mine = runtime.join(format!("{}-dddddddd", std::process::id()));
+        for (dir, pid) in [
+            (&orphan, sidecar.id()),
+            (&reused, other.id()),
+            (&running, sidecar.id()),
+            (&mine, sidecar.id()),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(SIDECAR_PID_FILE), pid.to_string()).unwrap();
+        }
+
+        assert!(process_alive(sidecar.id()) && is_opencode_server(sidecar.id()));
+        assert!(!is_opencode_server(other.id()));
+        assert!(!process_alive(dead));
+        assert_eq!(Isolation::sweep(d.path()), 1);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            sidecar.try_wait().unwrap().is_some(),
+            "the orphaned sidecar was stopped"
+        );
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "a reused pid is not ours to stop"
+        );
+        assert!(!orphan.exists() && !reused.exists());
+        assert!(running.exists(), "a running veeria's dir stays");
+        assert!(mine.exists(), "the running veeria's own dir stays");
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = sidecar.kill();
     }
 }

@@ -69,11 +69,13 @@ impl ProjectIndex {
         &self.root
     }
 
-    /// Rescans the project, re-parsing only files whose mtime changed.
+    /// Rescans the project, re-parsing only files whose mtime changed. Parsing runs on
+    /// all cores; the walk and the result are the same as a one-thread scan.
     pub fn refresh(&mut self) {
         let mut seen = HashSet::new();
         let mut stack = vec![self.root.clone()];
         let mut count = 0;
+        let mut todo: Vec<(String, PathBuf, Option<SystemTime>)> = vec![];
         while let Some(dir) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else {
                 continue;
@@ -109,12 +111,11 @@ impl ProjectIndex {
                 {
                     continue;
                 }
-                if let Ok(src) = std::fs::read_to_string(&p) {
-                    if let Some(fs) = parse(&rel, &src) {
-                        self.files.insert(rel, (mtime, fs));
-                    }
-                }
+                todo.push((rel, p, mtime));
             }
+        }
+        for (rel, mtime, fs) in parse_all(todo) {
+            self.files.insert(rel, (mtime, fs));
         }
         self.files.retain(|k, _| seen.contains(k));
     }
@@ -214,6 +215,51 @@ impl ProjectIndex {
         }
         out
     }
+}
+
+/// Below this many files, threads cost more than they save.
+const PARALLEL_MIN_FILES: usize = 32;
+
+type Parsed = (String, Option<SystemTime>, FileSymbols);
+
+/// Reads and parses files, spread over the machine's cores. Unreadable files and
+/// unsupported languages are left out, as in a one-thread scan.
+fn parse_all(todo: Vec<(String, PathBuf, Option<SystemTime>)>) -> Vec<Parsed> {
+    let one = |(rel, p, mtime): &(String, PathBuf, Option<SystemTime>)| -> Option<Parsed> {
+        let src = std::fs::read_to_string(p).ok()?;
+        parse(rel, &src).map(|fs| (rel.clone(), *mtime, fs))
+    };
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(todo.len() / PARALLEL_MIN_FILES)
+        .max(1);
+    if threads == 1 {
+        return todo.iter().filter_map(one).collect();
+    }
+    // Workers take the next file from a shared counter, so one slow file does not hold
+    // up a fixed slice of the list.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = vec![];
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = todo.get(i) else { break };
+                        out.extend(one(item));
+                    }
+                    out
+                })
+            })
+            .collect();
+        // A worker that panicked loses its files; the others still count.
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 fn rel_path(root: &Path, p: &Path) -> String {
@@ -806,6 +852,47 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, src).unwrap();
+    }
+
+    #[test]
+    fn parallel_refresh_matches_parsing_each_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut expect = ProjectIndex::new(root);
+        for i in 0..(PARALLEL_MIN_FILES * 4) {
+            let (rel, src) = if i % 2 == 0 {
+                (
+                    format!("src/m{i}.ts"),
+                    format!("export function f{i}() {{ return g{i}(); }}\nfunction g{i}() {{ return {i}; }}\n"),
+                )
+            } else {
+                (
+                    format!("py/m{i}.py"),
+                    format!("def h{i}():\n    return f{}()\n", i - 1),
+                )
+            };
+            write(root, &rel, &src);
+            expect.set_file(&rel, &src);
+        }
+        write(root, "README.md", "not code\n");
+        let mut idx = ProjectIndex::new(root);
+        idx.refresh();
+        let got: Vec<_> = idx
+            .files()
+            .map(|(f, s)| (f.clone(), s.symbols.clone()))
+            .collect();
+        let want: Vec<_> = expect
+            .files()
+            .map(|(f, s)| (f.clone(), s.symbols.clone()))
+            .collect();
+        assert_eq!(got.len(), PARALLEL_MIN_FILES * 4);
+        assert_eq!(got, want);
+
+        // A second refresh keeps unchanged files and drops deleted ones.
+        std::fs::remove_file(root.join("src/m0.ts")).unwrap();
+        idx.refresh();
+        assert!(idx.file("src/m0.ts").is_none());
+        assert_eq!(idx.files().count(), PARALLEL_MIN_FILES * 4 - 1);
     }
 
     #[test]

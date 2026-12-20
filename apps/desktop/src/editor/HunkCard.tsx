@@ -162,7 +162,7 @@ export function HunkCard({ unit, index, total }: { unit: ReviewUnit; index: numb
             </button>
           ) : (
             <button className="btn primary sm" onClick={() => confirmSymbol(h.stepId, h.symbol)}>
-              <Icon name="check" size={13} /> Confirm {h.symbol === 'imports' ? '' : <code>{h.symbol}</code>} <kbd>↵</kbd>
+              <Icon name="check" size={13} /> Confirm {h.symbol === 'imports' ? '' : <code>{h.symbol}</code>} <kbd>{showChord('enter')}</kbd>
             </button>
           )}
           <button className="btn sm danger" onClick={reject}>

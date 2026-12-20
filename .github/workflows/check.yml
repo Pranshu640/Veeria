@@ -44,6 +44,7 @@ jobs:
           workspaces: |
             . -> target
             apps/desktop/src-tauri -> target
+            crates/tauri-plugin-veeria -> target
 
       - run: pnpm install --frozen-lockfile
 
@@ -56,3 +57,51 @@ jobs:
         env:
           CHROME: ${{ runner.os == 'macOS' && '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' || '/usr/bin/google-chrome' }}
         run: pnpm check
+
+  # Windows has no `pnpm check` (its steps use POSIX shell syntax), so the steps that
+  # exercise platform code run one by one: the UI build the shell embeds, clippy for the
+  # engine and the desktop shell, and the engine tests.
+  windows:
+    name: check (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> target
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Fetch OpenCode
+        run: node scripts/fetch-opencode.mjs --skip-deps
+
+      - name: Build UI
+        run: pnpm -s build
+
+      - name: Clippy engine
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy desktop shell
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test engine
+        env:
+          VEERIA_KEYSTORE: memory
+        run: cargo test --workspace
