@@ -81,7 +81,7 @@ GitHub contribution graph once it is on main. Set this in every clone:
 
 ```sh
 git config user.name Pranshu640
-git config user.email 178651419+Pranshu640@users.noreply.github.com
+git config user.email pranshubansal603@gmail.com
 ```
 
 All history was rewritten to this author on 2026-12-10 in a one-time force-push
