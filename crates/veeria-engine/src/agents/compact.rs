@@ -161,7 +161,14 @@ fn pinned_args(name: &str, args: &Value) -> String {
     }
     let mut a = args.clone();
     if let Some(o) = a.as_object_mut() {
-        for big in ["content", "newContent", "new_content", "text", "edits", "patch"] {
+        for big in [
+            "content",
+            "newContent",
+            "new_content",
+            "text",
+            "edits",
+            "patch",
+        ] {
             if o.remove(big).is_some() {
                 o.insert(big.into(), json!("[dropped]"));
             }
@@ -194,20 +201,18 @@ pub fn digest(style: Style, older: &[Value]) -> String {
         }
         calls.insert(id.into(), (name.into(), args));
     };
-    let answer = |out: &mut Vec<String>,
-                      calls: &HashMap<String, (String, Value)>,
-                      id: &str,
-                      text: &str| {
-        if let Some((name, args)) = calls.get(id) {
-            if name.contains("veeria_") {
-                out.push(format!(
-                    "veeria tool {name} {} answered:\n{}",
-                    pinned_args(name, args),
-                    text.trim()
-                ));
+    let answer =
+        |out: &mut Vec<String>, calls: &HashMap<String, (String, Value)>, id: &str, text: &str| {
+            if let Some((name, args)) = calls.get(id) {
+                if name.contains("veeria_") {
+                    out.push(format!(
+                        "veeria tool {name} {} answered:\n{}",
+                        pinned_args(name, args),
+                        text.trim()
+                    ));
+                }
             }
-        }
-    };
+        };
     for m in older {
         let role = m["role"].as_str().unwrap_or("");
         match (style, role) {
@@ -216,9 +221,10 @@ pub fn digest(style: Style, older: &[Value]) -> String {
                 let t = text_of(&m["content"]);
                 out.push(t[BOUNDARY.len()..].trim().to_string());
             }
-            (Style::OpenAi, "user") => {
-                out.push(format!("The person said:\n{}", text_of(&m["content"]).trim()))
-            }
+            (Style::OpenAi, "user") => out.push(format!(
+                "The person said:\n{}",
+                text_of(&m["content"]).trim()
+            )),
             (Style::Anthropic, "user") => {
                 let content = &m["content"];
                 let results: Vec<&Value> = content
@@ -230,7 +236,12 @@ pub fn digest(style: Style, older: &[Value]) -> String {
                         Value::String(s) => s.clone(),
                         c => text_of(c),
                     };
-                    answer(&mut out, &calls, r["tool_use_id"].as_str().unwrap_or(""), &text);
+                    answer(
+                        &mut out,
+                        &calls,
+                        r["tool_use_id"].as_str().unwrap_or(""),
+                        &text,
+                    );
                 }
                 let said = text_of(content);
                 if results.is_empty() || !said.trim().is_empty() {
@@ -277,7 +288,12 @@ pub fn digest(style: Style, older: &[Value]) -> String {
             }
             (Style::OpenAi, "tool") => {
                 let text = text_of(&m["content"]);
-                answer(&mut out, &calls, m["tool_call_id"].as_str().unwrap_or(""), &text);
+                answer(
+                    &mut out,
+                    &calls,
+                    m["tool_call_id"].as_str().unwrap_or(""),
+                    &text,
+                );
             }
             _ => {}
         }
@@ -344,13 +360,12 @@ mod tests {
             assert!(ids.contains(&m["tool_call_id"].as_str().unwrap()));
         }
         // Everything the person and veeria said in the compacted part is there verbatim.
-        let kept_turns = c
-            .iter()
-            .filter(|m| m["role"] == "user")
-            .skip(1)
-            .count();
+        let kept_turns = c.iter().filter(|m| m["role"] == "user").skip(1).count();
         for t in 0..(30 - kept_turns - 1) {
-            assert!(d.contains(&format!("request {t}: change the cart")), "turn {t}");
+            assert!(
+                d.contains(&format!("request {t}: change the cart")),
+                "turn {t}"
+            );
             assert!(
                 d.contains(&format!(
                     "the person rejected cart_total: keep error messages short (reason {t})."

@@ -6100,6 +6100,10 @@ impl Engine {
                 });
             }
             AgentEvent::Usage(t) => self.0.metrics.tokens(&self.0.store, &thread_id, t),
+            AgentEvent::Note(text) => {
+                let pid = self.thread_project(&thread_id).ok();
+                self.log(pid.as_deref(), LogSource::Engine, LogLevel::Info, text);
+            }
             AgentEvent::Error(msg) => self.on_agent_error(&thread_id, &msg).await,
             AgentEvent::Idle => self.turn_idle(&thread_id),
             AgentEvent::Closed => {
