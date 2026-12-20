@@ -1,9 +1,11 @@
 //! Child processes. veeria is a windowed app on Windows (no console of its own), so every
 //! console program it starts (git, a shell, tsc, a language server, OpenCode, an agent CLI)
-//! would open a console window of its own. These builders start them without one; on other
-//! platforms they are plain `Command::new`.
+//! would open a console window of its own. These builders start them without one. Started
+//! from an AppImage on Linux, they also undo the AppImage's environment (see
+//! [`appimage_env`]). Elsewhere they are plain `Command::new`.
 
 use std::ffi::OsStr;
+use std::sync::OnceLock;
 
 /// CREATE_NO_WINDOW: the child gets a console without a window, and its own children share it.
 #[cfg(windows)]
@@ -11,23 +13,85 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// `std::process::Command::new(program)`, without a console window on Windows.
 pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
-    #[allow(unused_mut)]
     let mut c = std::process::Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(CREATE_NO_WINDOW);
     }
+    for (k, v) in env_fixes() {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
     c
 }
 
 /// `tokio::process::Command::new(program)`, without a console window on Windows.
 pub fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
-    #[allow(unused_mut)]
     let mut c = tokio::process::Command::new(program);
     #[cfg(windows)]
     c.creation_flags(CREATE_NO_WINDOW);
+    for (k, v) in env_fixes() {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
     c
+}
+
+/// [`appimage_env`] for this process, worked out once.
+pub fn env_fixes() -> &'static [(String, Option<String>)] {
+    static FIXES: OnceLock<Vec<(String, Option<String>)>> = OnceLock::new();
+    FIXES.get_or_init(|| {
+        // vars() panics on a value that is not UTF-8; such a variable is not one of these.
+        let vars = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        appimage_env(vars)
+    })
+}
+
+/// Variables the AppImage launcher set for veeria's own GTK and WebKit, which the person's
+/// programs must not inherit: GTK would load modules and schemas from inside the image
+/// (gone once veeria quits), and `GDK_BACKEND=x11` would push every GUI program started from
+/// the terminal off Wayland. Returns what to change (`None` removes the variable); empty when
+/// veeria does not run from an AppImage.
+pub fn appimage_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Option<String>)> {
+    let vars: Vec<(String, String)> = vars.collect();
+    let get = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let (Some(appdir), Some(_)) = (get("APPDIR"), get("APPIMAGE")) else {
+        return vec![];
+    };
+    let appdir = appdir.trim_end_matches('/');
+    if appdir.is_empty() {
+        return vec![];
+    }
+    let inside = |p: &str| p == appdir || p.starts_with(&format!("{appdir}/"));
+    // Set by the AppImage runtime and the GTK hook without pointing into the image.
+    const LAUNCHER: &[&str] = &[
+        "APPDIR",
+        "APPIMAGE",
+        "ARGV0",
+        "OWD",
+        "GDK_BACKEND",
+        "GTK_THEME",
+    ];
+    let mut out = vec![];
+    for (k, v) in &vars {
+        if LAUNCHER.contains(&k.as_str()) {
+            out.push((k.clone(), None));
+        } else if v.contains(':') && v.split(':').any(inside) {
+            // A search path: keep the person's entries.
+            let kept: Vec<&str> = v.split(':').filter(|p| !inside(p)).collect();
+            let kept = kept.join(":");
+            out.push((k.clone(), (!kept.is_empty()).then_some(kept)));
+        } else if inside(v) {
+            out.push((k.clone(), None));
+        }
+    }
+    out
 }
 
 /// `script` run by the platform shell: `sh -c` on unix, `cmd /d /s /c` on Windows.
@@ -77,6 +141,60 @@ mod tests {
         assert!(git.status.success());
         let git = super::std_command("git").arg("--version").output().unwrap();
         assert!(git.status.success());
+    }
+
+    /// The environment linuxdeploy's AppRun and GTK hook give a Tauri AppImage.
+    #[test]
+    fn undoes_the_appimage_environment() {
+        let app = "/tmp/.mount_veeriaX1";
+        let env = [
+            ("APPDIR", app.to_string()),
+            ("APPIMAGE", "/home/u/veeria.AppImage".into()),
+            ("ARGV0", "./veeria.AppImage".into()),
+            ("OWD", "/home/u".into()),
+            ("GDK_BACKEND", "x11".into()),
+            ("GTK_THEME", "Adwaita:dark".into()),
+            ("GTK_DATA_PREFIX", app.into()),
+            ("GTK_PATH", format!("{app}/usr/lib/gtk-3.0")),
+            (
+                "GSETTINGS_SCHEMA_DIR",
+                format!("{app}/usr/share/glib-2.0/schemas"),
+            ),
+            (
+                "XDG_DATA_DIRS",
+                format!("{app}/usr/share:/usr/share:/usr/local/share"),
+            ),
+            ("GI_TYPELIB_PATH", format!("{app}/usr/lib/girepository-1.0")),
+            ("PATH", "/home/u/.cargo/bin:/usr/bin".into()),
+            ("HOME", "/home/u".into()),
+            ("LANG", "en_US.UTF-8".into()),
+        ];
+        let fixes = super::appimage_env(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        let fix = |k: &str| fixes.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        for k in [
+            "APPDIR",
+            "APPIMAGE",
+            "ARGV0",
+            "OWD",
+            "GDK_BACKEND",
+            "GTK_THEME",
+            "GTK_DATA_PREFIX",
+            "GTK_PATH",
+            "GSETTINGS_SCHEMA_DIR",
+            "GI_TYPELIB_PATH",
+        ] {
+            assert_eq!(fix(k), Some(None), "{k} is removed");
+        }
+        assert_eq!(
+            fix("XDG_DATA_DIRS"),
+            Some(Some("/usr/share:/usr/local/share".into()))
+        );
+        for k in ["PATH", "HOME", "LANG"] {
+            assert_eq!(fix(k), None, "{k} is left alone");
+        }
+        // Not an AppImage: nothing changes.
+        let plain = env.iter().filter(|(k, _)| *k != "APPIMAGE");
+        assert!(super::appimage_env(plain.map(|(k, v)| (k.to_string(), v.clone()))).is_empty());
     }
 
     #[tokio::test]
