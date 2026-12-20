@@ -63,7 +63,8 @@ async function fetchTypescript(target) {
   try {
     const file = join(tmp, "pkg.tgz")
     writeFileSync(file, tgz)
-    execFileSync("tar", ["-xzf", file, "-C", tmp], { stdio: "inherit" })
+    // Relative paths from inside the folder: GNU tar (Git Bash on Windows) reads "C:\..." as a remote host.
+    execFileSync("tar", ["-xzf", "pkg.tgz"], { cwd: tmp, stdio: "inherit" })
     rmSync(out, { recursive: true, force: true })
     mkdirSync(out, { recursive: true })
     cpSync(join(tmp, "package/lib"), join(out, "lib"), { recursive: true })

@@ -912,7 +912,11 @@ mod tests {
         let bad = command(
             "s",
             d.path(),
-            "echo broken >&2; exit 3",
+            if cfg!(windows) {
+                "echo broken 1>&2& exit 3"
+            } else {
+                "echo broken >&2; exit 3"
+            },
             Duration::from_secs(10),
         )
         .await;

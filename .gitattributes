@@ -1,0 +1,4 @@
+# Text the engine embeds or compares byte for byte keeps LF line endings on every platform,
+# so a Windows checkout builds the same prompts and tools as macOS and Linux.
+crates/veeria-engine/assets/** text eol=lf
+crates/veeria-engine/tests/fixtures/** text eol=lf
