@@ -125,6 +125,7 @@ impl ProjectIndex {
 
     /// Rescans the project, re-parsing only files whose mtime changed.
     pub fn refresh(&mut self) {
+        self.lookup = OnceLock::new();
         let mut seen = HashSet::new();
         let mut stack = vec![self.root.clone()];
         let mut count = 0;
@@ -171,7 +172,6 @@ impl ProjectIndex {
             }
         }
         self.files.retain(|k, _| seen.contains(k));
-        self.lookup = OnceLock::new();
     }
 
     /// Replaces one file's symbols from in-memory text (e.g. a proposal not yet on disk).
@@ -885,73 +885,6 @@ mod tests {
     }
 
     #[test]
-    fn lookups_follow_file_changes() {
-        let mut idx = ProjectIndex::new("/nowhere");
-        idx.set_file("a.py", "from b import foo\n\ndef run():\n    foo()\n");
-        idx.set_file("b.py", "def foo():\n    return 1\n");
-        let run = idx.file("a.py").unwrap().symbols[0].clone();
-        let foo = idx.file("b.py").unwrap().symbols[0].clone();
-        assert_eq!(
-            idx.resolve_calls("a.py", &run),
-            vec![("b.py::foo".to_string(), true)]
-        );
-        assert_eq!(idx.callers_of("b.py", &foo).len(), 1);
-
-        // foo moves to c.py: the cached lookups must not keep the old answer.
-        idx.set_file("b.py", "def bar():\n    return 1\n");
-        idx.set_file("c.py", "def foo():\n    return 2\n");
-        assert_eq!(
-            idx.resolve_calls("a.py", &run),
-            vec![("c.py::foo".to_string(), true)]
-        );
-        assert!(idx.callers_of("b.py", &foo).is_empty());
-        assert_eq!(idx.callers_of("c.py", &foo)[0].0, "a.py");
-        idx.remove("a.py");
-        assert!(idx.callers_of("c.py", &foo).is_empty());
-        assert!(idx.file_calls().is_empty());
-    }
-
-    #[test]
-    fn file_calls_match_resolving_each_call_site() {
-        let mut idx = ProjectIndex::new("/nowhere");
-        let files = [
-            ("a.ts", "export function get() { return load(); }\nfunction load() { return db.get(); }\nclass A { run() { this.get(); return helper(); } get() { return get(); } }\nsave();\n"),
-            ("b.ts", "export function get() { return 1; }\nexport function helper() { return save(); }\n"),
-            ("c.ts", "export function save() { return get(); }\nexport function helper() { return x.helper(); }\n"),
-            ("d.py", "def save():\n    return get()\n\nclass D:\n    def get(self):\n        return self.get()\n"),
-            ("e.rb", "def run\n  save()\nend\n"),
-        ];
-        for (f, src) in files {
-            idx.set_file(f, src);
-        }
-        // The same answer, one call site at a time through `resolve`.
-        let mut want: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
-        for (f, fs) in idx.files() {
-            let sites = fs
-                .symbols
-                .iter()
-                .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
-                .chain(fs.top_level_calls.iter().map(|c| (None, c)));
-            for (class, call) in sites {
-                let mut per_file: BTreeMap<String, bool> = BTreeMap::new();
-                for (d, certain) in idx.resolve(f, class, std::slice::from_ref(call)) {
-                    if &*d.file != f.as_str() {
-                        *per_file.entry(d.file.to_string()).or_insert(false) |= certain;
-                    }
-                }
-                for (to, certain) in per_file {
-                    let e = want.entry((f.clone(), to)).or_insert((0, false));
-                    e.0 += 1;
-                    e.1 |= certain;
-                }
-            }
-        }
-        let want: Vec<_> = want.into_iter().collect();
-        assert!(want.len() > 5, "{want:?}");
-        assert_eq!(idx.file_calls(), want);
-    }
-
-    #[test]
     fn file_calls_count_each_call_site_and_module_level_calls() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1065,5 +998,72 @@ mod tests {
             NodeStatus::Modified
         );
         assert_eq!(g.root_id, "app.py::main");
+    }
+
+    #[test]
+    fn lookups_follow_file_changes() {
+        let mut idx = ProjectIndex::new("/nowhere");
+        idx.set_file("a.py", "from b import foo\n\ndef run():\n    foo()\n");
+        idx.set_file("b.py", "def foo():\n    return 1\n");
+        let run = idx.file("a.py").unwrap().symbols[0].clone();
+        let foo = idx.file("b.py").unwrap().symbols[0].clone();
+        assert_eq!(
+            idx.resolve_calls("a.py", &run),
+            vec![("b.py::foo".to_string(), true)]
+        );
+        assert_eq!(idx.callers_of("b.py", &foo).len(), 1);
+
+        // foo moves to c.py: the cached lookups must not keep the old answer.
+        idx.set_file("b.py", "def bar():\n    return 1\n");
+        idx.set_file("c.py", "def foo():\n    return 2\n");
+        assert_eq!(
+            idx.resolve_calls("a.py", &run),
+            vec![("c.py::foo".to_string(), true)]
+        );
+        assert!(idx.callers_of("b.py", &foo).is_empty());
+        assert_eq!(idx.callers_of("c.py", &foo)[0].0, "a.py");
+        idx.remove("a.py");
+        assert!(idx.callers_of("c.py", &foo).is_empty());
+        assert!(idx.file_calls().is_empty());
+    }
+
+    #[test]
+    fn file_calls_match_resolving_each_call_site() {
+        let mut idx = ProjectIndex::new("/nowhere");
+        let files = [
+            ("a.ts", "export function get() { return load(); }\nfunction load() { return db.get(); }\nclass A { run() { this.get(); return helper(); } get() { return get(); } }\nsave();\n"),
+            ("b.ts", "export function get() { return 1; }\nexport function helper() { return save(); }\n"),
+            ("c.ts", "export function save() { return get(); }\nexport function helper() { return x.helper(); }\n"),
+            ("d.py", "def save():\n    return get()\n\nclass D:\n    def get(self):\n        return self.get()\n"),
+            ("e.rb", "def run\n  save()\nend\n"),
+        ];
+        for (f, src) in files {
+            idx.set_file(f, src);
+        }
+        // The same answer, one call site at a time through `resolve`.
+        let mut want: BTreeMap<(String, String), (u32, bool)> = BTreeMap::new();
+        for (f, fs) in idx.files() {
+            let sites = fs
+                .symbols
+                .iter()
+                .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
+                .chain(fs.top_level_calls.iter().map(|c| (None, c)));
+            for (class, call) in sites {
+                let mut per_file: BTreeMap<String, bool> = BTreeMap::new();
+                for (d, certain) in idx.resolve(f, class, std::slice::from_ref(call)) {
+                    if &*d.file != f.as_str() {
+                        *per_file.entry(d.file.to_string()).or_insert(false) |= certain;
+                    }
+                }
+                for (to, certain) in per_file {
+                    let e = want.entry((f.clone(), to)).or_insert((0, false));
+                    e.0 += 1;
+                    e.1 |= certain;
+                }
+            }
+        }
+        let want: Vec<_> = want.into_iter().collect();
+        assert!(want.len() > 5, "{want:?}");
+        assert_eq!(idx.file_calls(), want);
     }
 }
