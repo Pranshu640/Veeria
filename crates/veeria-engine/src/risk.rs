@@ -25,11 +25,12 @@ pub struct Annotation {
     pub tags: Vec<String>,
 }
 
-/// The full guideline text given to the agent: the built-in rules plus the project's own.
+/// The full guideline text given to the agent: the built-in rules plus the project's own
+/// (see [`crate::rules::read`]: one `###` section per rules file).
 pub fn guidelines_for(project_rules: Option<&str>) -> String {
     match project_rules.map(str::trim).filter(|s| !s.is_empty()) {
         Some(extra) => {
-            format!("{GUIDELINES}\n## Project rules (.veeria/guidelines.md)\n\n{extra}\n")
+            format!("{GUIDELINES}\n## Project rules\n\nThe project's own instructions for coding agents. Follow them, except where they conflict with veeria's tools and review: changes still go through veeria_propose, one file per step.\n\n{extra}\n")
         }
         None => GUIDELINES.to_string(),
     }

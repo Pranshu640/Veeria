@@ -14,6 +14,7 @@ pub mod learn;
 pub mod lsp;
 pub mod opencode;
 pub mod risk;
+pub mod rules;
 pub mod search;
 pub mod store;
 pub mod watch;

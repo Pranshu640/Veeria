@@ -1538,7 +1538,7 @@ impl Engine {
                 Err(e) => self.log(Some(pid), LogSource::Engine, LogLevel::Warn, format!("copying the shipped OpenCode plugin package: {e}; OpenCode will download it")),
             }
         }
-        let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
+        let project_rules = crate::rules::read(root, None);
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
         let (spawned, iso) = match self.start_sidecar(pid, &bin, root, &config_dir).await {
             Ok(r) => r,
@@ -2170,8 +2170,7 @@ impl Engine {
                     let kind = cli_kind.unwrap();
                     let s = new_id(crate::agents::SESSION_PREFIX.trim_end_matches('_'));
                     let root = self.gate(&pid)?.lk().root.clone();
-                    let project_rules =
-                        std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
+                    let project_rules = crate::rules::read(&root, Some(kind));
                     let agent_md =
                         opencode::agent_prompt(&risk::guidelines_for(project_rules.as_deref()));
                     let cli = crate::agents::Session::start(
