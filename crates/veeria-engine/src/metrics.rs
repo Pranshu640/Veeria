@@ -55,6 +55,8 @@ pub mod kind {
     pub const REFUSED: &str = "refused";
     /// One model call's tokens (`detail`: [`Tokens`] as JSON).
     pub const TOKENS: &str = "tokens";
+    /// A proposal failed the checks before review and went back to the agent.
+    pub const RETRY: &str = "retry";
 }
 
 /// Tokens one model call used. `input` counts every prompt token, cached or not.
@@ -136,6 +138,11 @@ impl Recorder {
         }
         let detail = serde_json::to_string(&t).ok();
         self.add(store, thread, None, kind::TOKENS, detail);
+    }
+
+    /// A proposal went back to the agent before review (`step`).
+    pub fn retried(&self, store: &Store, thread: &str, step: &str) {
+        self.add(store, thread, Some(step), kind::RETRY, None);
     }
 
     /// The gate refused a `veeria_propose` call.
@@ -274,7 +281,7 @@ pub struct Filter {
 
 /// One model on one harness.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Row {
     pub model: String,
     pub harness: String,
@@ -304,6 +311,8 @@ pub struct Row {
     pub failing_share: Option<f64>,
     /// Proposals the gate refused as invalid.
     pub refused: u64,
+    /// Proposals sent back to the agent once for failing the checks before review.
+    pub retries: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -415,6 +424,7 @@ pub fn fold(
                 }
                 kind::CHECK_FAILED => a.row.steps_failing += 1,
                 kind::REFUSED => a.row.refused += 1,
+                kind::RETRY => a.row.retries += 1,
                 kind::PLAN_DONE => {
                     if let Some(k) = closing.replace(key) {
                         close(&mut accs, k, &mut tokens);
@@ -482,6 +492,7 @@ fn add_into(t: &mut Acc, a: &Acc) {
     r.tokens_cached += x.tokens_cached;
     r.steps_failing += x.steps_failing;
     r.refused += x.refused;
+    r.retries += x.retries;
     t.task_tokens.extend(&a.task_tokens);
     t.tools_before_plan.extend(&a.tools_before_plan);
 }
@@ -535,6 +546,7 @@ pub fn table(r: &Report) -> String {
         "tools<plan",
         "failing",
         "refused",
+        "retries",
     ];
     let line = |x: &Row| -> Vec<String> {
         vec![
@@ -550,6 +562,7 @@ pub fn table(r: &Report) -> String {
             num(x.tools_before_plan),
             format!("{} ({})", x.steps_failing, pct(x.failing_share)),
             x.refused.to_string(),
+            x.retries.to_string(),
         ]
     };
     let mut lines: Vec<Vec<String>> = vec![head.iter().map(|s| s.to_string()).collect()];
@@ -690,6 +703,7 @@ pub fn diff(a: &Report, b: &Report) -> String {
             true,
         ));
         lines.push(f("refused edits", n(x.refused), n(y.refused), false));
+        lines.push(f("silent retries", n(x.retries), n(y.retries), false));
     }
     render(&lines)
 }
