@@ -11,6 +11,7 @@ import { clearLog } from '../state/log';
 import { isTauri, isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { FindBar } from './FindBar';
+import { showChord, useShortcut } from '../commands/registry';
 
 type PtyEvent = { id: number; data?: string; exit?: boolean };
 
@@ -85,6 +86,8 @@ export function TerminalPanel() {
   const [tabs, setTabs] = useState<Tab[]>([{ key: 1, title: 'shell', panes: [1] }]);
   const [active, setActive] = useState(1);
   const [renaming, setRenaming] = useState<number | null>(null);
+  const newKey = useShortcut('terminal.new');
+  const hideKey = useShortcut('view.terminal');
 
   const add = () => {
     const key = ++seq.current;
@@ -158,14 +161,14 @@ export function TerminalPanel() {
             </div>
           ))}
         </div>
-        <button className="btn ghost icon sm" aria-label="New terminal" title="New terminal (⌃⇧`)" onClick={add}><Icon name="plus" size={14} /></button>
+        <button className="btn ghost icon sm" aria-label="New terminal" title={`New terminal (${newKey ?? showChord('ctrl+shift+`')})`} onClick={add}><Icon name="plus" size={14} /></button>
         <button className="btn ghost icon sm" aria-label="Split terminal" title="Split terminal" disabled={cur.panes.length >= 3} onClick={split}><Icon name="grip" size={14} /></button>
         <span style={{ flex: 1 }} />
         <button className="btn ghost sm vx-term-ask" title="Attach the selection, or the last lines, to your next message" onClick={ask}><Icon name="ask" size={13} /> Ask veeria</button>
         <button className="btn ghost icon sm" aria-label="Clear terminal" title="Clear" onClick={() => lastFocused != null && handles.get(lastFocused)?.clear()}><Icon name="x" size={13} /></button>
         </>) : <span style={{ flex: 1 }} />}
         {view === 'output' && <button className="btn ghost icon sm" aria-label="Clear output" title="Clear output" onClick={clearLog}><Icon name="x" size={13} /></button>}
-        <button className="btn ghost icon sm" aria-label="Hide panel" title="Hide (⌃`)" onClick={() => useStore.getState().setTerm(false)}><Icon name="chevd" size={14} /></button>
+        <button className="btn ghost icon sm" aria-label="Hide panel" title={`Hide (${hideKey ?? showChord('ctrl+`')})`} onClick={() => useStore.getState().setTerm(false)}><Icon name="chevd" size={14} /></button>
       </div>
       {view === 'problems' && <ProblemsView />}
       {view === 'output' && <OutputView />}

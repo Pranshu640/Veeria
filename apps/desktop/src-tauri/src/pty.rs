@@ -76,6 +76,13 @@ pub fn pty_open(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "veeria");
     cmd.env_remove("VEERIA_OPENCODE_BIN");
+    // From an AppImage: the shell gets the person's environment, not the image's GTK setup.
+    for (k, v) in veeria_engine::proc::env_fixes() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -194,41 +201,12 @@ pub fn pty_close(ptys: State<'_, Ptys>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// macOS apps started from the Dock get launchd's bare PATH, so node, cargo and python are missing
-/// for everything veeria spawns (OpenCode, git, checks). Ask the user's login shell once at start.
+/// Apps started from the macOS Dock or a Linux desktop entry get the session's bare PATH, so
+/// node, cargo and python from shell profiles are missing for everything veeria spawns
+/// (OpenCode, git, checks, the terminal). Ask the user's login shell once at start.
 pub fn adopt_login_path() {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
-    let shell = default_shell();
-    let child = std::process::Command::new(&shell)
-        .args(["-ilc", "printf '__VEERIA_PATH__%s' \"$PATH\""])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else { return };
-    // A slow or interactive shell profile must not hold up the window: give it three seconds.
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < std::time::Duration::from_secs(3) => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
-            }
-            _ => {
-                let _ = child.kill();
-                return;
-            }
-        }
-    }
-    let out = child.wait_with_output();
-    if let Ok(out) = out {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(path) = text.rsplit("__VEERIA_PATH__").next().map(str::trim) {
-            if !path.is_empty() && path.contains('/') {
-                std::env::set_var("PATH", path);
-            }
-        }
+    #[cfg(unix)]
+    if let Some(path) = veeria_engine::agents::login_shell_path() {
+        std::env::set_var("PATH", path);
     }
 }

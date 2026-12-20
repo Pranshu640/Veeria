@@ -195,6 +195,8 @@ export interface State {
   toggleAgent(): void;
   setPalette(open: boolean, prefix?: string): void;
   setMode(m: ThreadMode): void;
+  /** Stops the thread's running turn and releases any card waiting on the person. */
+  stop(): void;
   focusHunk(id: string | null): void;
 
   /** Sends a message. With unsaved files it first asks (sendAsk) unless `save` says what to do;
@@ -850,6 +852,10 @@ export const useStore = create<State>((set, get) => ({
   },
   setMode(mode) {
     set((s) => ({ thread: { ...s.thread, mode } }));
+  },
+  stop() {
+    const threadId = get().threadId;
+    if (threadId) void safeCall('thread_cancel', { threadId });
   },
   focusHunk(id) {
     set({ focusedHunk: id });

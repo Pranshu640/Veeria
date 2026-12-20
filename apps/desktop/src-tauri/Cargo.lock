@@ -5256,6 +5256,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-veeria",
+ "veeria-engine",
 ]
 
 [[package]]

@@ -632,6 +632,8 @@ mod tests {
         assert_eq!(evs.first(), Some(&AgentEvent::Busy));
     }
 
+    // The fake CLI is a shell script.
+    #[cfg(unix)]
     #[tokio::test]
     async fn ask_once_returns_the_answer_on_a_cli() {
         let dir = tempfile::tempdir().unwrap();
