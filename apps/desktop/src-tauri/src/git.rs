@@ -5,8 +5,14 @@
 use serde::Serialize;
 use std::process::Command;
 
+/// `Command::new(program)` through the engine's builder: no console window on Windows (each
+/// git call would otherwise flash one) and no AppImage environment on Linux.
+pub(crate) fn command(program: &str) -> Command {
+    veeria_engine::proc::std_command(program)
+}
+
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = command("git")
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::oneshot;
 use veeria_protocol::{
     LspCodeAction, LspCompletion, LspCompletionKind, LspCompletionList, LspDiagnostic, LspFileEdit,
@@ -89,7 +89,7 @@ fn tsc_name() -> &'static str {
 
 /// True when `program --version` says TypeScript 7 or later (the native build with `--lsp`).
 fn is_native_tsc(program: &Path) -> bool {
-    std::process::Command::new(program)
+    crate::proc::std_command(program)
         .arg("--version")
         .output()
         .ok()
@@ -297,7 +297,7 @@ impl LspClient {
         on_diagnostics: impl Fn(String, Vec<LspDiagnostic>) + Send + Sync + 'static,
     ) -> Result<Arc<LspClient>> {
         let on_diagnostics: OnDiagnostics = Arc::new(on_diagnostics);
-        let mut child = Command::new(&cmd.program)
+        let mut child = crate::proc::command(&cmd.program)
             .args(&cmd.args)
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -600,8 +600,7 @@ impl LspClient {
     /// The latest diagnostics the server gave for a file (pushed or pulled), if any.
     pub fn cached_diagnostics(&self, rel: &str) -> Option<Vec<LspDiagnostic>> {
         self.raw_diagnostics
-            .lock()
-            .unwrap()
+            .lk()
             .get(rel)
             .map(|ds| ds.iter().map(to_diagnostic).collect())
     }
@@ -616,10 +615,7 @@ impl LspClient {
             .await?;
         let items = r["items"].as_array().cloned().unwrap_or_default();
         let out = items.iter().map(to_diagnostic).collect();
-        self.raw_diagnostics
-            .lock()
-            .unwrap()
-            .insert(rel.to_string(), items);
+        self.raw_diagnostics.lk().insert(rel.to_string(), items);
         Ok(out)
     }
 
@@ -844,8 +840,7 @@ impl LspClient {
         let (s0, e0) = (to_lsp_pos(start), to_lsp_pos(end));
         let cached: Vec<Value> = self
             .raw_diagnostics
-            .lock()
-            .unwrap()
+            .lk()
             .get(rel)
             .map(|ds| {
                 ds.iter()
@@ -1261,7 +1256,7 @@ fn to_diagnostic(d: &Value) -> LspDiagnostic {
 }
 
 fn uri_for(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/");
+    let s = plain_path(&p.to_string_lossy()).replace('\\', "/");
     let s = if s.starts_with('/') {
         s
     } else {
@@ -1279,7 +1274,22 @@ fn uri_for(p: &Path) -> String {
     out
 }
 
+/// `p` without the `\\?\` prefix Windows' canonicalize adds to an ordinary drive path, so it
+/// compares equal to the same path written plainly and turns into an ordinary file URI.
+fn plain_path(p: &str) -> &str {
+    match p.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest,
+        _ => p,
+    }
+}
+
 fn path_from_uri(u: &str) -> String {
+    uri_path(u, cfg!(windows))
+}
+
+/// The file path in a `file://` URI. On Windows servers write drive paths as
+/// `file:///c%3A/x/a.ts`: the path is `c:/x/a.ts`, without the leading slash.
+fn uri_path(u: &str, windows: bool) -> String {
     let raw = u.strip_prefix("file://").unwrap_or(u);
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1297,13 +1307,31 @@ fn path_from_uri(u: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).to_string()
+    let path = String::from_utf8_lossy(&out).to_string();
+    let b = path.as_bytes();
+    if windows && b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        path[1..].to_string()
+    } else {
+        path
+    }
 }
 
 fn rel_from_uri(root: &Path, u: &str) -> Option<String> {
-    let p = PathBuf::from(path_from_uri(u));
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let p = std::fs::canonicalize(&p).unwrap_or(p);
+    // A file that is gone has no canonical path; its folder usually still does (and that also
+    // resolves Windows short names like RUNNER~1 the same way as for the root).
+    let canon = |p: &Path| {
+        let c = std::fs::canonicalize(p).ok().or_else(|| {
+            Some(
+                std::fs::canonicalize(p.parent()?)
+                    .ok()?
+                    .join(p.file_name()?),
+            )
+        });
+        c.map(|c| PathBuf::from(plain_path(&c.to_string_lossy())))
+            .unwrap_or_else(|| p.to_path_buf())
+    };
+    let p = canon(Path::new(&path_from_uri(u)));
+    let root = canon(root);
     p.strip_prefix(&root)
         .ok()
         .map(|r| r.to_string_lossy().replace('\\', "/"))
@@ -1340,6 +1368,40 @@ mod tests {
         assert_eq!(path_from_uri("file:///p/%éa.ts"), "/p/%éa.ts");
         assert_eq!(path_from_uri("file:///p/é%20x/%zz%"), "/p/é x/%zz%");
         assert_eq!(path_from_uri("file:///p/%C3%A9.ts"), "/p/é.ts");
+    }
+
+    #[test]
+    fn windows_drive_uris() {
+        assert_eq!(uri_path("file:///c%3A/x/a.ts", true), "c:/x/a.ts");
+        assert_eq!(uri_path("file:///C:/x/my%20a.ts", true), "C:/x/my a.ts");
+        assert_eq!(uri_path("file:///c%3A/x/a.ts", false), "/c:/x/a.ts");
+        // A stray % before a multibyte character is kept as is.
+        assert_eq!(uri_path("file:///x/%aé", false), "/x/%aé");
+        assert_eq!(plain_path(r"\\?\C:\x\a.ts"), r"C:\x\a.ts");
+        assert_eq!(plain_path(r"\\?\UNC\host\share"), r"\\?\UNC\host\share");
+        assert_eq!(
+            uri_for(Path::new(r"\\?\C:\x\a b.ts")),
+            "file:///C:/x/a%20b.ts"
+        );
+    }
+
+    /// The URI a server sends back (lower-case drive, encoded colon) maps to the project file.
+    #[cfg(windows)]
+    #[test]
+    fn windows_uris_map_back_to_project_files() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src")).unwrap();
+        std::fs::write(d.path().join("src/a.ts"), "").unwrap();
+        let u = uri_for(&d.path().join("src").join("a.ts"));
+        let drive = u[8..9].to_ascii_lowercase();
+        let server = format!("file:///{drive}%3A{}", &u[10..]);
+        assert_eq!(rel_from_uri(d.path(), &server).as_deref(), Some("src/a.ts"));
+        // A file that is gone (no canonical path) still maps.
+        let gone = server.replace("a.ts", "gone.ts");
+        assert_eq!(
+            rel_from_uri(d.path(), &gone).as_deref(),
+            Some("src/gone.ts")
+        );
     }
 
     #[test]
@@ -1405,8 +1467,7 @@ mod tests {
         assert!(h.contains("total") && h.contains("number"), "{h}");
         for _ in 0..100 {
             if got
-                .lock()
-                .unwrap()
+                .lk()
                 .iter()
                 .any(|(p, d)| p == "main.ts" && !d.is_empty())
             {
@@ -1635,8 +1696,7 @@ mod tests {
         // Wait for the diagnostics pull first, so the server's own copy is sent.
         for _ in 0..50 {
             if c.raw_diagnostics
-                .lock()
-                .unwrap()
+                .lk()
                 .get("shop.ts")
                 .is_some_and(|d| !d.is_empty())
             {
@@ -1737,8 +1797,7 @@ mod tests {
         assert!(h.contains("total"), "{h}");
         for _ in 0..50 {
             if got
-                .lock()
-                .unwrap()
+                .lk()
                 .iter()
                 .any(|(p, d)| p == "main.py" && !d.is_empty())
             {

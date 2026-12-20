@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ThreadRow, useThreadsVersion } from '../history/threadActions';
 import { Splitter, usePanes, useWinWidth, fitAgent } from '../shell/panes';
 import type { CheckResult, Hunk, ThreadSummary } from '@veeria/contracts';
 import { useStore, stepHunks, FLOW_TAB } from '../state/store';
@@ -59,6 +60,7 @@ function ThreadRail() {
   const loading = useStore((s) => s.loadingThread);
   const [list, setList] = useState<ThreadSummary[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const version = useThreadsVersion((v) => v.v);
   const railOpen = useBrief((b) => b.railOpen);
   const railW = fitAgent(useWinWidth(), usePanes((p) => p.rail), usePanes((p) => p.brief)).rail;
 
@@ -69,7 +71,7 @@ function ThreadRail() {
       .then((r) => { if (live) setList(r as ThreadSummary[]); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [project, threadId, status, title]);
+  }, [project, threadId, status, title, version]);
 
   const nameOf = (t: ThreadSummary) => (t.id === threadId && t.title === 'New thread' ? title : t.title === 'New thread' ? 'Untitled thread' : t.title);
   const rows = list.filter((t) => t.id === threadId || (t.messageCount > 0 && !(t.title === 'New thread' && t.updatedAt <= t.createdAt)));
@@ -91,10 +93,10 @@ function ThreadRail() {
         {rows.map((t) => {
           const waiting = line(t) === 'Needs you';
           return (
-            <button key={t.id} className={`vx-rail-row ${t.id === threadId ? 'on' : ''}`} disabled={loading} onClick={() => open(t.id)} title={nameOf(t)}>
+            <ThreadRow key={t.id} thread={t} name={nameOf(t)} className={`vx-rail-row ${t.id === threadId ? 'on' : ''}`} disabled={loading} onOpen={() => open(t.id)}>
               <span className="vx-rail-title">{nameOf(t)}</span>
               <span className={`vx-rail-meta ${waiting ? 'wait' : ''}`}>{line(t)}</span>
-            </button>
+            </ThreadRow>
           );
         })}
       </div>
