@@ -5196,6 +5196,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-veeria",
+ "veeria-engine",
 ]
 
 [[package]]
