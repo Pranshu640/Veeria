@@ -17,6 +17,7 @@ pub mod opencode;
 pub mod pasted;
 pub mod proc;
 pub mod risk;
+pub mod rules;
 pub mod search;
 pub mod store;
 pub mod watch;

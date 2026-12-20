@@ -1,4 +1,5 @@
 import { BUILD_INFO, buildLabel } from '../buildInfo';
+import { ProjectRulesFiles } from './projectRules';
 import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
@@ -118,6 +119,9 @@ export function SettingsView() {
                 </Section>
 
                 <Section title="Review" note="How much of each change you look at">
+                  <Row label="Project rules" hint="veeria's agent follows these files from the project root. Add AGENTS.md or .veeria/guidelines.md to set coding rules. Changes apply to new threads." keys="agents.md claude.md guidelines instructions rules">
+                    <ProjectRulesFiles />
+                  </Row>
                   <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript and Python that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
                     <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
                   </Row>
