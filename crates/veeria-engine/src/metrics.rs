@@ -25,7 +25,7 @@ use veeria_protocol::{HunkDecision, PlanStatus, ServerEvent, ToolState};
 
 /// Harness versions. Bump one when its inner loop changes in a way that should
 /// be measured apart (prompt, context handling, tools, edit format).
-pub const NATIVE_HARNESS: &str = "native-1";
+pub const NATIVE_HARNESS: &str = "native-2";
 pub const OPENCODE_HARNESS: &str = "opencode-1";
 
 /// The harness a thread runs on: OpenCode, veeria's native loop, or a CLI.
