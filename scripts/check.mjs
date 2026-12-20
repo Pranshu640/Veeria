@@ -64,7 +64,8 @@ async function smoke(scripts) {
     const t0 = Date.now();
     for (const s of scripts) {
       const r = run(`node ${s}`, desktop, { URL: url, CHROME: chrome });
-      out += `── ${s}\n${r.out}`;
+      // Only failing scripts: with every script's output the tail hid the failure.
+      if (!r.ok) out += `── ${s}\n${r.out}`;
       ok &&= r.ok;
     }
     return { ok, out, ms: Date.now() - t0 };

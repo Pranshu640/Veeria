@@ -30,7 +30,8 @@ await step('mod+F in the terminal opens the find bar with focus in it', async ()
   await page.locator('.xterm-helper-textarea').first().focus();
   await page.keyboard.press(`${mod}+f`);
   await bar.waitFor({ timeout: 2000 });
-  return ev(() => document.activeElement?.classList.contains('vx-term-find-q'));
+  // The bar focuses its input once it has rendered, which can land a frame later.
+  await page.waitForFunction(() => document.activeElement?.classList.contains('vx-term-find-q'), null, { timeout: 2000 });
 });
 await step('typing counts matches (case-insensitive by default)', async () => {
   await q.fill('beta');
