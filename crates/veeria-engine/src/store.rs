@@ -1075,6 +1075,35 @@ mod tests {
     }
 
     #[test]
+    fn a_failing_migration_leaves_the_file_at_its_old_version() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("veeria.db");
+        let last = MIGRATIONS.len();
+        {
+            let db = db_at_version(&path, last - 1);
+            db.execute_batch(
+                "INSERT INTO projects(id, root_path, name, settings, opened_at) VALUES ('proj_1', '/x/shop', 'shop', 'null', 10);",
+            )
+            .unwrap();
+            // Something the last migration does not expect (here: what it adds already exists).
+            let sql = MIGRATIONS[last - 1];
+            db.execute_batch(sql).unwrap();
+        }
+        assert!(Store::open(&path).is_err());
+        let db = Connection::open(&path).unwrap();
+        let v: i64 = db
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, last as i64 - 1, "the failed step is not recorded");
+        let n: i64 = db
+            .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the data is untouched");
+    }
+
+    #[test]
     fn migrations_run_once_and_refuse_newer_files() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("veeria.db");
