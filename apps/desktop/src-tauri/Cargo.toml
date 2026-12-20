@@ -20,7 +20,9 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-veeria = { path = "../../../crates/tauri-plugin-veeria" }
+veeria-engine = { path = "../../../crates/veeria-engine" }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 portable-pty = "0.9"
 ignore = "0.4"
+tauri-plugin-notification = "2"

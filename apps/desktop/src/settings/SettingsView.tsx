@@ -91,6 +91,9 @@ export function SettingsView() {
               <Row label="Apply routine steps on their own" hint="A step with only routine changes is accepted and applied without waiting for you, and still listed in the thread. Anything risky waits as usual." keys="fast review routine trust autopilot">
                 <Toggle on={prefs.fastRoutine} onChange={(v) => setPref('fastRoutine', v)} />
               </Row>
+              <Row label="Notify me when veeria needs me" hint="When veeria is in the background, a system notification says which thread has a question, a plan or a change waiting, or is done. The dock badge counts the threads waiting." keys="notification alert badge sound away background">
+                <Toggle on={prefs.notifyWhenAway} onChange={(v) => setPref('notifyWhenAway', v)} />
+              </Row>
             </Section>
 
             {project && settings && (

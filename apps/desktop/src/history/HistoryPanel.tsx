@@ -4,6 +4,7 @@ import { useStore } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { Timeline } from './Timeline';
+import { ThreadRow, useThreadsVersion } from './threadActions';
 
 const STATUS: Record<ThreadSummary['status'], string> = { idle: 'Idle', working: 'Working', 'awaiting-you': 'Your turn', done: 'Done' };
 
@@ -28,6 +29,7 @@ export function HistoryPanel() {
   const [list, setList] = useState<ThreadSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  const version = useThreadsVersion((v) => v.v);
 
   useEffect(() => {
     if (!project) return;
@@ -36,7 +38,7 @@ export function HistoryPanel() {
       .then((r) => { if (live) { setList(r as ThreadSummary[]); setErr(null); } })
       .catch((e) => { if (live) setErr(String(e)); });
     return () => { live = false; };
-  }, [project, threadId, status, title]);
+  }, [project, threadId, status, title, version]);
 
   // Until the core names a thread, the open one shows the title made from its first message.
   const nameOf = (t: ThreadSummary) => (t.id === threadId && t.title === 'New thread' ? title : t.title === 'New thread' ? 'Untitled thread' : t.title);
@@ -81,14 +83,14 @@ export function HistoryPanel() {
           <div key={label} className="vx-history-group">
             <div className="vx-learn-sec">{label}</div>
             {items.map((t) => (
-              <button key={t.id} className={`vx-history-row ${t.id === threadId ? 'on' : ''}`} onClick={() => void open(t.id)} disabled={loading} title={nameOf(t)}>
+              <ThreadRow key={t.id} thread={t} name={nameOf(t)} className={`vx-history-row ${t.id === threadId ? 'on' : ''}`} onOpen={() => void open(t.id)} disabled={loading}>
                 <span className={`vx-history-dot st-${t.status}`} aria-hidden="true" />
                 <span className={`vx-history-title ${nameOf(t) === 'Untitled thread' ? 'muted' : ''}`}>{nameOf(t)}</span>
                 <span className="vx-history-meta muted">
                   {t.mode === 'coach' && <span>Coach · </span>}
                   <span>{t.id === threadId ? 'open' : STATUS[t.status] === 'Idle' ? ago(t.updatedAt) : `${STATUS[t.status]} · ${ago(t.updatedAt)}`}</span>
                 </span>
-              </button>
+              </ThreadRow>
             ))}
           </div>
         ))}

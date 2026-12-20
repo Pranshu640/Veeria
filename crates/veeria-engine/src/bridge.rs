@@ -133,13 +133,7 @@ async fn wait(
     if !s.bridge.authorised(&headers) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let rx = s
-        .bridge
-        .calls
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|t| t.subscribe());
+    let rx = s.bridge.calls.lk().get(&id).map(|t| t.subscribe());
     let Some(mut rx) = rx else {
         return Err(StatusCode::NOT_FOUND);
     };

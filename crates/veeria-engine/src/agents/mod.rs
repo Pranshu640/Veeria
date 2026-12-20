@@ -16,6 +16,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod compact;
 pub mod native;
 pub mod rpc;
 
@@ -162,6 +163,10 @@ pub enum AgentEvent {
         model: String,
     },
     Error(String),
+    /// Tokens one model call used (native providers report them).
+    Usage(crate::metrics::Tokens),
+    /// A line for the Output panel about how the session runs (compaction...).
+    Note(String),
     /// The turn ended.
     Idle,
     /// The CLI process ended; the session cannot be used again.
@@ -282,9 +287,11 @@ impl Session {
 /// veeria's agent prompt, reworded for a CLI that has its own read tools and
 /// gets veeria's tools over MCP.
 pub fn instructions(agent_md: &str) -> String {
+    // A checkout with CRLF line endings must give the same text.
+    let agent_md = agent_md.replace("\r\n", "\n");
     let body = match agent_md.strip_prefix("---") {
         Some(rest) => rest.split_once("\n---").map(|(_, b)| b).unwrap_or(rest),
-        None => agent_md,
+        None => &agent_md,
     };
     body.trim_start_matches('\n')
         .replace(
@@ -420,6 +427,18 @@ pub fn search_path() -> &'static str {
         for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
             dirs.push(PathBuf::from(d));
         }
+        // Windows: npm, pnpm and Volta install their command shims here; the PATH an app
+        // gets does not always include them.
+        #[cfg(windows)]
+        for (var, sub) in [
+            ("APPDATA", "npm"),
+            ("LOCALAPPDATA", "pnpm"),
+            ("LOCALAPPDATA", r"Volta\bin"),
+        ] {
+            if let Some(base) = std::env::var_os(var) {
+                dirs.push(PathBuf::from(base).join(sub));
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         dirs.retain(|d| seen.insert(d.clone()));
         std::env::join_paths(dirs)
@@ -434,11 +453,30 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The PATH the person's login shell sets up (`$SHELL -ilc`). An app started from the
+/// macOS Dock or a Linux desktop entry gets the session's PATH, without what shell profiles
+/// add (nvm, cargo, pyenv, Homebrew).
 #[cfg(unix)]
-fn login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+pub fn login_shell_path() -> Option<String> {
+    // A GUI launch may have no SHELL; fall back to the platform's default login shell.
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                "/bin/zsh".into()
+            } else {
+                "/bin/bash".into()
+            }
+        });
+    path_from_login_shell(&shell, &[])
+}
+
+#[cfg(unix)]
+fn path_from_login_shell(shell: &str, env: &[(&str, &Path)]) -> Option<String> {
     let mut cmd = std::process::Command::new(shell);
-    cmd.args(["-ilc", "printf '%s' \"$PATH\""])
+    cmd.args(["-ilc", "printf '__VEERIA_PATH__%s' \"$PATH\""])
+        .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped());
@@ -456,8 +494,10 @@ fn login_shell_path() -> Option<String> {
     let out = rx.recv_timeout(Duration::from_secs(3));
     let _ = child.kill();
     let _ = child.wait();
-    let s = out.ok()?.trim().to_string();
-    (!s.is_empty()).then_some(s)
+    // Profiles may print their own text first; the PATH is what follows the marker.
+    let out = out.ok()?;
+    let s = out.rsplit_once("__VEERIA_PATH__")?.1.trim().to_string();
+    (!s.is_empty() && s.contains('/')).then_some(s)
 }
 
 /// [`find_bin`] off the async threads (the first call may ask the login shell).
@@ -475,16 +515,22 @@ pub fn find_bin(kind: Kind) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(kind.env_var()).map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
+    find_in(std::env::split_paths(search_path()), kind.bin())
+}
+
+/// The first `bin` in `dirs`, as a shell would pick it.
+fn find_in(dirs: impl Iterator<Item = PathBuf>, bin: &str) -> Option<PathBuf> {
+    // Windows: in each folder a native build (.exe) first, then npm's .cmd shim, the order
+    // cmd.exe uses. npm's .ps1 shim needs PowerShell to run, so it is never picked.
     let names: Vec<String> = if cfg!(windows) {
-        ["cmd", "exe", "ps1"]
+        ["exe", "cmd"]
             .iter()
-            .map(|e| format!("{}.{e}", kind.bin()))
+            .map(|e| format!("{bin}.{e}"))
             .collect()
     } else {
-        vec![kind.bin().to_string()]
+        vec![bin.to_string()]
     };
-    std::env::split_paths(search_path())
-        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+    dirs.flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|p| is_executable(p))
 }
 
@@ -502,13 +548,72 @@ fn is_executable(p: &Path) -> bool {
 
 /// A command for a CLI with veeria's PATH. Killed when dropped.
 pub fn command(bin: &Path) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new(bin);
+    let mut c = match npm_shim_target(bin) {
+        Some((program, script)) => {
+            let mut c = crate::proc::command(program);
+            c.args(script);
+            c
+        }
+        None => crate::proc::command(bin),
+    };
     c.env("PATH", search_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     c
+}
+
+/// What an npm (or pnpm) `.cmd` shim on Windows runs: node and the package's script, or the
+/// `.exe` it points at. Arguments to a `.cmd` file go through cmd.exe, which cannot take
+/// every argument (Rust refuses a newline in one, and Claude Code's instructions have many),
+/// so veeria starts the target itself. None when `bin` is not a shim it understands.
+fn npm_shim_target(bin: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    if !cfg!(windows) || !bin.extension()?.eq_ignore_ascii_case("cmd") {
+        return None;
+    }
+    let dir = bin.parent()?;
+    let target = dir.join(shim_target(&std::fs::read_to_string(bin).ok()?)?);
+    if !target.is_file() {
+        return None;
+    }
+    let ext = target.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "exe" => Some((target, None)),
+        "js" | "cjs" | "mjs" => {
+            let local = dir.join("node.exe");
+            let node = if local.is_file() {
+                local
+            } else {
+                PathBuf::from("node")
+            };
+            Some((node, Some(target)))
+        }
+        _ => None,
+    }
+}
+
+/// The path, relative to the shim's folder, of the last `"%dp0%\..."` (npm) or
+/// `"%~dp0\..."` (pnpm) in a `.cmd` shim, other than the node.exe it may prefer.
+fn shim_target(text: &str) -> Option<String> {
+    let mut found: Option<(usize, String)> = None;
+    for pre in ["\"%dp0%\\", "\"%~dp0\\"] {
+        let mut rest = text;
+        while let Some(i) = rest.find(pre) {
+            rest = &rest[i + pre.len()..];
+            let Some(end) = rest.find('"') else { break };
+            let p = &rest[..end];
+            let at = text.len() - rest.len();
+            if !p.is_empty()
+                && !p.eq_ignore_ascii_case("node.exe")
+                && found.as_ref().is_none_or(|(f, _)| at > *f)
+            {
+                found = Some((at, p.to_string()));
+            }
+        }
+    }
+    // The last one in the file is the command line itself.
+    found.map(|(_, p)| p.replace('\\', std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Keeps the last few KB a child wrote to stderr, for error messages.
@@ -619,6 +724,86 @@ mod tests {
         assert!(!is_cli_session("ses_123"));
     }
 
+    /// Windows: .exe before .cmd in a folder, folders in PATH order, never a .ps1 shim.
+    #[cfg(windows)]
+    #[test]
+    fn finds_windows_shims_in_path_order() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+        for dir in [&a, &b, &c] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(a.join("codex.ps1"), "").unwrap();
+        std::fs::write(b.join("codex.cmd"), "").unwrap();
+        std::fs::write(c.join("codex.exe"), "").unwrap();
+        let dirs = || vec![a.clone(), b.clone(), c.clone()].into_iter();
+        assert_eq!(find_in(dirs(), "codex"), Some(b.join("codex.cmd")));
+        std::fs::write(b.join("codex.exe"), "").unwrap();
+        assert_eq!(find_in(dirs(), "codex"), Some(b.join("codex.exe")));
+        assert_eq!(find_in(vec![a.clone()].into_iter(), "codex"), None);
+    }
+
+    /// What a bash profile adds to PATH reaches veeria, even when the profile prints text.
+    #[cfg(unix)]
+    #[test]
+    fn login_shell_path_includes_what_the_profile_adds() {
+        if !Path::new("/bin/bash").exists() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join(".bash_profile"),
+            "echo welcome\nexport PATH=\"$PATH:/opt/veeria-test/bin\"\n",
+        )
+        .unwrap();
+        let path = path_from_login_shell("/bin/bash", &[("HOME", home.path())]).unwrap();
+        assert!(path.ends_with(":/opt/veeria-test/bin"), "{path}");
+        assert!(!path.contains("welcome"), "{path}");
+    }
+
+    #[test]
+    fn reads_npm_and_pnpm_shims() {
+        let npm = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        assert_eq!(
+            shim_target(npm),
+            Some(["node_modules", "@anthropic-ai", "claude-code", "cli.js"].join(sep))
+        );
+        let exe = "@ECHO off\r\n\"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.exe\"   %*\r\n";
+        assert!(shim_target(exe).unwrap().ends_with("codex.exe"));
+        let pnpm = "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\5\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\global\\5\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n)\r\n";
+        assert!(shim_target(pnpm).unwrap().ends_with("index.js"));
+        assert_eq!(shim_target("@echo off\r\necho hi\r\n"), None);
+    }
+
+    /// An npm shim runs its script with every argument intact, newlines included, which a
+    /// `.cmd` file cannot take.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn npm_shims_get_multi_line_arguments() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = d.path().join("node_modules").join("fake");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("cli.js"),
+            "process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+        )
+        .unwrap();
+        let shim = d.path().join("fake.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\n\"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        let out = command(&shim)
+            .args(["line one\nline two", "a \"b\" 100%"])
+            .output()
+            .await
+            .unwrap();
+        let got: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(got, ["line one\nline two", "a \"b\" 100%"]);
+    }
+
     #[test]
     fn instructions_drop_opencode_wording() {
         let md = include_str!("../../assets/agent.md");
@@ -631,6 +816,7 @@ mod tests {
         );
         assert!(s.contains("veeria_propose"));
         assert!(s.contains("MCP server named veeria"));
+        assert_eq!(instructions(&md.replace('\n', "\r\n")), s);
     }
 
     #[test]

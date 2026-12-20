@@ -31,6 +31,8 @@ export interface Prefs {
   modelMode: 'free' | 'premium' | 'sub';
   /** Agent mode: chat in the middle, a live briefing on the right. Editor mode: the IDE. */
   layout: 'editor' | 'agent';
+  /** A system notification (and the dock badge) when a thread needs you while veeria is in the background. */
+  notifyWhenAway: boolean;
 }
 
 const KEY = 'veeria.prefs';
@@ -51,6 +53,7 @@ export const DEFAULT_PREFS: Prefs = {
   tips: true,
   modelMode: 'free',
   layout: 'editor',
+  notifyWhenAway: true,
 };
 
 function load(): Prefs {

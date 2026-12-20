@@ -591,6 +591,18 @@ impl Gate {
         Ok(proposal)
     }
 
+    /// Takes back a proposal the person has not seen (it failed veeria's checks
+    /// before review): the step is planned again and its hunks are gone.
+    pub fn withdraw(&mut self, step_id: &str) -> R<()> {
+        if let Some(old) = self.proposals.remove(step_id) {
+            for h in old.hunks {
+                self.hunk_step.remove(&h.id);
+            }
+        }
+        self.step_mut(step_id)?.status = StepStatus::Planned;
+        Ok(())
+    }
+
     pub fn proposal(&self, step_id: &str) -> R<&Proposal> {
         self.proposals
             .get(step_id)
@@ -1204,7 +1216,10 @@ fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Ve
         while k + 2 < bounds.len() {
             let piece =
                 &lines[(bounds[k] - h.new_start) as usize..(bounds[k + 1] - h.new_start) as usize];
-            if piece.iter().all(|l| l.trim().is_empty()) && (k > 0 || h.old_text.trim().is_empty())
+            // One empty line on its own would have the empty text, which reads as a deletion.
+            let lone_blank = piece.len() == 1 && piece[0].is_empty();
+            if piece.iter().all(|l| l.trim().is_empty())
+                && (k > 0 || h.old_text.trim().is_empty() || lone_blank)
             {
                 bounds.remove(k + 1);
             } else {
@@ -1574,6 +1589,45 @@ mod tests {
         // Graph for the step exists and is rooted.
         let gd = g.step_graph(&s1).unwrap();
         assert!(gd.nodes.iter().any(|n| n.name == "fmt"));
+    }
+
+    /// A step that only adds the missing final newline, or only blank lines, has
+    /// a card, and applying it writes exactly the proposal.
+    #[test]
+    fn whitespace_only_lines_reach_review_and_disk() {
+        for (before, after) in [
+            ("export function login() {}", "export function login() {}\n"),
+            (
+                "export function login() {}\nexport const x = 1\n",
+                "export function login() {}\n\nexport const x = 1\n",
+            ),
+            (
+                "export function login() {}\nlet a = 1\n",
+                "export function login() {}\n\nfunction b() {}\n",
+            ),
+        ] {
+            let (_d, mut g) = setup(&[("src/auth.ts", before)]);
+            let plan = plan2(&mut g);
+            let s1 = plan.steps[0].id.clone();
+            let p = g
+                .propose(ProposeArgs {
+                    step_id: s1.clone(),
+                    file: "src/auth.ts".into(),
+                    content: Some(after.into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(!p.hunks.is_empty(), "{before:?} -> {after:?}");
+            for h in &p.hunks {
+                g.decide(&h.id, HunkDecision::Accepted, None, None).unwrap();
+            }
+            assert_eq!(
+                g.apply(&s1).unwrap().unwrap(),
+                after,
+                "{before:?} -> {after:?}: {:#?}",
+                p.hunks
+            );
+        }
     }
 
     /// Audit #10: a Coach write is version-checked like a reviewed step.
