@@ -95,6 +95,9 @@ struct ProjectRt {
     /// The OpenCode sidecar; None while it could not start (the editor, search and
     /// source control still work, and `agent_start` retries it).
     agent: Option<Sidecar>,
+    /// Set while OpenCode starts in the background after the project opened; turns
+    /// true once the start finished (or failed). Calls that need the agent wait on it.
+    agent_starting: Option<tokio::sync::watch::Receiver<bool>>,
     /// Live file watching (fs.changed); None if the OS refused a watcher.
     _watch: Option<crate::watch::ProjectWatch>,
 }
@@ -1310,15 +1313,29 @@ impl Engine {
                 project: p.project.clone(),
                 settings,
                 git_initialised: false,
-                agent_error: p
-                    .agent
-                    .is_none()
-                    .then(|| "The agent (OpenCode) is not running.".to_string()),
+                agent_error: (p.agent.is_none()
+                    && p.agent_starting.as_ref().is_none_or(|rx| *rx.borrow()))
+                .then(|| "The agent (OpenCode) is not running.".to_string()),
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
         let (settings, _, _) = self.project_layers(&root, &pid)?;
-        let mut gate = Gate::new(&root, settings.clone());
+        // The call-graph index (CPU work, off the async threads) and the quick agent
+        // checks (binary, version) run side by side. The editor, search and source
+        // control never wait on the agent: if OpenCode is missing or won't start, the
+        // project still opens and the agent can be retried (VEE-082). The sidecar
+        // itself starts in the background below; its failure arrives as
+        // agent.unavailable.
+        let (gate_root, gate_settings) = (root.clone(), settings.clone());
+        let (gate, prepared) = tokio::join!(
+            tokio::task::spawn_blocking(move || Gate::new(&gate_root, gate_settings)),
+            self.prepare_agent(&pid, &root),
+        );
+        let mut gate = gate?;
+        let (prepared, agent_error) = match prepared {
+            Ok(p) => (Some(p), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
         // Plans and proposals from earlier runs.
         {
             let plans = self.0.store.plans(&pid).unwrap_or_default();
@@ -1362,28 +1379,71 @@ impl Engine {
             branch: checks::current_branch(&root).await,
         };
         self.0.store.upsert_project(&project, now_ms())?;
-        // The editor, search and source control never wait on the agent: if OpenCode
-        // is missing or won't start, the project still opens and the agent can be
-        // retried (VEE-082).
-        let (agent, agent_error) = match self.spawn_agent(&pid, &root).await {
-            Ok(a) => (Some(a), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
-        };
+        let starting = prepared.map(|p| (p, tokio::sync::watch::channel(false)));
         self.0.st.lk().projects.insert(
             pid.clone(),
             ProjectRt {
                 project: project.clone(),
                 gate: Arc::new(Mutex::new(gate)),
-                agent,
+                agent: None,
+                agent_starting: starting.as_ref().map(|(_, (_, rx))| rx.clone()),
                 _watch: self.start_watch(&pid, &root),
             },
         );
+        if let Some(((bin, config_dir), (tx, _))) = starting {
+            let e = self.clone();
+            let (pid, root) = (pid.clone(), root.clone());
+            tokio::spawn(async move {
+                let res = e.launch_agent(&pid, &bin, &root, &config_dir).await;
+                e.agent_started(&pid, res);
+                let _ = tx.send(true);
+            });
+        }
         Ok(ProjectOpened {
             project,
             settings,
             git_initialised,
             agent_error,
         })
+    }
+
+    /// Keeps the sidecar a background start produced, unless the project closed or a
+    /// retry already put one in place. A failure goes to the UI as agent.unavailable.
+    fn agent_started(&self, pid: &str, res: Result<Sidecar>) {
+        match res {
+            Ok(agent) => {
+                let unused = {
+                    let mut st = self.0.st.lk();
+                    match st.projects.get_mut(pid) {
+                        Some(p) if p.agent.is_none() => {
+                            p.agent = Some(agent);
+                            None
+                        }
+                        _ => Some(agent),
+                    }
+                };
+                // Dropped outside the lock: it stops the child and removes its run dirs.
+                drop(unused);
+            }
+            Err(err) => self.emit(ServerEvent::AgentUnavailable {
+                project_id: pid.into(),
+                message: format!("{err:#}"),
+            }),
+        }
+    }
+
+    /// Waits until a background OpenCode start for the project has finished.
+    async fn agent_ready(&self, pid: &str) {
+        let rx = self
+            .0
+            .st
+            .lk()
+            .projects
+            .get(pid)
+            .and_then(|p| p.agent_starting.clone());
+        if let Some(mut rx) = rx {
+            let _ = rx.wait_for(|done| *done).await;
+        }
     }
 
     /// Starts an isolated OpenCode for a project with veeria's current keys and
@@ -1505,6 +1565,13 @@ impl Engine {
     /// Finds, checks and starts OpenCode for a project. Errors are logged and say
     /// what to do.
     async fn spawn_agent(&self, pid: &str, root: &Path) -> Result<Sidecar> {
+        let (bin, config_dir) = self.prepare_agent(pid, root).await?;
+        self.launch_agent(pid, &bin, root, &config_dir).await
+    }
+
+    /// The quick part of starting OpenCode: finds and checks the binary and writes
+    /// the project's config folder. Returns the binary and the config folder.
+    async fn prepare_agent(&self, pid: &str, root: &Path) -> Result<(PathBuf, PathBuf)> {
         let bin = opencode::find_binary(self.0.cfg.opencode_bin.as_deref()).ok_or_else(|| {
             let msg = "OpenCode was not found. The packaged app ships it; for a dev build set VEERIA_OPENCODE_BIN";
             self.log(Some(pid), LogSource::Engine, LogLevel::Error, msg);
@@ -1548,7 +1615,18 @@ impl Engine {
         }
         let project_rules = std::fs::read_to_string(root.join(".veeria/guidelines.md")).ok();
         opencode::write_config_dir(&config_dir, &risk::guidelines_for(project_rules.as_deref()))?;
-        let (spawned, iso) = match self.start_sidecar(pid, &bin, root, &config_dir).await {
+        Ok((bin, config_dir))
+    }
+
+    /// Starts a prepared OpenCode and waits until it answers.
+    async fn launch_agent(
+        &self,
+        pid: &str,
+        bin: &Path,
+        root: &Path,
+        config_dir: &Path,
+    ) -> Result<Sidecar> {
+        let (spawned, iso) = match self.start_sidecar(pid, bin, root, config_dir).await {
             Ok(r) => r,
             Err(err) => {
                 self.log(
@@ -2159,7 +2237,10 @@ impl Engine {
             }
         }
         let client = match cli_kind {
-            None => Some(self.client(&pid)?),
+            None => {
+                self.agent_ready(&pid).await;
+                Some(self.client(&pid)?)
+            }
             Some(_) => None,
         };
         let mut fresh = false;
@@ -4735,6 +4816,7 @@ impl Engine {
 
     pub async fn models_list(&self, project_id: &str) -> Result<Vec<ModelInfo>> {
         // Native providers don't need OpenCode: its failure only empties its own part.
+        self.agent_ready(project_id).await;
         let v = match self.client(project_id) {
             Ok(c) => c.providers().await,
             Err(e) => Err(e),
@@ -5091,6 +5173,7 @@ impl Engine {
                 }
             }
         }
+        self.agent_ready(project_id).await;
         let client = self.client(project_id).ok();
         let mut configured: Option<HashSet<String>> = None;
         let mut last = anyhow!("no model available");
@@ -7402,6 +7485,57 @@ mod tests {
         assert!(e.agent_start(&pid).await.is_err());
         let again = e.open_project(&root.to_string_lossy()).await.unwrap();
         assert!(again.agent_error.is_some());
+        e.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn project_opens_before_the_agent_has_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        // Passes the version check, then takes a moment and dies instead of serving.
+        let bin = d.path().join("opencode");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {}; exit 0; fi\nsleep 1\nexit 3\n",
+                opencode::PINNED_VERSION
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: Some(bin),
+        })
+        .await
+        .unwrap();
+        let mut rx = e.subscribe();
+        let opened = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(opened.agent_error.is_none(), "the start is still running");
+        let pid = opened.project.id.clone();
+        // While it starts, opening again does not call the agent missing.
+        let again = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(again.agent_error.is_none());
+        // Calls that need OpenCode wait for the start instead of failing at once: by
+        // the time this returns, the failure has been reported.
+        let _ = e.models_list(&pid).await;
+        let mut message = None;
+        while let Ok(ev) = rx.try_recv() {
+            if let ServerEvent::AgentUnavailable {
+                project_id,
+                message: m,
+            } = ev
+            {
+                assert_eq!(project_id, pid);
+                message = Some(m);
+            }
+        }
+        let message = message.expect("the failure is reported");
+        assert!(message.contains("exited early"), "{message}");
+        let after = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(after.agent_error.is_some());
         e.shutdown().await;
     }
 

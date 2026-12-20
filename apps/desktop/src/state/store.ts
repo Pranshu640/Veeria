@@ -445,11 +445,13 @@ export const useStore = create<State>((set, get) => ({
     try {
       const opened = (await call('project_open', { rootPath })) as ProjectOpened;
       const p = opened.project;
+      const down = agentDown[p.id];
+      delete agentDown[p.id];
       // One reset, so nothing of the last project (drafts, conflicts, the step under review,
       // attachments, the thread) survives into this one (VEE-074).
       fsPending = [];
       clearTimeout(fsTimer);
-      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? null, models: [], modelsState: 'idle' });
+      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? down ?? null, models: [], modelsState: 'idle' });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
       try {
@@ -1284,6 +1286,8 @@ function freshProject(mode: ThreadMode): Partial<State> {
 
 let fsPending: string[] = [];
 let fsTimer: ReturnType<typeof setTimeout> | undefined;
+/** The last background OpenCode start failure per project (agent.unavailable). */
+const agentDown: Record<string, string> = {};
 
 /** Bumped by every thread switch (new thread, opened thread, opened project). A switch whose
  *  core call finishes after a later one started is dropped, so the last click wins. */
@@ -1501,6 +1505,11 @@ function reduce(ev: ServerEvent) {
       if (!replaying) set({ usage: ev.usage });
       break;
     case 'provider.limited':
+      break;
+    case 'agent.unavailable':
+      // Can arrive before project_open has returned; openProject picks it up then.
+      if (s.project?.id === ev.projectId) set({ agentError: ev.message });
+      else agentDown[ev.projectId] = ev.message;
       break;
   }
 }
