@@ -6949,13 +6949,17 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
+#[path = "engine_flow_tests.rs"]
+mod flow_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// An engine for tests that need an open project but not the agent. Its
     /// `opencode` is a plain file that cannot run, so opening a project does not
     /// start the real OpenCode sidecar (seconds and a server process per test).
-    async fn engine_without_agent(d: &Path) -> Engine {
+    pub(super) async fn engine_without_agent(d: &Path) -> Engine {
         let bin = d.join("not-opencode");
         std::fs::write(&bin, "").unwrap();
         Engine::start(EngineConfig {
