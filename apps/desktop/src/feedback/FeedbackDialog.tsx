@@ -32,11 +32,17 @@ export function FeedbackDialog() {
     if (!open) return;
     const mine = ++gen.current;
     setReady(false);
-    void buildReport(kind, text, diag, crash).then((r) => {
-      if (mine !== gen.current) return;
-      setPreview(r);
-      setReady(true);
-    });
+    void buildReport(kind, text, diag, crash)
+      .catch(async (e: unknown) => {
+        // Diagnostics are extra: without them the person can still send what they wrote.
+        const plain = await buildReport(kind, text, false, null);
+        return `${plain}\n\n(veeria could not add diagnostics: ${e instanceof Error ? e.message : String(e)})`;
+      })
+      .then((r) => {
+        if (mine !== gen.current) return;
+        setPreview(r);
+        setReady(true);
+      });
   }, [open, kind, text, diag, crash, recent]);
   if (!open) return null;
 
@@ -51,7 +57,13 @@ export function FeedbackDialog() {
   const send = async () => {
     const { url, cut } = issueUrl(kind, title.trim(), preview);
     const copied = cut ? await toClipboard() : false;
-    await openExternal(url);
+    let opened = false;
+    try { opened = await openExternal(url); } catch { opened = false; }
+    if (!opened) {
+      setNote(copied ? 'Could not open the browser. The report is on your clipboard: paste it into a new issue on GitHub.'
+        : 'Could not open the browser. Use Copy report and paste it into a new issue on GitHub.');
+      return;
+    }
     setNote(!cut ? 'Opened GitHub in your browser. Check it there, then submit.'
       : copied ? 'Opened GitHub. The report was long, so the full text is on your clipboard too.'
       : 'Opened GitHub with a shortened report. Copying the full text failed: use Copy report, or copy it from the preview.');
