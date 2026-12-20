@@ -32,10 +32,12 @@ pub trait SecretStore: Send + Sync {
 /// its own executor and must not run inside the engine's tokio runtime.
 pub struct Keychain;
 
-fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+/// A panic in the keychain backend comes back as an error rather than a second panic
+/// on the engine's task.
+fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     std::thread::spawn(f)
         .join()
-        .expect("keychain thread panicked")
+        .map_err(|_| anyhow!("keychain: the keychain call failed unexpectedly"))?
 }
 
 impl SecretStore for Keychain {
@@ -210,6 +212,13 @@ mod tests {
             let mode = std::fs::metadata(&f.path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn a_panicking_keychain_call_is_an_error() {
+        let r: Result<()> = off_runtime(|| panic!("backend bug"));
+        assert!(r.unwrap_err().to_string().starts_with("keychain:"));
+        assert_eq!(off_runtime(|| Ok(2)).unwrap(), 2);
     }
 
     #[test]
