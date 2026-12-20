@@ -1,0 +1,6 @@
+disallowed-methods = [
+    # A panic while a guard is held poisons the mutex; `.lock().unwrap()` then turns
+    # every later call into a panic too. Use `LockExt::lk()` (veeria-engine) or
+    # `unwrap_or_else(PoisonError::into_inner)`.
+    { path = "std::sync::Mutex::lock", reason = "use .lk(), which recovers a poisoned lock" },
+]

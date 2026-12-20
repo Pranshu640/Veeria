@@ -347,7 +347,7 @@ export function Explorer() {
             const root = useStore.getState().project?.rootPath ?? '';
             return (
               <>
-                {n?.file && targets.length === 1 && item('Open', () => useStore.getState().open(n.path), '↵')}
+                {n?.file && targets.length === 1 && item('Open', () => useStore.getState().open(n.path), showChord('enter'))}
                 {item('New file', () => startNew('new-file', dir))}
                 {item('New folder', () => startNew('new-dir', dir))}
                 {useStore.getState().core && item('Import files here…', () => void run(async () => { await pickAndImport(dir); }), shortcutOf('file.import'))}

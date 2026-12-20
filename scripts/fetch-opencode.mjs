@@ -73,7 +73,8 @@ async function fetchBinary(target) {
   try {
     const file = join(tmp, "pkg.tgz")
     writeFileSync(file, tgz)
-    execFileSync("tar", ["-xzf", file, "-C", tmp, `package/bin/opencode${exe}`], { stdio: "inherit" })
+    // Relative paths from inside the folder: GNU tar (Git Bash on Windows) reads "C:\..." as a remote host.
+    execFileSync("tar", ["-xzf", "pkg.tgz", `package/bin/opencode${exe}`], { cwd: tmp, stdio: "inherit" })
     mkdirSync(dirname(out), { recursive: true })
     copyFileSync(join(tmp, `package/bin/opencode${exe}`), out)
     if (!exe) chmodSync(out, 0o755)

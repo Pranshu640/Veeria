@@ -314,12 +314,7 @@ impl Acp {
                 json!({"sessionId": session, "prompt": prompt_blocks(&text, files)}),
             )
             .await;
-        let used = self
-            .model
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or_else(|| "default".into());
+        let used = self.model.lk().clone().unwrap_or_else(|| "default".into());
         let error = match r {
             Ok(v) if v["stopReason"] == "refusal" => {
                 Some(format!("{} refused this request", self.kind.name()))
@@ -632,6 +627,8 @@ mod tests {
         assert_eq!(evs.first(), Some(&AgentEvent::Busy));
     }
 
+    // The fake CLI is a shell script.
+    #[cfg(unix)]
     #[tokio::test]
     async fn ask_once_returns_the_answer_on_a_cli() {
         let dir = tempfile::tempdir().unwrap();

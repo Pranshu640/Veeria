@@ -5,13 +5,14 @@
 //   pnpm check --only=ui    only steps whose name contains "ui" (comma-separated)
 // The smoke tests need Chrome (CHROME=/path, default /usr/bin/google-chrome); without it they are skipped, not failed.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const desktop = join(root, 'apps/desktop');
 const tauri = join(desktop, 'src-tauri');
+const plugin = join(root, 'crates/tauri-plugin-veeria');
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',');
@@ -20,15 +21,20 @@ const chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 const steps = [
   { name: 'fmt engine', cmd: 'cargo fmt --all --check', cwd: root },
   { name: 'fmt desktop shell', cmd: 'cargo fmt --check', cwd: tauri },
+  { name: 'fmt plugin', cmd: 'cargo fmt --check', cwd: plugin },
   // The desktop shell embeds the built UI at compile time, so build it before clippy.
   { name: 'build ui', cmd: 'pnpm -s build', cwd: root },
   { name: 'clippy engine', cmd: 'cargo clippy --workspace --all-targets -- -D warnings', cwd: root, slow: true },
   { name: 'clippy desktop shell', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: tauri, slow: true },
+  // The plugin is its own workspace, so the shell's clippy and tests do not cover it.
+  { name: 'clippy plugin', cmd: 'cargo clippy --all-targets -- -D warnings', cwd: plugin, slow: true },
   { name: 'test engine', cmd: 'VEERIA_KEYSTORE=memory cargo test --workspace', cwd: root, slow: true },
+  { name: 'test desktop shell', cmd: 'cargo test', cwd: tauri, slow: true },
+  { name: 'test plugin', cmd: 'VEERIA_KEYSTORE=memory cargo test', cwd: plugin, slow: true },
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
   // The onboarding sample must work on a machine with only Node (VEE-081).
   { name: 'test sample', cmd: 'node --test', cwd: join(desktop, 'sample/taskly') },
-  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs', 'e2e/editor-context.mjs', 'e2e/feedback.mjs', 'e2e/unsaved.mjs', 'e2e/coach.mjs', 'e2e/agent-mode.mjs', 'e2e/paste-image.mjs'], slow: true },
+  { name: 'smoke ui', smoke: ['e2e/smoke.mjs', 'e2e/review-lock.mjs', 'e2e/a11y.mjs', 'e2e/agent-markdown.mjs', 'e2e/terminal-theme.mjs', 'e2e/import-files.mjs', 'e2e/attach-files.mjs', 'e2e/editor-context.mjs', 'e2e/feedback.mjs', 'e2e/unsaved.mjs', 'e2e/coach.mjs', 'e2e/agent-mode.mjs', 'e2e/paste-image.mjs', 'e2e/notifications.mjs', 'e2e/commands.mjs', 'e2e/editor-status.mjs', 'e2e/learn.mjs', 'e2e/previews.mjs', 'e2e/reject-deps.mjs', 'e2e/source-control.mjs', 'e2e/terminal-find.mjs', 'e2e/terminal-links.mjs', 'e2e/tour-questions.mjs', 'e2e/thread-actions.mjs', 'e2e/platform-labels.mjs', 'e2e/composer-mentions.mjs', 'e2e/slash-commands.mjs', 'e2e/composer-keys.mjs', 'e2e/custom-commands.mjs'], slow: true },
 ];
 
 function run(cmd, cwd, env = {}) {
@@ -39,6 +45,10 @@ function run(cmd, cwd, env = {}) {
 
 /** Serves the built UI (demo engine) and runs each smoke script against it. */
 async function smoke(scripts) {
+  // A script left out of the list would never run: fail instead of skipping it quietly.
+  const missing = readdirSync(join(desktop, 'e2e'))
+    .filter((f) => f.endsWith('.mjs') && !scripts.includes(`e2e/${f}`));
+  if (missing.length) return { ok: false, out: `e2e scripts not listed in scripts/check.mjs: ${missing.join(', ')}`, ms: 0 };
   if (!existsSync(chrome)) return { skipped: `no Chrome at ${chrome} (set CHROME=)` };
   if (!existsSync(join(desktop, 'dist/index.html'))) run('pnpm -s build', root);
   const port = 4173 + Math.floor(Math.random() * 500);

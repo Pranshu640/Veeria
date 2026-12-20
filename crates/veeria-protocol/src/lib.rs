@@ -1084,6 +1084,10 @@ pub enum ServerEvent {
         project_id: Option<Id>,
         settings: SettingsSnapshot,
     },
+    /// OpenCode, started in the background after the project opened, could not start.
+    /// The project stays open; `agent_start` retries.
+    #[serde(rename = "agent.unavailable")]
+    AgentUnavailable { project_id: Id, message: String },
 }
 
 /// Calls from the UI to the core, invoked as `plugin:veeria|<name>`.

@@ -14,6 +14,7 @@ import type {
   HunkRejectWithDependents, AgentStart, CheckTrustSet,
   LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename, LspDocumentSymbols, LspFormat, LspCodeActions, LspCodeActionResolve,
   AttachPaste,
+  ThreadRename, ThreadDelete,
 } from './generated/veeria';
 
 export type Id = string;
@@ -92,6 +93,8 @@ export interface ClientCalls {
   lsp_code_actions: LspCodeActions;
   lsp_code_action_resolve: LspCodeActionResolve;
   attach_paste: AttachPaste;
+  thread_rename: ThreadRename;
+  thread_delete: ThreadDelete;
 }
 
 export const EVENT_CHANNEL = 'veeria://event';

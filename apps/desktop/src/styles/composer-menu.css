@@ -1,0 +1,12 @@
+/* The pop-up list over the composer: @ files, / commands. */
+.vx-composer-box { position: relative; }
+.vx-cmenu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 20;
+  max-height: 320px; overflow: auto; padding: 4px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-3); box-shadow: var(--shadow-2);
+}
+.vx-cmenu-group { font-size: 11.5px; color: var(--text-3); padding: 4px 8px; }
+.vx-cmenu-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--r-2); cursor: pointer; min-width: 0; }
+.vx-cmenu-row.on { background: var(--raised); }
+.vx-cmenu-hint { margin-left: auto; font-size: 11.5px; max-width: 60%; }
+.vx-cmenu-foot { font-size: 11.5px; padding: 4px 8px 0; border-top: 1px solid var(--line); margin-top: 4px; display: flex; gap: 4px; align-items: center; }
