@@ -1,6 +1,6 @@
 //! Commands the agent asks to run (VEE-032).
 //!
-//! Policy, decided by Pranshu on 2026-12-10: veeria may run terminal commands,
+//! Policy: veeria may run terminal commands,
 //! but the person approves every one of them, every time. On top of that some
 //! commands are never run by veeria at all: they delete data, publish
 //! something, need admin rights or leave the project. veeria refuses those and

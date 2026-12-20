@@ -87,7 +87,7 @@ not touched.
 | "OpenCode was not found" | Run `node scripts/fetch-opencode.mjs --skip-deps`, or set `VEERIA_OPENCODE_BIN`. |
 | "OpenCode at … does not run" | The binary is damaged or for another CPU. Delete `apps/desktop/src-tauri/binaries/` and fetch again. |
 | "did not install @opencode-ai/plugin within 2 minutes" | The npm registry is unreachable. Check the network or proxy, or use a packaged build. |
-| An OpenCode database error (`opencode.db`, "database is locked") | Fixed by VEE-016: each run now gets its own folder under `engine/runtime/`. If it comes back, quit veeria, delete `engine/runtime/`, and send the Output panel log. |
+| An OpenCode database error (`opencode.db`, "database is locked") | Each run gets its own folder under `engine/runtime/`. If it comes back, quit veeria, delete `engine/runtime/`, and send the Output panel log. |
 | The model stops answering | The free tier is capped. veeria switches models after 90 s. Add an OpenRouter key for more free models. |
 | `xcrun: error: invalid active developer path` | Install the Command Line Tools: `xcode-select --install`. |
 
