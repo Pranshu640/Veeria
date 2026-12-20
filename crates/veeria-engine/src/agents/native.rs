@@ -383,8 +383,7 @@ impl Native {
             history: self.history.clone(),
         };
         self.history
-            .lock()
-            .unwrap()
+            .lk()
             .push(user_message(self.api.style(), text, files));
         let _ = turn.events.send((turn.session.clone(), AgentEvent::Busy));
         // Held across the spawn so a Stop can't slip in before the handle is stored.
@@ -415,9 +414,14 @@ impl Native {
 }
 
 impl Drop for Native {
-    /// A dropped session never keeps calling the provider.
+    /// A dropped session never keeps calling the provider. A poisoned lock is still
+    /// read: a panic here, while already unwinding, would abort the app.
     fn drop(&mut self) {
-        if let Some(h) = self.run.get_mut().unwrap().take() {
+        let run = self
+            .run
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(h) = run.take() {
             h.abort();
         }
     }
@@ -864,18 +868,14 @@ impl Turn {
                 ..reply
             };
             if calls.is_empty() {
-                self.history
-                    .lock()
-                    .unwrap()
-                    .extend(step_messages(style, &reply, &[]));
+                self.history.lk().extend(step_messages(style, &reply, &[]));
                 return Ok(());
             }
             let results = self.run_calls(calls).await;
             // A step goes into the history only once all its tools answered, so an
             // aborted turn never leaves a call without its result.
             self.history
-                .lock()
-                .unwrap()
+                .lk()
                 .extend(step_messages(style, &reply, &results));
         }
         Err(anyhow!("stopped after {MAX_STEPS} steps without finishing"))
