@@ -1388,7 +1388,8 @@ mod tests {
         std::fs::create_dir_all(d.path().join("src")).unwrap();
         std::fs::write(d.path().join("src/a.ts"), "").unwrap();
         let u = uri_for(&d.path().join("src").join("a.ts"));
-        let server = format!("file:///{}%3A{}", &u[8..9].to_ascii_lowercase(), &u[10..]);
+        let drive = u[8..9].to_ascii_lowercase();
+        let server = format!("file:///{drive}%3A{}", &u[10..]);
         assert_eq!(rel_from_uri(d.path(), &server).as_deref(), Some("src/a.ts"));
         // A file that is gone (no canonical path) still maps.
         let gone = server.replace("a.ts", "gone.ts");
