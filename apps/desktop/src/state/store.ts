@@ -27,6 +27,8 @@ export type FeedItem =
 export type Panel = 'files' | 'search' | 'changes' | 'flow' | 'history' | 'learn' | 'models';
 export const FLOW_TAB = 'flow://plan';
 export const SETTINGS_TAB = 'veeria://settings';
+/** Everything the open thread changed, in one view. */
+export const REVIEW_TAB = 'veeria://review';
 /** Tabs that are views, not files on disk. */
 export const isViewTab = (t: string) => t.includes('://');
 

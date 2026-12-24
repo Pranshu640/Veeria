@@ -21,7 +21,7 @@ import { expandSlash, runSlash, slashOf } from './slashCommands';
 import { rememberPrompt, usePromptHistory } from './promptHistory';
 import { QueuedMessages, TurnBar } from './TurnBar';
 import { ModelChip } from '../models/ModelPicker';
-import { reveal, useBrief } from './brief';
+import { openReview, reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
 import { showChord, useShortcut } from '../commands/registry';
 
@@ -517,6 +517,7 @@ function PlanCard() {
             {plan.steps.length > 0 && plan.steps.every((x) => x.status === 'applied' || x.status === 'skipped') && (
               <button className="btn primary sm" onClick={() => commitPlanSteps(plan)}><Icon name="branch" size={13} /> Commit these steps</button>
             )}
+            {plan.steps.some((x) => x.status === 'applied') && <button className="btn sm" onClick={openReview}><Icon name="changes" size={13} /> Review all changes</button>}
             <button className="btn sm" onClick={() => open(FLOW_TAB)}><Icon name="flow" size={13} /> Flow view</button>
           </>
         )}
