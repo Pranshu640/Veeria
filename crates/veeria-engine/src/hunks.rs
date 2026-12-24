@@ -144,9 +144,14 @@ fn extend(cur: &mut Option<Span>, oi: usize, ol: usize, ni: usize, nl: usize) {
 /// statement boundary (ASI after `return`), a space inside a string or template, a
 /// re-indent in Python, or any reordering (including imports, whose order is a side
 /// effect) is never mechanical. Files without a first-class grammar (YAML, JSON,
-/// Markdown, Rust, unknown extensions...) are never mechanical.
+/// Markdown, Kotlin, unknown extensions...) are never mechanical. A Go file whose
+/// comments steer the compiler is not either: there a blank line can switch them off.
 pub fn mechanical_reason(h: &RawHunk, before: &str, file: &str) -> Option<&'static str> {
-    let language = crate::graph::lang::Lang::from_path(file)?.ts_language()?;
+    let lang = crate::graph::lang::Lang::from_path(file)?;
+    let language = lang.ts_language()?;
+    if lang == crate::graph::lang::Lang::Go && before.lines().any(go_directive) {
+        return None;
+    }
     let only = apply(
         before,
         &[Decided {
@@ -163,6 +168,21 @@ pub fn mechanical_reason(h: &RawHunk, before: &str, file: &str) -> Option<&'stat
     let a = syntax_shape(&language, before)?;
     let b = syntax_shape(&language, &only)?;
     (a == b).then_some("whitespace and formatting only (parser-checked)")
+}
+
+/// Whether a Go line may steer the compiler: a build constraint, a `//go:`, `//line` or
+/// `//export` directive, or an import of "C", whose comment is C code.
+fn go_directive(line: &str) -> bool {
+    let steers = |mark: &str| {
+        line.match_indices(mark).any(|(i, _)| {
+            let rest = &line[i + mark.len()..];
+            ["go:", "line ", "export "]
+                .iter()
+                .any(|d| rest.starts_with(d))
+                || rest.trim_start().starts_with("+build")
+        })
+    };
+    steers("//") || steers("/*") || line.contains("\"C\"") || line.contains("`C`")
 }
 
 /// A canonical form of a file's syntax tree, or None when it does not parse cleanly.
@@ -192,7 +212,14 @@ fn syntax_shape(language: &tree_sitter::Language, text: &str) -> Option<Vec<Stri
         let kind = node.kind();
         let atomic = node.child_count() == 0
             || [
-                "string", "template", "regex", "comment", "jsx_text", "heredoc",
+                "string",
+                "template",
+                "regex",
+                "comment",
+                "jsx_text",
+                "heredoc",
+                // Rust macros see how their tokens are spaced.
+                "token_tree",
             ]
             .iter()
             .any(|k| kind.contains(k));
@@ -604,6 +631,22 @@ mod tests {
         assert!(!r.is_empty() && r.iter().all(|r| r.is_some()), "{r:?}");
         let r = mech("a.py", "x = f(1,2)\n", "x = f(1, 2)\n");
         assert!(r.iter().all(|r| r.is_some()), "{r:?}");
+        for (f, b, a) in [
+            (
+                "a.go",
+                "package a\nfunc f(a,b int) {}\n",
+                "package a\nfunc f(a, b int) {}\n",
+            ),
+            ("a.rs", "fn f(){}\n", "fn f() {}\n"),
+            (
+                "A.java",
+                "class A{ int f(){return 1;} }\n",
+                "class A { int f() { return 1; } }\n",
+            ),
+        ] {
+            let r = mech(f, b, a);
+            assert!(!r.is_empty() && r.iter().all(|r| r.is_some()), "{f}: {r:?}");
+        }
         // A real change is not.
         assert_eq!(mech("a.py", "x = 1\n", "x = 2\n"), vec![None]);
         // Python indentation is syntax: re-indenting is not mechanical.
@@ -675,7 +718,50 @@ mod tests {
             ("a.py", "x = 1\n", "x\u{200b} = 1\n"),
             ("a.ts", "const x = 1\n", "const x =\u{a0}1\n"),
             // Other languages have no grammar yet.
-            ("lib.rs", "fn f(){}\n", "fn f() {}\n"),
+            ("a.kt", "fun f(){}\n", "fun f() {}\n"),
+            // Go ends a statement at the line break.
+            (
+                "a.go",
+                "package a\nfunc f() int {\n\treturn 1\n}\n",
+                "package a\nfunc f() int {\n\treturn\n\t1\n}\n",
+            ),
+            // A blank line detaches a compiler directive from what it steers.
+            (
+                "a.go",
+                "package a\n//go:noinline\nfunc f() {}\n",
+                "package a\n//go:noinline\n\nfunc f() {}\n",
+            ),
+            (
+                "a.go",
+                "//\t+build tag\n\npackage a\n",
+                "//\t+build tag\npackage a\n",
+            ),
+            (
+                "a.go",
+                "package a\n\n//line x.go:100\nvar a int\n",
+                "package a\n\n //line x.go:100\nvar a int\n",
+            ),
+            (
+                "a.go",
+                "package a\nimport (\n// typedef int X;\n\"C\"\n)\nvar x C.X\n",
+                "package a\nimport (\n// typedef int X;\n\n\"C\"\n)\nvar x C.X\n",
+            ),
+            // Rust macros can see the spacing of their tokens.
+            (
+                "a.rs",
+                "fn f() { m!(a >> b); }\n",
+                "fn f() { m!(a > > b); }\n",
+            ),
+            (
+                "a.rs",
+                "const S: &str = \"a b\";\n",
+                "const S: &str = \"a  b\";\n",
+            ),
+            (
+                "A.java",
+                "class A { String s = \"a b\"; }\n",
+                "class A { String s = \"a  b\"; }\n",
+            ),
         ];
         for (file, b, a) in cases {
             let r = mech(file, b, a);

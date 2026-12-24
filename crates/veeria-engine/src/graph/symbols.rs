@@ -2,7 +2,9 @@
 //! handlers, plus the calls made inside each one.
 
 use super::lang::Lang;
+use super::typed;
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use tree_sitter::{Node, Parser};
 use veeria_protocol::NodeKind;
@@ -11,7 +13,8 @@ use veeria_protocol::NodeKind;
 pub struct Call {
     /// The called name as written, without the receiver ("save" for `db.save()`).
     pub name: String,
-    /// The receiver if any ("db", "this", "self").
+    /// The receiver if any ("db", "this", "self"). In Go and Rust an imported package or a
+    /// module path ends in "::", with imports written out ("example.com/app/text::", "crate::config::").
     pub receiver: Option<String>,
     pub line: u32,
 }
@@ -71,6 +74,7 @@ pub fn extract(lang: Lang, source: &str) -> FileSymbols {
                 src: source.as_bytes(),
                 lang,
                 out: &mut out,
+                imports: HashMap::new(),
             };
             w.walk(tree.root_node(), &Ctx::default());
             collect_errors(tree.root_node(), &mut out.syntax_errors);
@@ -96,16 +100,24 @@ fn collect_errors(node: Node, out: &mut Vec<u32>) {
 }
 
 #[derive(Default, Clone)]
-struct Ctx {
-    class: Option<String>,
+pub(super) struct Ctx {
+    pub(super) class: Option<String>,
     /// Index into out.symbols of the symbol calls are attributed to.
-    owner: Option<usize>,
+    pub(super) owner: Option<usize>,
+    /// Rust: the trait an impl block implements.
+    pub(super) implements: Option<String>,
+    /// Go: what the enclosing method calls its receiver ("s" in `func (s *Server)`).
+    pub(super) receiver: Option<String>,
+    /// Rust: the inline modules around this node, outermost first.
+    pub(super) module: Vec<String>,
 }
 
-struct Walker<'a> {
+pub(super) struct Walker<'a> {
     src: &'a [u8],
     lang: Lang,
     out: &'a mut FileSymbols,
+    /// What an imported name stands for, by the inline module it is imported in.
+    pub(super) imports: HashMap<(Vec<String>, String), String>,
 }
 
 const ROUTE_METHODS: &[&str] = &[
@@ -113,11 +125,11 @@ const ROUTE_METHODS: &[&str] = &[
 ];
 
 impl<'a> Walker<'a> {
-    fn text(&self, n: Node) -> String {
+    pub(super) fn text(&self, n: Node) -> String {
         n.utf8_text(self.src).unwrap_or("").to_string()
     }
 
-    fn push(
+    pub(super) fn push(
         &mut self,
         node: Node,
         qualified: String,
@@ -126,9 +138,13 @@ impl<'a> Walker<'a> {
         class: Option<String>,
     ) -> usize {
         let text = self.text(node);
-        let signature = text
+        let signature = match self.lang {
+            Lang::Java => typed::without_annotations(self, node),
+            _ => text.clone(),
+        };
+        let signature = signature
             .lines()
-            .next()
+            .find(|l| !l.trim().is_empty())
             .unwrap_or("")
             .trim()
             .trim_end_matches('{')
@@ -148,7 +164,16 @@ impl<'a> Walker<'a> {
         self.out.symbols.len() - 1
     }
 
-    fn record_call(&mut self, ctx: &Ctx, call: Call) {
+    /// Whether the symbol at `i` is a function or method (not a type).
+    pub(super) fn is_function(&self, i: usize) -> bool {
+        self.out.symbols[i].kind != NodeKind::Class
+    }
+
+    pub(super) fn has_symbol(&self, qualified: &str) -> bool {
+        self.out.symbols.iter().any(|s| s.qualified == qualified)
+    }
+
+    pub(super) fn record_call(&mut self, ctx: &Ctx, call: Call) {
         match ctx.owner {
             Some(i) => self.out.symbols[i].calls.push(call),
             None => self.out.top_level_calls.push(call),
@@ -160,6 +185,9 @@ impl<'a> Walker<'a> {
         let mut next = ctx.clone();
         match self.lang {
             Lang::Python => self.visit_python(node, kind, ctx, &mut next),
+            Lang::Go => typed::visit_go(self, node, kind, ctx, &mut next),
+            Lang::Rust => typed::visit_rust(self, node, kind, ctx, &mut next),
+            Lang::Java => typed::visit_java(self, node, kind, ctx, &mut next),
             _ => self.visit_js(node, kind, ctx, &mut next),
         }
         let mut c = node.walk();
@@ -648,5 +676,140 @@ if __name__ == "__main__":
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(calls, vec!["parse", "run"]);
+    }
+
+    fn named<'a>(fs: &'a FileSymbols, q: &str) -> &'a Symbol {
+        let names: Vec<&str> = fs.symbols.iter().map(|s| s.qualified.as_str()).collect();
+        fs.symbols
+            .iter()
+            .find(|s| s.qualified == q)
+            .unwrap_or_else(|| panic!("{q} not in {names:?}"))
+    }
+
+    fn calls(s: &Symbol) -> Vec<(Option<&str>, &str)> {
+        s.calls
+            .iter()
+            .map(|c| (c.receiver.as_deref(), c.name.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn go_functions_methods_types() {
+        let src = r#"package api
+
+type Server[T any] struct { store Store }
+
+type (
+	Store interface { Get(id string) error }
+	Key string
+)
+
+func New(s Store) *Server[int] { return &Server[int]{store: s} }
+
+func (s *Server[T]) Start(addr string) error {
+	s.routes()
+	if err := s.store.Get("x"); err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	go func() { listen(addr) }()
+	return Map[int](nil)
+}
+"#;
+        let fs = extract(Lang::Go, src);
+        assert!(fs.syntax_errors.is_empty(), "{:?}", fs.syntax_errors);
+        assert_eq!(named(&fs, "Server").kind, NodeKind::Class);
+        assert_eq!(named(&fs, "Store").start_line, 6);
+        assert_eq!(named(&fs, "New").kind, NodeKind::Function);
+        let start = named(&fs, "Server.Start");
+        assert_eq!(start.kind, NodeKind::Method);
+        assert_eq!(start.class.as_deref(), Some("Server"));
+        assert_eq!(
+            start.signature,
+            "func (s *Server[T]) Start(addr string) error"
+        );
+        assert_eq!(
+            calls(start),
+            vec![
+                (Some("self"), "routes"),
+                (Some("s.store"), "Get"),
+                (Some("fmt"), "Errorf"),
+                (None, "listen"),
+                (None, "Map"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_functions_methods_traits() {
+        let src = r#"
+pub struct Config<T> { v: T }
+trait Load { fn load(&self) -> u32 { self.read() } }
+impl<T> Config<T> {
+    pub fn new(v: T) -> Self { Self::check(); Config { v } }
+    fn check() { fn inner() {} inner(); crate::util::warn::<u8>(); }
+}
+impl<T> Default for Config<T> { fn default() -> Self { Vec::<u8>::new(); todo!() } }
+impl<T> std::fmt::Debug for Config<T> { fn fmt(&self) { helper(self.v.len()) } }
+fn helper(n: usize) {}
+"#;
+        let fs = extract(Lang::Rust, src);
+        assert!(fs.syntax_errors.is_empty(), "{:?}", fs.syntax_errors);
+        assert_eq!(named(&fs, "Config").kind, NodeKind::Class);
+        assert_eq!(calls(named(&fs, "Load.load")), vec![(Some("self"), "read")]);
+        assert_eq!(
+            calls(named(&fs, "Config.new")),
+            vec![(Some("self"), "check")]
+        );
+        assert_eq!(
+            calls(named(&fs, "Config.check")),
+            vec![(None, "inner"), (Some("crate::util::"), "warn")]
+        );
+        assert_eq!(named(&fs, "inner").kind, NodeKind::Function);
+        assert_eq!(
+            calls(named(&fs, "<Config as Default>.default")),
+            vec![(Some("Vec::"), "new")]
+        );
+        assert_eq!(
+            calls(named(&fs, "<Config as Debug>.fmt")),
+            vec![(None, "helper"), (Some("self.v"), "len")]
+        );
+        assert_eq!(named(&fs, "helper").class, None);
+    }
+
+    #[test]
+    fn java_classes_methods_overloads() {
+        let src = r#"
+package shop;
+public class Cart {
+  public Cart(int n) { this.n = n; }
+  @Override
+  public int total() {
+    return sum(items) + Tax.of(this.rate());
+  }
+  int sum(List<Item> xs) { return 0; }
+  int sum(List<Item> xs, int from) { return new Counter<Item>(xs).run(); }
+  record Line(int qty) { int twice() { return qty * 2; } }
+}
+interface Priced { int price(); }
+"#;
+        let fs = extract(Lang::Java, src);
+        assert!(fs.syntax_errors.is_empty(), "{:?}", fs.syntax_errors);
+        assert_eq!(named(&fs, "Cart.Cart").kind, NodeKind::Method);
+        let total = named(&fs, "Cart.total");
+        assert_eq!(total.signature, "public int total()");
+        assert_eq!(
+            calls(total),
+            vec![(None, "sum"), (Some("Tax"), "of"), (Some("this"), "rate")]
+        );
+        named(&fs, "Cart.sum");
+        assert_eq!(
+            calls(named(&fs, "Cart.sum(List<Item>, int)")),
+            vec![
+                (Some("new Counter<Item>(xs)"), "run"),
+                (Some("Counter"), "Counter")
+            ]
+        );
+        assert_eq!(named(&fs, "Line.twice").class.as_deref(), Some("Line"));
+        assert_eq!(named(&fs, "Priced.price").kind, NodeKind::Method);
     }
 }

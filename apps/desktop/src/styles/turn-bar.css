@@ -1,0 +1,8 @@
+.vx-turn { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 2px 8px; font-size: 12.5px; }
+.vx-turn-text { flex: 1; min-width: 0; line-height: 18px; font-variant-numeric: tabular-nums; }
+.vx-queue { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.vx-queue-row { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; }
+.vx-queue-row + .vx-queue-row { border-top: 1px solid var(--line); }
+.vx-queue-main { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 18px; }
+.vx-queue-why { font-size: 11.5px; line-height: 16px; }
+.vx-agent.center .vx-turn, .vx-agent.center .vx-queue { max-width: 760px; width: 100%; margin-left: auto; margin-right: auto; box-sizing: border-box; }
