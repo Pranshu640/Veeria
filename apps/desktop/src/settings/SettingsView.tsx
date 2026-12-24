@@ -1,4 +1,6 @@
 import { BUILD_INFO, buildLabel } from '../buildInfo';
+import { openExternal } from '../core/external';
+import { checkForUpdate, useUpdate } from '../shell/updates';
 import { ProjectRulesFiles } from './projectRules';
 import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
@@ -194,6 +196,10 @@ export function SettingsView() {
                   <button className="btn ghost xs" onClick={() => void navigator.clipboard.writeText(`veeria ${buildLabel()}`)}>Copy</button>
                 </span>
               </Row>
+              <UpdateRow />
+              <Row label="Tell me about new versions" hint="Asks GitHub once a day whether a newer veeria is out. Nothing about you or your code is sent, and nothing installs on its own." keys="update upgrade release automatic">
+                <Toggle on={prefs.checkForUpdates} onChange={(v) => setPref('checkForUpdates', v)} />
+              </Row>
               <Row label="Engine" hint="Inference runs through OpenCode (MIT licence). Thank you to its authors." keys="opencode licence credits">
                 <span className="mono muted">OpenCode</span>
               </Row>
@@ -206,6 +212,22 @@ export function SettingsView() {
         </Query.Provider>
       </div>
     </div>
+  );
+}
+
+function UpdateRow() {
+  const { update, state, error } = useUpdate();
+  const hint = update
+    ? `veeria ${update.version} is out. Download it and install it over this one; your projects, threads and settings stay.`
+    : state === 'failed' ? `Could not check: ${error}`
+    : state === 'current' ? 'This is the newest version.'
+    : 'Look for a newer version on GitHub.';
+  return (
+    <Row label="Updates" hint={hint} keys="update upgrade version release download">
+      {update
+        ? <button className="btn primary sm" onClick={() => void openExternal(update.url)}>Get {update.version}</button>
+        : <button className="btn sm" disabled={state === 'checking'} onClick={() => void checkForUpdate()}>{state === 'checking' ? 'Checking…' : 'Check now'}</button>}
+    </Row>
   );
 }
 

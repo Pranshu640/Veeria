@@ -399,6 +399,7 @@
 .vx-term-host .xterm-viewport { background: transparent !important; }
 .vx-status-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
 .vx-status-btn:hover { color: var(--text); }
+.vx-status-update { color: var(--accent-text); }
 
 /* ---------- Settings ---------- */
 .vx-settings { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }

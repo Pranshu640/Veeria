@@ -35,6 +35,8 @@ export interface Prefs {
   layout: 'editor' | 'agent';
   /** A system notification (and the dock badge) when a thread needs you while veeria is in the background. */
   notifyWhenAway: boolean;
+  /** Ask GitHub once a day whether a newer veeria is out. */
+  checkForUpdates: boolean;
 }
 
 const KEY = 'veeria.prefs';
@@ -57,6 +59,7 @@ export const DEFAULT_PREFS: Prefs = {
   modelMode: 'free',
   layout: 'editor',
   notifyWhenAway: true,
+  checkForUpdates: true,
 };
 
 function load(): Prefs {
