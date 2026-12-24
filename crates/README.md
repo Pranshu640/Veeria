@@ -54,6 +54,21 @@ before and after the step. Only errors the step added fail it, matched by code
 and message. With no server, or no answer within 30 s, the check is skipped
 and the skip is noted in the Output panel.
 
+## Trust per folder
+
+`folderTrust` in the project settings gives a folder a level; the longest matching folder
+wins and `.` is the whole project. It is a personal setting: veeria ignores it in a repo's
+`.veeria/settings.json`, which can only ask for more review.
+
+- **Careful**: every change in it is risky, so each needs its own decision.
+- **Balanced**: the rules above.
+- **Autopilot**: routine changes are accepted on their own, and a step with nothing else is
+  applied. They are marked `auto`, count as unread, and so land in Learn's catch-up list.
+
+Autopilot never covers a change any rule made risky, one that fails the checks before
+review, a second step for the same file in a plan (mostly a fix for a failed check), or a
+file that decides what runs: dotfiles, manifests, build config, scripts, agent rules.
+
 ## Working ahead
 
 While the person reviews a step, the agent drafts the next ones (`ahead.rs`), so the next
