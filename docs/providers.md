@@ -39,6 +39,9 @@ veeria calls these providers itself. OpenCode never sees their keys:
   breaks in JSON, a list sent as text. A call that was cut off is never guessed.
   Edits that differ from the file only in white space or line endings are placed
   if there is one such place; otherwise the agent gets the closest text.
+- A reply that hits the output limit is continued and an empty one is asked for again, up
+  to three times in a row. A model that stops with steps of the plan left is told once
+  which step is next, unless something is waiting for you or it asked you a question.
 - A model that makes the same call five times in a row is told, then stopped.
 - For a question that takes reading many files, the agent can send helpers with the
   `explore` tool. A helper runs on the same model and key in a history of its own, can

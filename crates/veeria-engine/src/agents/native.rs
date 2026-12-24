@@ -384,6 +384,7 @@ impl Native {
             mcp_url: self.start.mcp_url.clone(),
             events: self.start.events.clone(),
             history: self.history.clone(),
+            owed: self.start.owed.clone(),
         };
         self.history
             .lk()
@@ -526,6 +527,13 @@ pub struct Reply {
     pub thinking: Vec<Value>,
     /// Tokens the call used, when the provider said.
     pub usage: crate::metrics::Tokens,
+    /// The model hit its output limit, so the reply stops midway.
+    pub cut: bool,
+}
+
+/// Whether the reason a provider gives for ending a reply is its output limit.
+fn hit_limit(reason: &Value) -> bool {
+    matches!(reason.as_str(), Some("length" | "max_tokens"))
 }
 
 /// Reads a provider's token counts into `t`. OpenAI-style `prompt_tokens`
@@ -580,6 +588,7 @@ pub fn fold(
                     read_usage(style, u, &mut r.usage);
                 }
             }
+            r.cut |= hit_limit(&ev["choices"][0]["finish_reason"]);
             let d = &ev["choices"][0]["delta"];
             if d.is_null() {
                 return Ok(None);
@@ -633,6 +642,7 @@ pub fn fold(
             }
             "message_delta" => {
                 read_usage(style, &ev["usage"], &mut r.usage);
+                r.cut |= hit_limit(&ev["delta"]["stop_reason"]);
                 Ok(None)
             }
             "content_block_start" => {
@@ -881,6 +891,10 @@ fn passes(status: u16, text: &str) -> bool {
         && !super::compact::is_context_error(text)
 }
 
+/// Replies in a row that may stop short (empty, or cut at the output limit) before the
+/// turn is given up.
+const MAX_SHORT: usize = 3;
+
 /// The tool that starts an explorer.
 const EXPLORE: &str = "explore";
 /// Model calls one explorer may make.
@@ -909,6 +923,7 @@ struct Turn {
     mcp_url: String,
     events: super::Events,
     history: Arc<Mutex<Vec<Value>>>,
+    owed: Option<super::Owed>,
 }
 
 impl Turn {
@@ -954,6 +969,7 @@ impl Turn {
                     question,
                     &[],
                 )])),
+                owed: None,
             };
             let answer = helper.run().await?;
             if answer.trim().is_empty() {
@@ -1009,6 +1025,10 @@ impl Turn {
         let budget = super::compact::Budget::from_env();
         let mut last_calls: Vec<(String, String)> = vec![];
         let mut repeats = 0;
+        // Replies in a row that stopped short, and whether the plan was brought up.
+        let mut short = 0;
+        let mut reminded = false;
+        let mut acted = false;
         let steps = match self.role {
             Role::Agent => MAX_STEPS,
             Role::Explorer => EXPLORE_STEPS,
@@ -1047,9 +1067,44 @@ impl Turn {
                 ..reply
             };
             if calls.is_empty() {
-                self.history.lk().extend(step_messages(style, &reply, &[]));
-                return Ok(reply.text);
+                let empty = reply.text.trim().is_empty();
+                let note = if reply.cut || empty {
+                    short += 1;
+                    if short > MAX_SHORT {
+                        return Err(anyhow!(
+                            "{} {}",
+                            self.model,
+                            if empty {
+                                "answered with nothing. Send the message again, or pick another model"
+                            } else {
+                                "keeps hitting its output limit. Ask for less at once, or pick another model"
+                            }
+                        ));
+                    }
+                    Some(match (reply.cut, empty) {
+                        (true, true) => "Your whole reply went into thinking and hit the output limit. Think less and act: make the next tool call or answer now.",
+                        (true, false) => "Your reply hit the output limit and stopped midway. Go on from exactly where it stopped, without repeating any of it.",
+                        _ => "Your reply was empty. Make the next tool call or answer now.",
+                    }.to_string())
+                } else if acted && !reminded && !reply.text.trim_end().ends_with('?') {
+                    // Weaker models announce the next step and stop there.
+                    reminded = true;
+                    self.owed.as_ref().and_then(|owed| owed())
+                } else {
+                    None
+                };
+                let mut h = self.history.lk();
+                if !empty {
+                    h.extend(step_messages(style, &reply, &[]));
+                }
+                let Some(note) = note else {
+                    return Ok(reply.text);
+                };
+                h.push(user_message(style, &format!("[veeria] {note}"), &[]));
+                continue;
             }
+            short = 0;
+            acted |= calls.iter().any(|c| c.name.starts_with("veeria_"));
             let same: Vec<(String, String)> = calls
                 .iter()
                 .map(|c| (c.name.clone(), c.args.clone()))
@@ -1504,6 +1559,7 @@ fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
     read_usage(style, &v["usage"], &mut r.usage);
     match style {
         Style::OpenAi => {
+            r.cut = hit_limit(&v["choices"][0]["finish_reason"]);
             let m = &v["choices"][0]["message"];
             r.text = m["content"].as_str().unwrap_or("").to_string();
             for c in m["tool_calls"].as_array().cloned().unwrap_or_default() {
@@ -1519,6 +1575,7 @@ fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
             }
         }
         Style::Anthropic => {
+            r.cut = hit_limit(&v["stop_reason"]);
             for b in v["content"].as_array().cloned().unwrap_or_default() {
                 match b["type"].as_str() {
                     Some("text") => r.text.push_str(b["text"].as_str().unwrap_or("")),
@@ -1687,7 +1744,8 @@ mod tests {
             assert_eq!(Api::from_id(a.id()), Some(a));
         }
         assert_eq!(Api::from_id("opencode"), None);
-        assert_eq!(Api::Gmi.base_url(), "https://api.gmi-serving.com/v1");
+        // A provider whose address no test overrides.
+        assert_eq!(Api::OpenRouter.base_url(), "https://openrouter.ai/api/v1");
     }
 
     #[test]
@@ -2068,6 +2126,7 @@ mod tests {
                 mcp_url: String::new(),
                 events: tx,
                 key: Some("k".into()),
+                owed: None,
             },
         )
         .unwrap();
@@ -2221,6 +2280,7 @@ mod tests {
                 mcp_url: String::new(),
                 events: tx,
                 key: Some("k".into()),
+                owed: None,
             },
         )
         .unwrap();
@@ -2343,6 +2403,7 @@ mod tests {
                 mcp_url: String::new(),
                 events: tx,
                 key: Some("k".into()),
+                owed: None,
             },
         )
         .unwrap();
@@ -2368,5 +2429,93 @@ mod tests {
             "{labels:?}"
         );
         assert!(labels.contains(&"read a.txt".into()), "{labels:?}");
+    }
+
+    /// A reply cut at the output limit goes on, an empty one is asked for again, and a
+    /// model that stops with the plan unfinished is told what is next, once.
+    #[tokio::test]
+    async fn a_turn_does_not_end_halfway() {
+        use axum::{routing::post, Json, Router};
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/chat/",
+            post(move |Json(body): Json<Value>| {
+                let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+                let n = {
+                    let mut l = log.lk();
+                    l.push(last["content"].as_str().unwrap_or("").to_string());
+                    l.len()
+                };
+                async move {
+                    let say = |text: &str, why: &str| {
+                        json!({"choices": [{"message": {"content": text}, "finish_reason": why}]})
+                    };
+                    Json(match n {
+                        1 => say("First half, ", "length"),
+                        2 => say("second half.", "stop"),
+                        3 => say("", "stop"),
+                        4 => json!({"choices": [{"message": {"tool_calls": [{"id": "c", "type": "function",
+                            "function": {"name": "veeria_map", "arguments": "{}"}}]}, "finish_reason": "tool_calls"}]}),
+                        5 => say("Next I will change b.ts.", "stop"),
+                        6 => say("All done.", "stop"),
+                        _ => say("", "length"),
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Free.ai's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_FREEAI", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::FreeAi,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+                owed: Some(Arc::new(|| Some("step 2 is next".into()))),
+            },
+        )
+        .unwrap();
+        let mut turn = async |text: &str| {
+            n.prompt("m", text, &[]).await.unwrap();
+            let (mut said, mut error) = (String::new(), None);
+            loop {
+                let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+                    .await
+                    .expect("an event")
+                    .unwrap();
+                match ev {
+                    AgentEvent::Delta { text, .. } => said.push_str(&text),
+                    AgentEvent::Error(e) => error = Some(e),
+                    AgentEvent::Idle => return (said, error),
+                    _ => {}
+                }
+            }
+        };
+        let (said, error) = turn("explain").await;
+        assert_eq!((said.as_str(), error), ("First half, second half.", None));
+        let (said, error) = turn("go").await;
+        assert_eq!(
+            (said.as_str(), error),
+            ("Next I will change b.ts.All done.", None)
+        );
+        let (said, error) = turn("more").await;
+        assert_eq!(said, "");
+        assert!(error.unwrap().contains("answered with nothing"));
+        let seen = seen.lk();
+        assert!(seen[1].contains("stopped midway"), "{}", seen[1]);
+        assert!(seen[3].contains("was empty"), "{}", seen[3]);
+        assert_eq!(seen[5], "[veeria] step 2 is next");
+        assert!(seen[7].contains("went into thinking"), "{}", seen[7]);
+        assert_eq!(seen.len(), 10);
     }
 }
