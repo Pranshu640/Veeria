@@ -350,12 +350,15 @@ export type Attachment = { id: string; label: string; text: string; path?: strin
 /** Sequence of live coach checks; only the newest result is used. */
 let liveSeq = 0;
 
+/** What went wrong, in the core's words. The Output panel's log names the call. */
+const reason = (err: unknown) => String(err).replace(/^Error: /, '');
+
 /** Calls the core; a failure is said in the chat. `undo` first puts back what the caller showed ahead of the answer. */
 function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1], undo?: () => void) {
   return call(name, args).catch((err: unknown) => {
     undo?.();
     const s = useStore.getState();
-    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (${name}): ${String(err)}`, done: true }] });
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not work: ${reason(err)}`, done: true }] });
     return undefined;
   });
 }
@@ -385,7 +388,7 @@ async function readText(path: string) {
       return;
     }
     const s = useStore.getState();
-    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (fs_read): ${String(err)}`, done: true }] });
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't open ${path}: ${reason(err)}`, done: true }] });
   }
 }
 
