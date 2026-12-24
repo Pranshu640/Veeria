@@ -434,6 +434,32 @@ async fn module_graph(
 }
 
 #[tauri::command]
+async fn learn_brief(
+    engine: State<'_, Engine>,
+    project_id: String,
+    file: String,
+    symbol: String,
+) -> Res<LearnBrief> {
+    engine
+        .learn_brief(&project_id, &file, &symbol)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
+async fn learn_mark(
+    engine: State<'_, Engine>,
+    project_id: String,
+    file: String,
+    symbol: String,
+    mark: LearnMark,
+) -> Res<()> {
+    engine
+        .learn_mark(&project_id, &file, &symbol, mark)
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn walkthrough_get(engine: State<'_, Engine>, walkthrough_id: String) -> Res<Walkthrough> {
     engine.walkthrough_get(&walkthrough_id).map_err(e)
 }
@@ -756,6 +782,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             walkthrough_quiz,
             ownership_get,
             module_graph,
+            learn_brief,
+            learn_mark,
             checkpoints_list,
             command_answer,
             command_cancel,
