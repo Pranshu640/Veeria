@@ -31,8 +31,10 @@ await step('the bar shows how long veeria has been working', async () => {
 });
 await step('a message sent mid-turn waits, out of the conversation', async () => {
   await send('Run the tests again');
-  await rows.first().waitFor({ timeout: 1000 });
-  return (await box.inputValue()) === '' && (await said()).length === 1 && /Sends when this turn ends/.test(await rows.first().innerText());
+  // Checked in one go: on a slow machine the turn can end between two looks.
+  await page.waitForFunction(() => document.querySelector('.vx-queue-row')?.textContent.includes('Sends when this turn ends')
+    && document.querySelector('#vx-cmp').value === ''
+    && window.__store.getState().feed.filter((f) => f.kind === 'user').length === 1, null, { timeout: 3000 });
 });
 await step('it goes out on its own when the turn ends', async () => {
   await page.waitForFunction(() => window.__store.getState().feed.some((f) => f.kind === 'user' && f.text === 'Run the tests again'), null, { timeout: 8000 });

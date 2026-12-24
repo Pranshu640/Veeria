@@ -80,7 +80,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     emit({ type: 'command.requested', run });
     if (wantsDelete) {
       await say('I wanted to clear the build folder, but deleting files by command is off limits. I will leave dist alone.');
-      status('awaiting-you', 'look', 'your turn');
+      status('idle', 'sleep', 'resting');
     } else status('awaiting-you', 'look', 'your turn');
   }
 
@@ -103,7 +103,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       if (cancelled.has(run.id)) {
         setRun({ ...run, status: 'cancelled', durationMs: Date.now() - t0, outputTail: out });
         await say('Stopped. Nothing else ran.');
-        status('awaiting-you', 'look', 'your turn');
+        status('idle', 'sleep', 'resting');
         return;
       }
       out += chunk;
@@ -412,7 +412,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         if (!approve) {
           setRun({ ...run, status: 'rejected' });
           await say(note ? `Fine, I won't run it. You said: "${note}". I'll work with that.` : "Fine, I won't run it. Tell me if you want me to try something else.");
-          status('awaiting-you', 'look', 'your turn');
+          status('idle', 'sleep', 'resting');
           return;
         }
         void runDemoCommand(run);
