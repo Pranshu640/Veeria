@@ -134,7 +134,7 @@ export function SettingsView() {
                   <Row label="Draft the next steps while you review" hint="The agent works up to two steps ahead, so the next file is ready when you finish one. You still review one at a time, in order. Drafts are redone if you reject or edit something, which uses more tokens." keys="work ahead speed parallel drafts">
                     <Toggle on={settings.workAhead} onChange={(v) => void save({ workAhead: v })} />
                   </Row>
-                  <Row label="Trust by folder" hint="Careful: every change waits for you, one by one. Balanced: the usual review. Autopilot: routine changes apply on their own and wait in Learn for you to read later. Risky changes, failed checks, scripts and project config always wait. The closest folder wins; . is the whole project." keys="autopilot careful balanced folder trust level auto approve permission">
+                  <Row label="Trust by folder" hint="Careful: every change waits for you, one by one. Balanced: the usual review. Autopilot: routine changes apply on their own and wait in Learn for you to read later. Risky changes, failed checks, scripts and project config always wait. The closest folder wins. Type . for the whole project." keys="autopilot careful balanced folder trust level auto approve permission">
                     <TrustEditor items={settings.folderTrust} onChange={(folderTrust) => void save({ folderTrust })} />
                   </Row>
                   <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk, even formatting. The strictest rule always wins." keys="risky folders">
