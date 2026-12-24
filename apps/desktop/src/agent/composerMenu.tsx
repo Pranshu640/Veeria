@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
@@ -121,6 +121,17 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
     if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
   }, [token?.start, dismissed]);
 
+  // The caret goes after a picked item as soon as its text is in the box. A frame later, the
+  // next letters of someone typing on would already be there, and the caret would jump back.
+  const moveTo = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (moveTo.current === null || !el) return;
+    el.focus();
+    el.setSelectionRange(moveTo.current, moveTo.current);
+    moveTo.current = null;
+  });
+
   const pick = (item: MenuItem) => {
     if (!token) return;
     const end = token.start + token.trigger.length + token.query.length;
@@ -129,12 +140,7 @@ export function useComposerMenu(text: string, setText: (t: string) => void, ref:
     const at = token.start + insert.length;
     setText(next);
     setCaret(at);
-    requestAnimationFrame(() => {
-      const el = ref.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(at, at);
-    });
+    moveTo.current = at;
     item.run?.();
   };
 
