@@ -2552,9 +2552,22 @@ impl Engine {
             .insert(thread_id.into(), now_ms());
         match &client {
             Some(client) => {
-                client
+                if let Err(err) = client
                     .prompt_async(&session, "veeria", &model, &prompt, &attached.parts)
-                    .await?
+                    .await
+                {
+                    if !opencode::timed_out(&err) {
+                        self.status(thread_id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+                        return Err(err);
+                    }
+                    // OpenCode took the message and went quiet: the same as a model that
+                    // stalls, so it is restarted and the message goes to the next model.
+                    self.agent_error_later(
+                        thread_id,
+                        "model unavailable: no response for the first message",
+                    );
+                    return Ok(());
+                }
             }
             None => {
                 let cli = self
@@ -6595,6 +6608,12 @@ impl Engine {
         }
     }
 
+    /// `on_agent_error` from inside a send, which it may itself start again.
+    fn agent_error_later(&self, thread_id: &str, msg: &'static str) {
+        let (e, tid) = (self.clone(), thread_id.to_string());
+        tokio::spawn(async move { e.on_agent_error(&tid, msg).await });
+    }
+
     /// Rate limits and unavailable models: mark limited and retry on the next free model.
     async fn on_agent_error(&self, thread_id: &str, msg: &str) {
         // veeria aborts turns itself (watchdog, limits, cancel); the resulting
@@ -7858,7 +7877,7 @@ mod tests {
     fn fake_opencode(d: &Path) -> PathBuf {
         let bin = d.join("opencode");
         let script = r#"#!/usr/bin/env python3
-import http.server, json, os, sys
+import http.server, json, os, sys, time
 if sys.argv[1] == "--version":
     print("@VERSION@")
     sys.exit()
@@ -7866,9 +7885,26 @@ plugin = os.environ["OPENCODE_CONFIG_DIR"] + "/node_modules/@opencode-ai/plugin"
 os.makedirs(plugin, exist_ok=True)
 open(plugin + "/package.json", "w").close()
 free = {"name": "Free one", "cost": {"input": 0, "output": 0}}
+here = os.path.dirname(os.path.abspath(__file__))
+stuck = os.path.exists(here + "/first-is-stuck")
+if stuck:
+    os.remove(here + "/first-is-stuck")
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = json.dumps({"providers": [{"id": "opencode", "models": {"free-one": free}}]}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        sent = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        if self.path.endswith("/prompt_async"):
+            if stuck:
+                time.sleep(60)
+            with open(here + "/prompts", "a") as f:
+                f.write(sent + "\n")
+        body = json.dumps({"id": "ses_%d" % os.getpid()}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
@@ -7947,6 +7983,44 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         e.open_project(&other.to_string_lossy()).await.unwrap();
         e.stop_idle_agents(hour, Duration::ZERO).await;
         assert!(!running(&e));
+        e.shutdown().await;
+    }
+
+    /// OpenCode can take the first message and never answer. The thread used to stay on
+    /// "working" for good, since nothing watched a call that had not returned.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_first_message_opencode_never_answers_goes_to_a_fresh_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(d.path().join("first-is-stuck"), "").unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: Some(fake_opencode(d.path())),
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(&root.to_string_lossy()).await.unwrap();
+        let pid = opened.project.id.clone();
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        e.send(&t.id, "add a login form", ThreadMode::Review, None, &[])
+            .await
+            .unwrap();
+        let prompts = d.path().join("prompts");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+        let sent = loop {
+            let s = std::fs::read_to_string(&prompts).unwrap_or_default();
+            if s.ends_with('\n') {
+                break s;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "never sent again");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(sent.lines().count(), 1, "sent once more, not twice");
+        assert!(sent.contains("add a login form"), "{sent}");
+        let status = e.0.st.lk().threads[&t.id].thread.status;
+        assert_eq!(status, ThreadStatus::Working);
         e.shutdown().await;
     }
 

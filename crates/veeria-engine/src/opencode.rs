@@ -680,6 +680,17 @@ impl ModelRef {
     }
 }
 
+/// How long OpenCode may take to answer a call that only starts or reads something. It
+/// can take the connection and then never answer, which would leave a thread working for
+/// good. Prompts that wait for the model set their own limit.
+const CALL_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
+
+/// Whether a call failed because OpenCode did not answer in time.
+pub fn timed_out(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .is_some_and(|e| e.is_timeout())
+}
+
 impl Client {
     pub fn new(base: String, password: String) -> Self {
         let http = reqwest::Client::builder()
@@ -694,6 +705,11 @@ impl Client {
     }
 
     fn req(&self, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.open_req(m, path).timeout(CALL_LIMIT)
+    }
+
+    /// A request that may stay open for as long as OpenCode runs.
+    fn open_req(&self, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.http
             .request(m, format!("{}{}", self.base, path))
             .basic_auth("opencode", Some(&self.password))
@@ -822,8 +838,11 @@ impl Client {
     }
 
     pub async fn abort(&self, session: &str) -> Result<()> {
-        self.json(self.req(reqwest::Method::POST, &format!("/session/{session}/abort")))
-            .await?;
+        self.json(
+            self.req(reqwest::Method::POST, &format!("/session/{session}/abort"))
+                .timeout(Duration::from_secs(5)),
+        )
+        .await?;
         Ok(())
     }
 
@@ -846,7 +865,7 @@ impl Client {
     /// Follows the SSE event stream until it ends, sending each event's JSON.
     pub async fn follow_events(&self, tx: mpsc::UnboundedSender<Value>) -> Result<()> {
         let r = self
-            .req(reqwest::Method::GET, "/event")
+            .open_req(reqwest::Method::GET, "/event")
             .header("accept", "text/event-stream")
             .send()
             .await?;
