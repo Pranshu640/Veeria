@@ -5,7 +5,7 @@ import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
 import { commitPlanSteps } from '../git/git';
-import { useStore, isViewTab, FLOW_TAB, stepHunks, reviewUnits, type FeedItem } from '../state/store';
+import { useStore, isViewTab, FLOW_TAB, stepHunks, reviewUnits, openCard, type FeedItem } from '../state/store';
 import { Lumi, DeskLamp } from '../lumi/Lumi';
 import { Icon } from '../shell/Icon';
 import { unitDecision } from '../editor/HunkCard';
@@ -19,6 +19,7 @@ import { pasteImages } from './pasteImages';
 import { mentionedFiles, useComposerMenu } from './composerMenu';
 import { expandSlash, runSlash, slashOf } from './slashCommands';
 import { rememberPrompt, usePromptHistory } from './promptHistory';
+import { QueuedMessages, TurnBar } from './TurnBar';
 import { ModelChip } from '../models/ModelPicker';
 import { reveal, useBrief } from './brief';
 import { fitAgentPanel, useWinWidth } from '../shell/panes';
@@ -622,16 +623,7 @@ const replyHint: Record<Exclude<ReplyTo, null>, { hint: string; placeholder: str
   clarify: { hint: "Your message answers veeria's question above.", placeholder: 'Answer in your own words' },
 };
 function useReplyTo(): ReplyTo {
-  return useStore((s) => {
-    if (s.plan?.status === 'draft') return 'plan';
-    if (s.feed.some((f) => f.kind === 'command' && f.run.status === 'pending')) return 'command';
-    for (let i = s.feed.length - 1; i >= 0; i--) {
-      const f = s.feed[i];
-      if (f.kind === 'user') return null;
-      if (f.kind === 'clarify') return f.answers ? null : 'clarify';
-    }
-    return null;
-  });
+  return useStore(openCard);
 }
 
 function Composer() {
@@ -681,10 +673,14 @@ function Composer() {
     // A project command ("/review-route tasks") goes out as its expanded prompt.
     const expanded = expandSlash(text);
     if (expanded === null) { void send(text); return; }
-    void send(expanded).then((r) => { if ((r === 'sent' || r === 'asked') && useStore.getState().draft === text) setText(''); });
+    void send(expanded).then((r) => { if ((r === 'sent' || r === 'queued' || r === 'asked') && useStore.getState().draft === text) setText(''); });
   };
+  // Mid-turn, a message waits for the end of the turn.
+  const queues = status === 'working' && !replyTo;
   return (
     <div className="vx-composer">
+      <TurnBar />
+      <QueuedMessages />
       {gate && (
         <div className="vx-composer-gate">
           <Icon name="ask" size={13} /> Answer veeria's questions above to start the next task. Answers required is on for this project.
@@ -731,7 +727,7 @@ function Composer() {
           ref={ref}
           rows={2}
           value={text}
-          placeholder={replyTo ? replyHint[replyTo].placeholder : status === 'working' ? 'Add a note for the next step' : 'Ask veeria, or describe a change. @ for files, / for commands'}
+          placeholder={replyTo ? replyHint[replyTo].placeholder : queues ? 'Write the next message. It is sent when this turn ends' : 'Ask veeria, or describe a change. @ for files, / for commands'}
           onPaste={(e) => { setPasteErr(null); void pasteImages(e).then(setPasteErr); }}
           onChange={(e) => { setText(e.target.value); cmenu.onCaret(); }}
           onSelect={cmenu.onCaret}
@@ -760,7 +756,7 @@ function Composer() {
           }} />
           <span style={{ flex: 1 }} />
           <ModelChip inComposer />
-          <button className="btn primary icon sm" aria-label="Send" disabled={gate || (!text.trim() && !atts.length)} onClick={submit}>
+          <button className="btn primary icon sm" aria-label={queues ? 'Queue message' : 'Send'} title={queues ? 'Queue message' : 'Send'} disabled={gate || (!text.trim() && !atts.length)} onClick={submit}>
             <Icon name="send" size={14} />
           </button>
         </div>

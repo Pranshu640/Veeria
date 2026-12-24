@@ -39,9 +39,24 @@ await step('the query narrows the list, best match first', async () => {
 
 await step('Enter picks the highlighted file and closes the list', async () => {
   await box.press('Enter');
-  await page.waitForTimeout(100);
   const v = await box.inputValue();
   return v === 'Why does @src/controllers/authController.ts ' && (await menu.count()) === 0;
+});
+
+await step('typing on right after a pick lands after it', async () => {
+  // Both keys in one frame, as from a fast typist or a busy machine.
+  const v = await page.evaluate(() => new Promise((done) => {
+    const el = document.querySelector('#vx-cmp');
+    const type = (t) => document.execCommand('insertText', false, t);
+    const at = el.value.length;
+    type('@task');
+    requestAnimationFrame(() => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      queueMicrotask(() => { type('x'); type('y'); requestAnimationFrame(() => requestAnimationFrame(() => { type('z'); done(el.value.slice(at)); })); });
+    });
+  }));
+  await box.press('Backspace'); await box.press('Backspace'); await box.press('Backspace');
+  return /^@\S+ xyz$/.test(v);
 });
 
 await step('the arrow keys move the highlight', async () => {
