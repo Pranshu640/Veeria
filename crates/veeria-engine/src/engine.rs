@@ -172,6 +172,9 @@ struct State {
     commands: HashMap<Id, CmdRt>,
 }
 
+#[path = "engine_learn.rs"]
+mod learn_calls;
+
 /// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
 /// forces the file (CI and dev boxes without a keychain).
 fn pick_secret_store(data_dir: &Path) -> Box<dyn crate::keys::SecretStore> {
@@ -780,7 +783,12 @@ impl Engine {
         let mut gg = g.lk();
         let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
-        Ok(crate::learn::ownership(project_id, &rows, &gg.index))
+        Ok(crate::learn::ownership(
+            project_id,
+            &rows,
+            &gg.index,
+            now_ms(),
+        ))
     }
 
     /// File-level code map from the call graph, with your ownership score per file.
@@ -789,7 +797,7 @@ impl Engine {
         let mut gg = g.lk();
         let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
-        let own = crate::learn::ownership(project_id, &rows, &gg.index);
+        let own = crate::learn::ownership(project_id, &rows, &gg.index, now_ms());
         Ok(crate::learn::module_graph(&gg.index, &own, folder))
     }
 
@@ -2691,8 +2699,9 @@ impl Engine {
         if let Some(call) = self.take_wait(&Wait::Plan(plan_id.into())) {
             let first = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
             self.0.bridge.resolve(&call, format!(
-                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}",
+                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}{}",
                 describe_steps(&plan),
+                self.learn_before(&plan),
                 first.map(|s| format!("Now read {} and call veeria_propose for stepId {}.", s.file, s.id)).unwrap_or_default()
             ));
         }
@@ -2715,10 +2724,15 @@ impl Engine {
         reason: Option<String>,
     ) -> Result<Hunk> {
         let (_, g) = self.gate_for_hunk(hunk_id)?;
-        let h = g
-            .lk()
-            .decide(hunk_id, decision, user_text, reason)
-            .map_err(gate_err)?;
+        let h = {
+            let mut g = g.lk();
+            // Deciding one change on its own means it was looked at.
+            if decision != HunkDecision::Pending {
+                g.mark_viewed(hunk_id, now_ms()).map_err(gate_err)?;
+            }
+            g.decide(hunk_id, decision, user_text, reason)
+                .map_err(gate_err)?
+        };
         self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
         Ok(h)
     }
@@ -3021,6 +3035,7 @@ impl Engine {
             after: text.into(),
         });
         self.log_keep_rate(_pid, g, &step.plan_id, step_id);
+        self.learn_step(_pid, g, step_id, text, coach_note.is_some());
         let mut results = vec![];
         let syntax = checks::syntax(step_id, &step.file, text);
         let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
@@ -3162,7 +3177,7 @@ impl Engine {
             let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
             report.push_str(&match next {
                 Some(s) => format!("\n\nNext: read {} and call veeria_propose for step {} (stepId {}).", s.file, s.order, s.id),
-                None => "\n\nAll steps are applied. Now call veeria_questions with one to three comprehension questions, then write a short wrap-up through the call path.".into(),
+                None => format!("\n\nAll steps are applied. {} Then write a short wrap-up through the call path.", self.learn_after(&plan)),
             });
         }
         if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
@@ -3773,6 +3788,7 @@ impl Engine {
                 })
                 .collect(),
         };
+        self.learn_answers(&pid, &set, &graded);
         let cleared = {
             let mut st = self.0.st.lk();
             let q = st
@@ -4254,7 +4270,10 @@ impl Engine {
                 step.order
             );
         }
+        let before = gg.read_file(&rel);
         gg.write_file(&rel, text).map_err(gate_err)?;
+        drop(gg);
+        self.learn_edit(project_id, &rel, &before, text);
         Ok(())
     }
 

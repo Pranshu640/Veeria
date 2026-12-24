@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-learn-mark"
+description = "Enables the learn_mark command without any pre-configured scope."
+commands.allow = ["learn_mark"]
+
+[[permission]]
+identifier = "deny-learn-mark"
+description = "Denies the learn_mark command without any pre-configured scope."
+commands.deny = ["learn_mark"]

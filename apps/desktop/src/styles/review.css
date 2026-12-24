@@ -128,3 +128,27 @@
 .vx-coach-hint:first-of-type { border-top: 0; }
 .vx-coach-rung { margin: 4px 0 0 4px; padding-left: 8px; border-left: 2px solid var(--lamp-edge); font-size: 12px; }
 .vx-coach-rung pre { margin: 2px 0 4px; white-space: pre-wrap; font-size: 12px; }
+
+/* Catching up on unread code (Learn) */
+.vx-catch { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--card); font-size: 12.5px; line-height: 1.5; }
+.vx-catch:not(.idle) { box-shadow: inset 3px 0 0 var(--lamp); }
+.vx-catch p { margin: 0; }
+.vx-catch.idle .btn { align-self: flex-start; margin-top: 4px; }
+.vx-catch.idle { gap: 4px; }
+.vx-catch-lead { font-weight: 500; }
+.vx-catch-next, .vx-catch-facts { font-size: 12px; }
+.vx-catch-head { display: flex; align-items: center; gap: 8px; }
+.vx-catch-head .vx-link { min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--text); }
+.vx-catch-n { font-size: 11px; }
+.vx-catch-facts { margin-top: -6px !important; }
+.vx-catch-body, .vx-catch-ask, .vx-catch-opts { display: flex; flex-direction: column; gap: 8px; }
+.vx-catch-body .vx-catch-facts { margin-top: 0 !important; }
+.vx-catch-opts { gap: 4px; }
+.vx-catch-opts .vx-opt { padding: 6px 10px; text-align: left; line-height: 1.45; white-space: normal; }
+.vx-catch-opts .vx-opt.right { opacity: 1; border-color: var(--added); color: var(--text); }
+.vx-catch-opts .vx-opt.wrong { opacity: 1; border-color: var(--removed); }
+.vx-catch-text b { font-weight: 500; }
+.vx-catch-actions { display: flex; align-items: center; gap: 4px; }
+.vx-catch-line { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 40px; font-size: 12.5px; }
+.vx-catch-line > span { flex: 1; min-width: 0; }
+.vx-catch-line .btn { flex: none; }

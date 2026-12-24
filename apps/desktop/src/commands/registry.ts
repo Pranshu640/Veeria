@@ -8,6 +8,8 @@ import { useOnboarding, openSample } from '../onboarding/sample';
 import type { IconName } from '../shell/Icon';
 import { MD_PREFIX, isMarkdown } from '../preview/kinds';
 import { monaco } from '../editor/monaco';
+import { startCatchUp } from '../learn/catchup';
+import { useLearn } from '../learn/data';
 import { cycleThread, focusComposer } from '../agent/threadNav';
 
 /** Runs a Monaco action in the editor showing the active file. */
@@ -154,6 +156,7 @@ export const COMMANDS: Command[] = [
   { id: 'lumi.apply', title: 'Approve plan or apply step', category: 'Agent', keys: ['mod+enter'], icon: 'check', menu: 'agent', when: canApply, run: () => { const s = st(); if (s.plan?.status === 'draft') s.approvePlan(); else if (s.currentStepId) s.applyStep(s.currentStepId); } },
   { id: 'lumi.explain', title: 'Explain this function', category: 'Agent', icon: 'ask', menu: 'agent', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
   { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'Agent', icon: 'play', hint: 'how this project starts', menu: 'agent', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
+  { id: 'learn.catchUp', title: 'Catch me up', category: 'Agent', icon: 'learn', hint: 'code you haven\'t read yet', menu: 'agent', when: hasProject, run: () => { st().setPanel('learn'); startCatchUp(useLearn.getState().own?.catchUp ?? []); } },
   { id: 'tour.next', title: 'Walkthrough: next stop', category: 'Agent', keys: ['alt+shift+right'], when: () => !!st().tour, run: () => { const t = st().tour!; if (t.index < t.walk.stops.length - 1) st().tourGo(t.index + 1); else st().endTour(); } },
   { id: 'tour.prev', title: 'Walkthrough: previous stop', category: 'Agent', keys: ['alt+shift+left'], when: () => !!st().tour, run: () => st().tourGo(st().tour!.index - 1) },
   { id: 'tour.end', title: 'End walkthrough', category: 'Agent', when: () => !!st().tour, run: () => st().endTour() },
