@@ -117,7 +117,8 @@ fn can_install(app: &AppHandle) -> bool {
         .and_then(|k| k.as_str())
         .unwrap_or_default();
     let own = match bundle_type() {
-        Some(BundleType::AppImage) => app.env().appimage.is_some(),
+        // The AppImage runtime sets this to the file the person started.
+        Some(BundleType::AppImage) => std::env::var_os("APPIMAGE").is_some(),
         Some(BundleType::App | BundleType::Dmg | BundleType::Nsis | BundleType::Msi) => true,
         _ => false,
     };
