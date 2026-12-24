@@ -435,6 +435,9 @@ wire! {
         pub risky_paths: Vec<String>,
         /// Review everything hunk by hunk.
         pub review_everything: bool,
+        /// Let the agent draft the next steps while one is in review.
+        #[serde(default = "default_true")]
+        pub work_ahead: bool,
         /// Optional fast check run after each step (e.g. "npm test -- --run").
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -893,6 +896,10 @@ wire! {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_fallbacks() -> Vec<String> {
     // OpenRouter free models with tool calling (checked 2026-12-09; recheck before beta).
     vec![
@@ -929,6 +936,7 @@ impl Default for ProjectSettings {
             explanation_depth: ExplanationDepth::Brief,
             risky_paths: vec![],
             review_everything: false,
+            work_ahead: true,
             check_command: None,
             model: "opencode/big-pickle".into(),
             fast_model: FAST_AUTO.into(),

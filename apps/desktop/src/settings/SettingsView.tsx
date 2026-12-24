@@ -128,6 +128,9 @@ export function SettingsView() {
                   <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">
                     <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
                   </Row>
+                  <Row label="Draft the next steps while you review" hint="The agent works up to two steps ahead, so the next file is ready when you finish one. You still review one at a time, in order. Drafts are redone if you reject or edit something, which uses more tokens." keys="work ahead speed parallel drafts">
+                    <Toggle on={settings.workAhead} onChange={(v) => void save({ workAhead: v })} />
+                  </Row>
                   <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk, even formatting. The strictest rule always wins." keys="risky folders">
                     <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
                   </Row>

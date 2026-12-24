@@ -36,6 +36,7 @@ export const DEMO_SETTINGS: ProjectSettings = {
   explanationDepth: 'brief',
   riskyPaths: [],
   reviewEverything: false,
+  workAhead: true,
   model: 'opencode/big-pickle',
   fastModel: 'auto',
   fallbackModels: [],

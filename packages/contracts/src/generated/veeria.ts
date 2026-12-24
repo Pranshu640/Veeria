@@ -725,6 +725,10 @@ riskyPaths: Array<string>,
  */
 reviewEverything: boolean, 
 /**
+ * Let the agent draft the next steps while one is in review.
+ */
+workAhead: boolean, 
+/**
  * Optional fast check run after each step (e.g. "npm test -- --run").
  */
 checkCommand?: string, 
