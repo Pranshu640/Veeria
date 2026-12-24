@@ -387,6 +387,12 @@ score: number, level: OwnLevel,
  */
 at: number, };
 
+export type FolderTrust = { 
+/**
+ * A folder or file from the project root ("src/ui/"); "." is the whole project.
+ */
+path: string, level: TrustLevel, };
+
 export type FsCopy = { projectId: string, from: string, to: string, };
 
 export type FsCreate = { projectId: string, path: string, dir: boolean, };
@@ -804,6 +810,10 @@ riskyPaths: Array<string>,
  */
 reviewEverything: boolean, 
 /**
+ * Trust per folder; the longest matching path wins, Balanced when none does.
+ */
+folderTrust: Array<FolderTrust>, 
+/**
  * Let the agent draft the next steps while one is in review.
  */
 workAhead: boolean, 
@@ -1046,6 +1056,13 @@ export type Tier = "mechanical" | "routine" | "risky";
 export type ToolActivity = { id: string, label: string, state: ToolState, };
 
 export type ToolState = "run" | "done" | "error";
+
+/**
+ * How much of the agent's work in a folder waits for you.
+ * Careful: every change, one by one. Balanced: the usual review.
+ * Autopilot: routine changes apply on their own and are listed for later.
+ */
+export type TrustLevel = "careful" | "balanced" | "autopilot";
 
 /**
  * Requests made to one model on one day (days since the Unix epoch, UTC).

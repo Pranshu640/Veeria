@@ -35,6 +35,7 @@ export const DEMO_SETTINGS: ProjectSettings = {
   autoApplyMechanical: true,
   explanationDepth: 'brief',
   riskyPaths: [],
+  folderTrust: [],
   reviewEverything: false,
   workAhead: true,
   model: 'opencode/big-pickle',

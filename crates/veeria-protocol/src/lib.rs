@@ -64,6 +64,10 @@ wire_enum! {
     pub enum Privacy { Private, Retained, MayTrain }
     pub enum ToolState { Run, Done, Error }
     pub enum ExplanationDepth { Brief, Detailed }
+    /// How much of the agent's work in a folder waits for you.
+    /// Careful: every change, one by one. Balanced: the usual review.
+    /// Autopilot: routine changes apply on their own and are listed for later.
+    pub enum TrustLevel { Careful, Balanced, Autopilot }
     pub enum ThemeMode { Light, Dark, System }
     pub enum LogSource { Engine, Opencode }
     pub enum LogLevel { Info, Warn, Error }
@@ -433,6 +437,12 @@ wire! {
         pub handed_rest: bool,
     }
 
+    pub struct FolderTrust {
+        /// A folder or file from the project root ("src/ui/"); "." is the whole project.
+        pub path: String,
+        pub level: TrustLevel,
+    }
+
     pub struct ProjectSettings {
         /// "Answers required": comprehension questions must be answered before the next task.
         pub answers_required: bool,
@@ -443,6 +453,9 @@ wire! {
         pub risky_paths: Vec<String>,
         /// Review everything hunk by hunk.
         pub review_everything: bool,
+        /// Trust per folder; the longest matching path wins, Balanced when none does.
+        #[serde(default)]
+        pub folder_trust: Vec<FolderTrust>,
         /// Let the agent draft the next steps while one is in review.
         #[serde(default = "default_true")]
         pub work_ahead: bool,
@@ -1001,6 +1014,7 @@ impl Default for ProjectSettings {
             explanation_depth: ExplanationDepth::Brief,
             risky_paths: vec![],
             review_everything: false,
+            folder_trust: vec![],
             work_ahead: true,
             check_command: None,
             model: "opencode/big-pickle".into(),
