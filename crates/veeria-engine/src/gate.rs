@@ -544,6 +544,14 @@ impl Gate {
             .map(|s| s.qualified)
             .collect();
 
+        // A second change to a file in the same plan is mostly a fix for a failed check.
+        // The person looks at it, so the agent can't go round in circles on its own.
+        let again = plan
+            .steps
+            .iter()
+            .any(|s| s.order < step.order && s.file == step.file);
+        let autopilot =
+            step.mode == ThreadMode::Review && !again && risk::on_autopilot(&file, &self.settings);
         let mut out = vec![];
         let mut raised = vec![];
         for rh in raw {
@@ -578,7 +586,8 @@ impl Gate {
             if t.raised_by_core {
                 raised.push(hid.clone());
             }
-            let auto = t.tier == Tier::Mechanical;
+            let mechanical = t.tier == Tier::Mechanical;
+            let auto = mechanical || (autopilot && t.tier == Tier::Routine);
             out.push(Hunk {
                 id: hid,
                 step_id: step.id.clone(),
@@ -586,7 +595,7 @@ impl Gate {
                 range: rh.range.clone(),
                 old_text: rh.old_text.clone(),
                 new_text: rh.new_text.clone(),
-                title: hunk_title(ann, &symbol, &rh, auto),
+                title: hunk_title(ann, &symbol, &rh, mechanical),
                 reason: ann
                     .map(|a| a.reason.trim())
                     .filter(|t| !t.is_empty())
@@ -718,6 +727,9 @@ impl Gate {
         reason: Option<String>,
     ) -> R<Hunk> {
         let h = self.hunk_mut(hunk_id)?;
+        if h.tier == Tier::Routine {
+            h.auto = None;
+        }
         if h.stale == Some(true) {
             return refuse(
                 "this hunk is stale: the file changed underneath; the agent will re-propose it",
@@ -763,6 +775,23 @@ impl Gate {
             }
             h.decision = HunkDecision::Accepted;
             out.push(h.clone());
+        }
+        Ok(out)
+    }
+
+    /// Autopilot's changes wait for the person after all. Returns the hunks that do now.
+    pub fn hold(&mut self, step_id: &str) -> R<Vec<Hunk>> {
+        let p = self
+            .proposals
+            .get_mut(step_id)
+            .ok_or_else(|| GateError::NotFound(step_id.into()))?;
+        let mut out = vec![];
+        for h in &mut p.hunks {
+            if h.tier == Tier::Routine && h.auto == Some(true) {
+                h.auto = None;
+                h.decision = HunkDecision::Pending;
+                out.push(h.clone());
+            }
         }
         Ok(out)
     }
@@ -1101,7 +1130,7 @@ impl Gate {
         lines.insert(
             1,
             format!(
-                "Accepted {acc}, rejected {rej}, edited by the person {edi}, mechanical {auto}."
+                "Accepted {acc}, rejected {rej}, edited by the person {edi}, applied without review {auto}."
             ),
         );
         for (h, from, names) in broken_dependencies(&p.hunks) {

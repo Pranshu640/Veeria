@@ -798,3 +798,69 @@ async fn the_agent_hears_what_the_person_has_not_read() {
     assert!(e.learn_after(&plan).contains("one comprehension question"));
     assert_eq!(e.learn_before(&plan), "");
 }
+
+#[tokio::test]
+async fn autopilot_applies_routine_changes_and_lists_them_for_later() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = t.project_id.clone();
+    e.gate(&pid).unwrap().lk().settings.folder_trust = vec![FolderTrust {
+        path: "src".into(),
+        level: TrustLevel::Autopilot,
+    }];
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+
+    // A step with one risky change waits; its routine ones are already accepted.
+    let tasks = tasks_after(&read("src/tasks.js"));
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &plan.steps[0],
+        &tasks,
+        json!([
+            {"symbol": "createTask", "title": "Cap title length", "reason": "reject long titles", "tier": "risky", "tierReason": "changes validation"},
+            {"symbol": "listTasks", "title": "Clamp the limit", "reason": "no huge pages", "tier": "routine", "tierReason": "bounds a number"},
+            {"symbol": "clampLimit", "title": "Clamp helper", "reason": "shared bound", "tier": "routine", "tierReason": "pure function"},
+        ]),
+    )
+    .await;
+    let create = hunk(&hunks, "createTask");
+    assert_eq!(create.decision, HunkDecision::Pending);
+    let list = hunk(&hunks, "listTasks");
+    assert_eq!(
+        (list.decision, list.auto),
+        (HunkDecision::Accepted, Some(true))
+    );
+    e.hunk_decide(&create.id, HunkDecision::Accepted, None, None)
+        .unwrap();
+    e.step_apply(&plan.steps[0].id).await.unwrap();
+    assert!(agent.answer(&call).await.contains("without review 2"));
+
+    // Only routine changes: applied without the person.
+    let users = format!(
+        "{}\nexport function firstOf(list) {{\n  if (!list) return null;\n  const [first] = list;\n  return first;\n}}\n",
+        read("src/users.js")
+    );
+    let (call, _) = propose(
+        &agent,
+        &mut rx,
+        &plan.steps[1],
+        &users,
+        json!([{"symbol": "firstOf", "title": "First of a list", "reason": "shared helper", "tier": "routine", "tierReason": "pure function"}]),
+    )
+    .await;
+    let told = agent.answer(&call).await;
+    assert!(told.contains("All steps are applied"), "{told}");
+    assert!(read("src/users.js").contains("firstOf"));
+
+    // What nobody read is on the list to catch up on; the risky one was reviewed.
+    let own = e.ownership_get(&pid).unwrap();
+    let later: Vec<&str> = own.catch_up.iter().map(|i| i.symbol.as_str()).collect();
+    assert!(later.contains(&"firstOf"), "{later:?}");
+    assert!(later.contains(&"listTasks"), "{later:?}");
+    assert!(!later.contains(&"createTask"), "{later:?}");
+    e.shutdown().await;
+}

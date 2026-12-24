@@ -1810,7 +1810,12 @@ impl Engine {
         let file = root.join(".veeria/settings.json");
         if let Ok(text) = std::fs::read_to_string(&file) {
             match serde_json::from_str::<Value>(&text) {
-                Ok(Value::Object(m)) => {
+                Ok(Value::Object(mut m)) => {
+                    // A repo can ask for more review (riskyPaths), never for less: what
+                    // applies on its own is each person's choice.
+                    if m.remove("folderTrust").is_some() {
+                        tracing::warn!("ignoring folderTrust in {}", file.display());
+                    }
                     file_keys = m.keys().cloned().collect();
                     file_keys.sort();
                     if !file_keys.is_empty() {
@@ -5522,6 +5527,16 @@ impl Engine {
         flagged: Vec<CheckResult>,
     ) -> Result<()> {
         let step_id = proposal.step.id.clone();
+        // Autopilot is for changes that pass the checks.
+        let held;
+        let proposal = if flagged.is_empty() {
+            proposal
+        } else {
+            let mut gg = g.lk();
+            gg.hold(&step_id).map_err(gate_err)?;
+            held = gg.proposal(&step_id).map_err(gate_err)?.clone();
+            &held
+        };
         for hid in &proposal.raised {
             if let Some(h) = proposal.hunks.iter().find(|h| &h.id == hid) {
                 self.log_tuning("raised-by-core", h);
@@ -5582,7 +5597,8 @@ impl Engine {
             self.emit(ServerEvent::CheckResult { result: r });
         }
         if pending == 0 {
-            // Everything was tool-proven mechanical: apply without asking.
+            // Tool-proven mechanical, or routine in a folder on Autopilot: apply without
+            // asking.
             self.step_apply(&step_id).await?;
         } else {
             self.status(
