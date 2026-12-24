@@ -457,6 +457,13 @@ impl AheadCase {
         self.e.0.st.lk().threads[&self.thread.id].thread.status
     }
 
+    /// A change the rest of the step works without, and that rest.
+    fn one_and_rest(&self) -> (Hunk, Vec<Hunk>) {
+        let one = hunk(&self.hunks, "createTask").clone();
+        let rest = self.hunks.iter().filter(|h| h.id != one.id);
+        (one.clone(), rest.cloned().collect())
+    }
+
     fn accept(&self, hunks: &[Hunk]) {
         for h in hunks {
             self.e
@@ -520,7 +527,7 @@ async fn a_rejection_drops_the_drafts_written_on_top_of_it() {
     let d = tempfile::tempdir().unwrap();
     let mut c = ahead_case(d.path()).await;
     let call = c.draft_second().await;
-    let (first, rest) = c.hunks.split_first().unwrap();
+    let (first, rest) = c.one_and_rest();
     c.e.hunk_decide(
         &first.id,
         HunkDecision::Rejected,
@@ -528,7 +535,7 @@ async fn a_rejection_drops_the_drafts_written_on_top_of_it() {
         Some("not like this".into()),
     )
     .unwrap();
-    c.accept(rest);
+    c.accept(&rest);
     c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
 
     let told = c.agent.answer(&call).await;
@@ -550,10 +557,10 @@ async fn a_draft_in_progress_when_an_edit_lands_is_not_shown() {
     let d = tempfile::tempdir().unwrap();
     let c = ahead_case(d.path()).await;
     // The person rejects something while the agent is still writing step 2.
-    let (first, rest) = c.hunks.split_first().unwrap();
+    let (first, rest) = c.one_and_rest();
     c.e.hunk_decide(&first.id, HunkDecision::Rejected, None, None)
         .unwrap();
-    c.accept(rest);
+    c.accept(&rest);
     c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
     assert_eq!(c.thread_status(), ThreadStatus::Working);
 
