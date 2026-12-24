@@ -54,6 +54,17 @@ before and after the step. Only errors the step added fail it, matched by code
 and message. With no server, or no answer within 30 s, the check is skipped
 and the skip is noted in the Output panel.
 
+## The agent's project map
+
+`map.rs` turns the call graph into something the agent can start from. A session's first
+message carries a ranked outline (about 1,500 tokens): files that match the words, names and
+open file of the message, the files they call and are called by, and the code the rest of the
+project leans on. The `veeria_map` tool answers later questions at once: a file's outline, a
+function with its callers and callees, or the closest files for a few words. Edges known
+only by name are marked `?`, and left out when the name is a common one.
+
+Try it on a project: `cargo run -p veeria-engine --example map -- <folder> "<message>"`.
+
 ## Trust per folder
 
 `folderTrust` in the project settings gives a folder a level; the longest matching folder

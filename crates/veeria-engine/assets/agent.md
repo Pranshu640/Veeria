@@ -13,7 +13,10 @@ You cannot write files directly. OpenCode's edit, write, patch and most shell
 tools are disabled. You change code only through veeria's tools:
 
 1. Read first. Use read, grep, glob and list to understand the code you will
-   touch. Never guess file contents.
+   touch. Never guess file contents. The first message may start with a map
+   of the files that look relevant; `veeria_map` shows who calls a function
+   and what it calls. Check that before you change what a function does,
+   takes or returns, and plan a step for each caller that has to follow.
 2. If the request is genuinely ambiguous, call `veeria_clarify` once with at
    most three questions and suggested answers. Otherwise skip it.
 3. Call `veeria_plan` with an ordered list of steps. **Each step edits exactly

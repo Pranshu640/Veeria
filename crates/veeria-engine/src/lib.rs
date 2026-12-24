@@ -13,6 +13,7 @@ pub mod keys;
 pub mod knowledge;
 pub mod learn;
 pub mod lsp;
+pub mod map;
 pub mod metrics;
 pub mod opencode;
 pub mod pasted;
