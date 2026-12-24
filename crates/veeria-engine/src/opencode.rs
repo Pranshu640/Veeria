@@ -250,9 +250,10 @@ pub fn write_config_dir(dir: &Path, guidelines: &str) -> Result<()> {
 pub struct Spawned {
     pub child: Child,
     pub client: Client,
+    /// Stops the server if veeria dies without shutting it down.
+    pub leash: Option<crate::proc::Leash>,
 }
 
-/// Starts `opencode serve` for a project and waits until it is healthy.
 /// Where an OpenCode run may write. veeria runs OpenCode as inference only: its
 /// data, state and config homes point into a throwaway directory that veeria
 /// deletes when the run ends (and on the next start, after a crash), so no
@@ -542,6 +543,7 @@ fn stop_process(pid: u32) {
 #[cfg(not(any(unix, windows)))]
 fn stop_process(_pid: u32) {}
 
+/// Starts `opencode serve` for a project and waits until it is healthy.
 pub async fn spawn(
     bin: &Path,
     project_root: &Path,
@@ -580,6 +582,9 @@ pub async fn spawn(
     if let Some(id) = child.id() {
         let _ = std::fs::write(iso.runtime.join(SIDECAR_PID_FILE), id.to_string());
     }
+    let leash = crate::proc::Leash::tie(&child, " serve --port ")
+        .map_err(|e| tracing::warn!("OpenCode may outlive a crash of veeria: {e}"))
+        .ok();
     let client = Client::new(format!("http://127.0.0.1:{port}"), password);
     for _ in 0..150 {
         if let Ok(Some(status)) = child.try_wait() {
@@ -615,7 +620,11 @@ pub async fn spawn(
             if !plugin.exists() {
                 bail!("OpenCode did not install @opencode-ai/plugin within 2 minutes (is the npm registry reachable? A packaged veeria ships it in opencode-deps)");
             }
-            return Ok(Spawned { child, client });
+            return Ok(Spawned {
+                child,
+                client,
+                leash,
+            });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
