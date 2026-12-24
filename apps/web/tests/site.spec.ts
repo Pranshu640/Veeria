@@ -35,6 +35,15 @@ test("the inline Taskly IDE keeps the real plan when expanded and shows review",
     await expect(app.getByText("Before I plan")).toBeInViewport({
       ratio: 0.95,
     });
+    // The page glides to the demo: a click aimed at a moving button can miss it.
+    let y = -1;
+    await expect
+      .poll(async () => {
+        const was = y;
+        y = await page.evaluate(() => window.scrollY);
+        return y > 0 && y === was;
+      })
+      .toBe(true);
     await panes.getByRole("button", { name: "Files" }).click();
     await expect.poll(position).toBe(0);
     // A resize, like a phone's address bar sliding away, keeps the picked pane.
