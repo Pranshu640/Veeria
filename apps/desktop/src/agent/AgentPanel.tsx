@@ -493,7 +493,7 @@ function PlanCard() {
                     </div>
                   ) : (
                     <span className="muted" style={{ fontSize: 11.5 }}>
-                      {st.mode === 'coach' ? 'you write' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
+                      {st.mode === 'coach' ? 'you write' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status === 'proposed' ? 'drafted' : st.status}
                     </span>
                   )}
                   <span className="mono muted vx-step-syms" title={st.plannedSymbols.join(', ')}>{st.plannedSymbols.join(', ')}</span>
