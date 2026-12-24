@@ -125,7 +125,7 @@ export function SettingsView() {
                   <Row label="Project rules" hint="veeria's agent follows these files from the project root. Add AGENTS.md or .veeria/guidelines.md to set coding rules. Changes apply to new threads." keys="agents.md claude.md guidelines instructions rules">
                     <ProjectRulesFiles />
                   </Row>
-                  <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript and Python that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
+                  <Row label="Apply mechanical changes without asking" hint="Formatting-only changes in JavaScript, TypeScript, Python, Go, Rust and Java that the parser proves identical. Never for always-risky paths or code the agent marks risky. They still show in the step log." keys="auto apply">
                     <Toggle on={settings.autoApplyMechanical} onChange={(v) => void save({ autoApplyMechanical: v })} />
                   </Row>
                   <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">

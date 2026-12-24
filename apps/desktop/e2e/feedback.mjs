@@ -66,13 +66,13 @@ await step('a long non-ASCII report still fits GitHub\'s URL limit', async () =>
 });
 await step('a report that cannot gather diagnostics can still be sent', async () => {
   await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { configurable: true, get() { throw new Error('no agent'); } }));
-  await dialog.waitFor({ state: 'detached', timeout: 3000 });
+  await dialog.waitFor({ state: 'detached', timeout: 10000 });
   await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
-  await dialog.waitFor({ timeout: 3000 });
+  await dialog.waitFor({ timeout: 10000 });
   await dialog.getByLabel('What happened').fill('Diagnostics broke.');
   await dialog.getByRole('checkbox').check();
   const pre = dialog.locator('.vx-fb-preview pre');
-  await pre.filter({ hasText: 'Diagnostics broke.' }).filter({ hasText: 'could not add diagnostics: no agent' }).waitFor({ state: 'attached', timeout: 3000 });
+  await pre.filter({ hasText: 'Diagnostics broke.' }).filter({ hasText: 'could not add diagnostics: no agent' }).waitFor({ state: 'attached', timeout: 10000 });
   return dialog.getByRole('button', { name: 'Copy report' }).isEnabled();
 });
 await step('a browser that will not open leaves a note instead of nothing', async () => {

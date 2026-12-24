@@ -8,6 +8,7 @@ import { saveWalk } from '../walkthrough/saved';
 import { TASKLY_FILES, TASKLY_TREE } from '../demo/taskly';
 import { DEMO_MODELS, DEMO_SETTINGS, DEMO_AGENTS, DEMO_KEYED } from '../demo/models';
 import { call, onEvent, isDemo } from '../core/bridge';
+import { useQueue, type Queued } from './queue';
 import { isImage, absPath } from '../preview/kinds';
 
 export type FeedItem =
@@ -202,8 +203,9 @@ export interface State {
   viewHunks(ids: string[]): void;
 
   /** Sends a message. With unsaved files it first asks (sendAsk) unless `save` says what to do;
-   *  files with a disk conflict are never saved. A failed save stops the send and keeps the draft. */
-  send(text: string, opts?: { save?: 'save' | 'skip' }): Promise<SendResult>;
+   *  files with a disk conflict are never saved. A failed save stops the send and keeps the draft.
+   *  While veeria is working the message waits in the queue; `queued` is one that waited. */
+  send(text: string, opts?: { save?: 'save' | 'skip'; queued?: Queued }): Promise<SendResult>;
   /** Starts a fresh thread in the open project. */
   newThread(): Promise<void>;
   /** Opens a saved thread and replays it into the feed; sending continues it. */
@@ -301,8 +303,8 @@ export function dirtyPaths(s: Pick<State, 'files' | 'saved'>) {
 }
 
 export type SaveResult = { ok: true } | { ok: false; path: string; reason: 'conflict' | 'error' | 'moved'; message: string };
-export type SendResult = 'sent' | 'asked' | 'failed' | 'empty';
-export interface SendAsk { text: string; files: string[]; conflicted: string[]; error?: string; busy?: boolean }
+export type SendResult = 'sent' | 'queued' | 'asked' | 'failed' | 'empty';
+export interface SendAsk { text: string; queued?: Queued; files: string[]; conflicted: string[]; error?: string; busy?: boolean }
 export interface LeaveAsk { target: string; files: string[]; error?: string; busy?: boolean }
 
 /** The open project's id, for file calls (every fs_* call names its project, VEE-074). */
@@ -315,6 +317,25 @@ const SAVE_PREF = 'veeria.saveBeforeSend';
 export const saveBeforeSend = () => (typeof localStorage !== 'undefined' && localStorage.getItem(SAVE_PREF) === 'always' ? 'always' : 'ask');
 export const setSaveBeforeSend = (v: 'always' | 'ask') => (v === 'always' ? localStorage.setItem(SAVE_PREF, v) : localStorage.removeItem(SAVE_PREF));
 const baseName = (p: string) => p.split('/').pop() ?? p;
+
+/** What a message says to the agent: its text, then attached text as fenced blocks. */
+export function messageText(typed: string, atts: Attachment[]) {
+  const texts = atts.filter((a) => !a.path);
+  return [typed || 'Look at this.', ...texts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``)].join('\n\n');
+}
+
+/** The open card a typed message would answer, if any. */
+export type OpenCard = 'plan' | 'command' | 'clarify' | null;
+export function openCard(s: Pick<State, 'plan' | 'feed'>): OpenCard {
+  if (s.plan?.status === 'draft') return 'plan';
+  if (s.feed.some((f) => f.kind === 'command' && f.run.status === 'pending')) return 'command';
+  for (let i = s.feed.length - 1; i >= 0; i--) {
+    const f = s.feed[i];
+    if (f.kind === 'user') return null;
+    if (f.kind === 'clarify') return f.answers ? null : 'clarify';
+  }
+  return null;
+}
 
 let seq = 0;
 const nid = (p: string) => `${p}${++seq}`;
@@ -859,7 +880,9 @@ export const useStore = create<State>((set, get) => ({
   },
   stop() {
     const threadId = get().threadId;
-    if (threadId) void safeCall('thread_cancel', { threadId });
+    if (!threadId) return;
+    useQueue.getState().hold(threadId, 'You stopped veeria.');
+    void safeCall('thread_cancel', { threadId });
   },
   focusHunk(id) {
     set({ focusedHunk: id });
@@ -1004,21 +1027,31 @@ export const useStore = create<State>((set, get) => ({
   },
   async send(text, opts = {}) {
     const typed = text.trim();
-    const atts = get().attachments;
+    const queued = opts.queued;
+    const atts = queued ? queued.attachments : get().attachments;
     if (!typed && !atts.length) return 'empty';
     // A message is already parked on the unsaved-files card. Another send (a suggestion, Explain,
     // the palette, an edited draft, a walkthrough) must not silently replace it: the card gets answered first.
     const parked = get().sendAsk;
-    if (parked && !opts.save && parked.text !== text) {
+    if (parked && !opts.save && (queued || parked.text !== text)) {
       set({ sendAsk: { ...parked, error: 'Choose what happens to the unsaved files for the waiting message first, or cancel it.' } });
-      return 'asked';
+      return queued ? 'failed' : 'asked';
     }
     // "Walk me through …" and "/walk …" start a walkthrough instead of a task.
-    const walk = !atts.length && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
+    const walk = !atts.length && !queued && typed.match(/^(?:\/walk\s+|walk me through\s+)([\s\S]+)/i);
     if (walk) {
       set((s) => ({ sendEditorContext: true, draft: s.draft === text ? '' : s.draft, sendAsk: null }));
       void get().startWalkthrough(walk[1].replace(/[.?]+$/, ''));
       return 'sent';
+    }
+    // A message in the middle of a turn would cut the turn short, so it waits for the end of it.
+    // An open card (a plan, a question, a command) takes the message as its answer instead.
+    const busy = get().threadId;
+    if (busy && !queued && get().thread.status === 'working' && !openCard(get())) {
+      const ed = get().sendEditorContext ? editorContext?.() ?? null : null;
+      useQueue.getState().add(busy, { id: `q${Date.now()}-${nid('')}`, text: typed, attachments: atts, context: ed?.context ?? null, label: ed?.label, mode: get().thread.mode });
+      set((s) => ({ attachments: [], sendEditorContext: true, sendAsk: null, draft: s.draft === text ? '' : s.draft }));
+      return 'queued';
     }
     // veeria reads files from disk. Unsaved files are saved only when the person says so (or
     // chose "always"), and a file with a disk conflict is never saved by a message (VEE-074).
@@ -1028,7 +1061,7 @@ export const useStore = create<State>((set, get) => ({
     let save = opts.save;
     if (dirty.length && !save) {
       if (saveBeforeSend() === 'always' && !conflicted.length) save = 'save';
-      else { set({ sendAsk: { text, files: dirty, conflicted } }); return 'asked'; }
+      else { set({ sendAsk: { text, queued, files: dirty, conflicted } }); return 'asked'; }
     }
     if (save === 'save') {
       const want = dirty.filter((p) => get().conflicts[p] == null);
@@ -1038,7 +1071,7 @@ export const useStore = create<State>((set, get) => ({
       if (bad.length) {
         // Nothing is sent: the draft and the attachments stay for another try.
         const left = dirtyPaths(get());
-        set({ sendAsk: { text, files: left, conflicted: left.filter((p) => get().conflicts[p] != null), error: `Nothing was sent. ${bad.map((b) => b.message).join(' ')}` } });
+        set({ sendAsk: { text, queued, files: left, conflicted: left.filter((p) => get().conflicts[p] != null), error: `Nothing was sent. ${bad.map((b) => b.message).join(' ')}` } });
         return 'failed';
       }
     }
@@ -1057,23 +1090,22 @@ export const useStore = create<State>((set, get) => ({
     }
     const t0 = typed || 'Look at this.';
     // Attached context rides below the message as fenced blocks; the feed shows chips instead.
-    const texts = atts.filter((a) => !a.path);
     const paths = atts.flatMap((a) => (a.path ? [a.path] : []));
-    const t = texts.length ? `${t0}\n\n${texts.map((a) => `${a.label}:\n\`\`\`\n${a.text}\n\`\`\``).join('\n\n')}` : t0;
+    const t = messageText(typed, atts);
     // The editor's file, selection and open tabs go along unless the person switched it off.
-    const ed = get().sendEditorContext ? editorContext?.() ?? null : null;
+    const ed = queued ? (queued.context ? { context: queued.context, label: queued.label ?? 'editor' } : null) : get().sendEditorContext ? editorContext?.() ?? null : null;
     const chips = [...(ed ? [ed.label] : []), ...atts.map((a) => a.label)];
     const sent = new Set(atts.map((a) => a.id));
     set((s) => ({
       attachments: s.attachments.filter((a) => !sent.has(a.id)),
-      sendEditorContext: true,
+      sendEditorContext: queued ? s.sendEditorContext : true,
       sendAsk: null,
-      draft: s.draft === text ? '' : s.draft,
+      draft: !queued && s.draft === text ? '' : s.draft,
       feed: [...s.feed, { kind: 'user', id: nid('u'), text: t0, context: chips.length ? chips : undefined }],
       thread: s.thread.title === 'New thread' ? { ...s.thread, title: titleFrom(t0) } : s.thread,
     }));
     const threadId = get().threadId;
-    if (threadId) void safeCall('thread_send', { threadId, text: t, mode: get().thread.mode, context: ed?.context ?? null, ...(paths.length ? { files: paths } : {}) });
+    if (threadId) void safeCall('thread_send', { threadId, text: t, mode: queued?.mode ?? get().thread.mode, context: ed?.context ?? null, ...(paths.length ? { files: paths } : {}) });
     return 'sent';
   },
   answerQuestions(setId, answers) {
