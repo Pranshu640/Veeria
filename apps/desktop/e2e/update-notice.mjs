@@ -41,6 +41,17 @@ const leave = page.locator('[data-testid="leave-dialog"]');
 await leave.getByRole('button', { name: 'Save and restart' }).waitFor({ timeout: 5000 });
 await leave.getByRole('button', { name: 'Cancel' }).click();
 check('cancelling keeps the update ready', (await notice.textContent()) === 'Restart for veeria 0.2.0');
+// Work that starts while the question is open isn't cut off by the answer.
+const agent = (status) => page.evaluate((x) => window.__demo.emit({ type: 'agent.status', threadId: window.__store.getState().threadId, status: x, mood: 'awake', line: x }), status);
+await notice.click();
+await leave.getByRole('button', { name: 'Save and restart' }).waitFor({ timeout: 5000 });
+await agent('working');
+await leave.getByRole('button', { name: 'Save and restart' }).click();
+await leave.waitFor({ state: 'detached', timeout: 5000 });
+await page.waitForTimeout(300);
+check('work that just started holds the restart back', (await notice.textContent()) === 'veeria 0.2.0 is ready' && await notice.isDisabled());
+await agent('idle');
+await page.evaluate((p) => window.__store.setState((s) => ({ files: { ...s.files, [p]: `${s.files[p]}\n// mine` } })), file);
 await notice.click();
 await leave.getByRole('button', { name: 'Save and restart' }).click();
 await row.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 5000 });

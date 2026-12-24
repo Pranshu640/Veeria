@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useTurns } from '../agent/turns';
 import { isDemo } from '../core/bridge';
 import { openExternal } from '../core/external';
 import { usePrefs } from '../state/prefs';
@@ -30,7 +31,11 @@ export async function checkForUpdate() {
   useUpdate.setState({ state: 'checking' });
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    useUpdate.setState({ update: await invoke<Update | null>('update_check'), state: 'current', error: undefined });
+    const update = await invoke<Update | null>('update_check');
+    // A download that started meanwhile keeps the version it was started for.
+    const { install } = useUpdate.getState();
+    const kept = install !== 'idle' && install !== 'failed';
+    useUpdate.setState({ ...(kept ? {} : { update }), state: 'current', error: undefined });
   } catch (e) {
     useUpdate.setState({ state: 'failed', error: String(e) });
   }
@@ -46,15 +51,16 @@ export function takeUpdate() {
 }
 
 export async function downloadUpdate() {
-  const { install } = useUpdate.getState();
-  if (install !== 'idle' && install !== 'failed') return;
+  const { install, update } = useUpdate.getState();
+  if (!update || (install !== 'idle' && install !== 'failed')) return;
   useUpdate.setState({ install: 'downloading', progress: 0, installError: undefined });
   try {
     const { invoke, Channel } = await import('@tauri-apps/api/core');
     const progress = new Channel<number>();
     progress.onmessage = (p) => useUpdate.setState({ progress: p });
-    await invoke('update_download', { progress });
-    useUpdate.setState({ install: 'ready' });
+    const newer = await invoke<Update | null>('update_download', { version: update.version, progress });
+    // Another version came out since this one was offered: offer that one, and let the person decide.
+    useUpdate.setState(newer ? { update: newer, install: 'idle' } : { install: 'ready' });
   } catch (e) {
     useUpdate.setState({ install: 'failed', installError: String(e) });
   }
@@ -69,6 +75,8 @@ export function restartToUpdate() {
 }
 
 async function restart() {
+  // Work can start while the unsaved-files question is open. The update stays ready until it ends.
+  if (Object.keys(useTurns.getState().turns).length) return;
   useUpdate.setState({ install: 'restarting' });
   saveWorkspace();
   try {
