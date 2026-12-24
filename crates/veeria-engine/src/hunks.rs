@@ -149,17 +149,7 @@ fn extend(cur: &mut Option<Span>, oi: usize, ol: usize, ni: usize, nl: usize) {
 pub fn mechanical_reason(h: &RawHunk, before: &str, file: &str) -> Option<&'static str> {
     let lang = crate::graph::lang::Lang::from_path(file)?;
     let language = lang.ts_language()?;
-    if lang == crate::graph::lang::Lang::Go
-        && [
-            "//go:",
-            "// +build",
-            "//+build",
-            "import \"C\"",
-            "//export ",
-        ]
-        .iter()
-        .any(|d| before.contains(d))
-    {
+    if lang == crate::graph::lang::Lang::Go && before.lines().any(go_directive) {
         return None;
     }
     let only = apply(
@@ -178,6 +168,21 @@ pub fn mechanical_reason(h: &RawHunk, before: &str, file: &str) -> Option<&'stat
     let a = syntax_shape(&language, before)?;
     let b = syntax_shape(&language, &only)?;
     (a == b).then_some("whitespace and formatting only (parser-checked)")
+}
+
+/// Whether a Go line may steer the compiler: a build constraint, a `//go:`, `//line` or
+/// `//export` directive, or an import of "C", whose comment is C code.
+fn go_directive(line: &str) -> bool {
+    let steers = |mark: &str| {
+        line.match_indices(mark).any(|(i, _)| {
+            let rest = &line[i + mark.len()..];
+            ["go:", "line ", "export "]
+                .iter()
+                .any(|d| rest.starts_with(d))
+                || rest.trim_start().starts_with("+build")
+        })
+    };
+    steers("//") || steers("/*") || line.contains("\"C\"") || line.contains("`C`")
 }
 
 /// A canonical form of a file's syntax tree, or None when it does not parse cleanly.
@@ -516,6 +521,21 @@ mod tests {
                 "a.go",
                 "package a\n//go:noinline\nfunc f() {}\n",
                 "package a\n//go:noinline\n\nfunc f() {}\n",
+            ),
+            (
+                "a.go",
+                "//\t+build tag\n\npackage a\n",
+                "//\t+build tag\npackage a\n",
+            ),
+            (
+                "a.go",
+                "package a\n\n//line x.go:100\nvar a int\n",
+                "package a\n\n //line x.go:100\nvar a int\n",
+            ),
+            (
+                "a.go",
+                "package a\nimport (\n// typedef int X;\n\"C\"\n)\nvar x C.X\n",
+                "package a\nimport (\n// typedef int X;\n\n\"C\"\n)\nvar x C.X\n",
             ),
             // Rust macros can see the spacing of their tokens.
             (

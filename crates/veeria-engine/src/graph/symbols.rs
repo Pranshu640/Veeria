@@ -4,6 +4,7 @@
 use super::lang::Lang;
 use super::typed;
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use tree_sitter::{Node, Parser};
 use veeria_protocol::NodeKind;
@@ -12,7 +13,8 @@ use veeria_protocol::NodeKind;
 pub struct Call {
     /// The called name as written, without the receiver ("save" for `db.save()`).
     pub name: String,
-    /// The receiver if any ("db", "this", "self").
+    /// The receiver if any ("db", "this", "self"). In Go and Rust an imported package or a
+    /// module path ends in "::", with imports written out ("example.com/app/text::", "crate::config::").
     pub receiver: Option<String>,
     pub line: u32,
 }
@@ -72,6 +74,7 @@ pub fn extract(lang: Lang, source: &str) -> FileSymbols {
                 src: source.as_bytes(),
                 lang,
                 out: &mut out,
+                imports: HashMap::new(),
             };
             w.walk(tree.root_node(), &Ctx::default());
             collect_errors(tree.root_node(), &mut out.syntax_errors);
@@ -105,12 +108,16 @@ pub(super) struct Ctx {
     pub(super) implements: Option<String>,
     /// Go: what the enclosing method calls its receiver ("s" in `func (s *Server)`).
     pub(super) receiver: Option<String>,
+    /// Rust: the inline modules around this node, outermost first.
+    pub(super) module: Vec<String>,
 }
 
 pub(super) struct Walker<'a> {
     src: &'a [u8],
     lang: Lang,
     out: &'a mut FileSymbols,
+    /// What an imported name stands for, by the inline module it is imported in.
+    pub(super) imports: HashMap<(Vec<String>, String), String>,
 }
 
 const ROUTE_METHODS: &[&str] = &[
@@ -131,11 +138,13 @@ impl<'a> Walker<'a> {
         class: Option<String>,
     ) -> usize {
         let text = self.text(node);
-        let java = self.lang == Lang::Java;
-        let signature = text
+        let signature = match self.lang {
+            Lang::Java => typed::without_annotations(self, node),
+            _ => text.clone(),
+        };
+        let signature = signature
             .lines()
-            // Java annotations are part of the declaration they sit on.
-            .find(|l| !(java && l.trim_start().starts_with('@')))
+            .find(|l| !l.trim().is_empty())
             .unwrap_or("")
             .trim()
             .trim_end_matches('{')
@@ -753,7 +762,7 @@ fn helper(n: usize) {}
         );
         assert_eq!(
             calls(named(&fs, "Config.check")),
-            vec![(None, "inner"), (Some("util::"), "warn")]
+            vec![(None, "inner"), (Some("crate::util::"), "warn")]
         );
         assert_eq!(named(&fs, "inner").kind, NodeKind::Function);
         assert_eq!(
