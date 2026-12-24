@@ -226,6 +226,21 @@ and continues on `fallback_models` (OpenRouter free models by default; used only
 once an OpenRouter key is set). In testing from one IP the cap tripped after
 roughly 40 agent requests within an hour.
 
+## When OpenCode runs
+
+One OpenCode process takes several hundred MB to more than 1 GB, so veeria
+keeps it only while something needs it:
+
+- Opening a project starts it only when the project's model runs on OpenCode.
+  Otherwise the first call that needs one of its models does.
+- The model picker reads a saved copy of its model list (refreshed on every
+  start) instead of starting it.
+- After 15 minutes unused it is stopped, after 2 minutes in a project that is
+  no longer the one on screen. A turn in progress or an open card keeps it. The
+  next message starts it again, with the thread's history from veeria.db.
+- It never outlives veeria, even after a crash or a SIGKILL (`proc::Leash`: a
+  pipe on unix, a job object on Windows).
+
 ## Packaged OpenCode (VEE-033)
 
 `pnpm --filter @veeria/desktop bundle` runs `scripts/fetch-opencode.mjs` and then
