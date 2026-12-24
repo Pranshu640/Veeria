@@ -297,15 +297,18 @@ export function recentCommands(): string[] {
   try { return JSON.parse(localStorage.getItem(RECENT) ?? '[]'); } catch { return []; }
 }
 
-let lastRun = { id: '', at: 0 };
+let lastRun = { id: '', at: 0, from: '' };
+const SAME_KEY_MS = 150;
 
-/** Runs a command once even if the native menu and the page both saw the key. */
+/** Runs a command once even if the native menu and the page both saw the key. Two quick clicks
+ *  on a button are two runs. */
 export function runCommand(id: string, from: 'key' | 'palette' | 'menu' = 'palette'): boolean {
   const c = byId.get(id);
   if (!c || (c.when && !c.when())) return false;
   const now = performance.now();
-  if (lastRun.id === id && now - lastRun.at < 150 && from !== 'palette') return true;
-  lastRun = { id, at: now };
+  const byKey = (from === 'key' && lastRun.from !== 'palette') || (from === 'menu' && lastRun.from === 'key');
+  if (byKey && lastRun.id === id && now - lastRun.at < SAME_KEY_MS) return true;
+  lastRun = { id, at: now, from };
   if (from !== 'key' && c.palette !== false) {
     const r = [id, ...recentCommands().filter((x) => x !== id)].slice(0, 8);
     localStorage.setItem(RECENT, JSON.stringify(r));
