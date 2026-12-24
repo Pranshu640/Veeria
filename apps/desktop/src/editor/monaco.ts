@@ -3,11 +3,15 @@ import { isWebLink, openExternal } from '../core/external';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
+import CssWorker from 'monaco-editor/language/css/css.worker?worker';
+import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker(_id: string, label: string) {
     if (label === 'typescript' || label === 'javascript') return new TsWorker();
     if (label === 'json') return new JsonWorker();
+    if (label === 'css' || label === 'scss' || label === 'less') return new CssWorker();
+    if (label === 'html' || label === 'handlebars' || label === 'razor') return new HtmlWorker();
     return new EditorWorker();
   },
 };
@@ -236,14 +240,38 @@ monaco.editor.defineTheme('veeria-dark', {
   },
 });
 
+/** Common files Monaco has no entry for, shown with the closest grammar it does have. */
+const CLOSEST: [RegExp, string][] = [
+  [/\.(toml|env|conf|cfg)$|^\.env(\..+)?$|^\.(editorconfig|npmrc|gitconfig)$/, 'ini'],
+  [/\.(vue|svelte|astro)$/, 'html'],
+  [/\.(jsonc|json5|webmanifest)$/, 'json'],
+  [/\.(zsh|fish|ksh)$|^\.(bashrc|zshrc|profile)$/, 'shell'],
+  [/^Dockerfile\..+|^Containerfile$/, 'dockerfile'],
+  [/^(Gemfile|Rakefile)$/, 'ruby'],
+];
+
+let byEnding: Map<string, string> | null = null;
+let byName: Map<string, string> | null = null;
+
+/** The language of a file, from Monaco's own list of names and endings. */
 export function languageOf(path: string) {
-  if (/\.(ts|tsx)$/.test(path)) return 'typescript';
-  if (/\.(js|jsx|mjs|cjs)$/.test(path)) return 'javascript';
-  if (path.endsWith('.py')) return 'python';
-  if (path.endsWith('.json')) return 'json';
-  if (path.endsWith('.md')) return 'markdown';
-  if (path.endsWith('.css')) return 'css';
-  return 'plaintext';
+  if (!byEnding || !byName) {
+    byEnding = new Map();
+    byName = new Map();
+    for (const l of monaco.languages.getLanguages()) {
+      for (const e of l.extensions ?? []) if (!byEnding.has(e.toLowerCase())) byEnding.set(e.toLowerCase(), l.id);
+      for (const f of l.filenames ?? []) if (!byName.has(f.toLowerCase())) byName.set(f.toLowerCase(), l.id);
+    }
+  }
+  const name = path.split('/').pop() ?? path;
+  const known = byName.get(name.toLowerCase());
+  if (known) return known;
+  // The longest ending wins: "x.html.hbs" before ".hbs", never just the last letter.
+  for (let i = name.indexOf('.'); i >= 0; i = name.indexOf('.', i + 1)) {
+    const id = byEnding.get(name.slice(i).toLowerCase());
+    if (id) return id;
+  }
+  return CLOSEST.find(([re]) => re.test(name))?.[1] ?? 'plaintext';
 }
 
 export function modelFor(path: string, text: string, scheme = 'file') {
