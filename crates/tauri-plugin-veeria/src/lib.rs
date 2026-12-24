@@ -126,11 +126,7 @@ async fn worktree_update(engine: State<'_, Engine>, worktree_id: String) -> Res<
 }
 
 #[tauri::command]
-async fn worktree_remove(
-    engine: State<'_, Engine>,
-    worktree_id: String,
-    discard: bool,
-) -> Res<()> {
+async fn worktree_remove(engine: State<'_, Engine>, worktree_id: String, discard: bool) -> Res<()> {
     engine
         .worktree_remove(&worktree_id, discard)
         .await
