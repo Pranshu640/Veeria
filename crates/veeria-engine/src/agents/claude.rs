@@ -440,6 +440,7 @@ mod tests {
             mcp_url: "http://127.0.0.1:1/mcp/t/cli_1".into(),
             events: tx,
             key: None,
+            owed: None,
         };
         let c = Claude::new(bin, start);
         c.prompt("sonnet", "hi", &[]).await.unwrap();

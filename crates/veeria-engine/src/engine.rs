@@ -2437,6 +2437,7 @@ impl Engine {
                             mcp_url: self.0.bridge.mcp_url(&s),
                             events: self.0.agent_events.clone(),
                             key: native_key.clone(),
+                            owed: Some(self.owed_by(thread_id)),
                         },
                     )
                     .await?;
@@ -6335,6 +6336,45 @@ impl Engine {
     }
 
     /// The agent's turn ended: the person's turn if a card waits on them, else rest.
+    /// What the agent of a thread still has to do when it ends its turn: the next step
+    /// of an approved plan, unless something is with the person.
+    fn owed_by(&self, thread_id: &str) -> crate::agents::Owed {
+        // The session holds this and the engine holds the session: not a strong hold.
+        let (inner, tid) = (Arc::downgrade(&self.0), thread_id.to_string());
+        Arc::new(move || {
+            let e = Engine(inner.upgrade()?);
+            let waiting = {
+                let st = e.0.st.lk();
+                st.waits
+                    .keys()
+                    .any(|w| e.wait_thread(&st, w).as_deref() == Some(tid.as_str()))
+            };
+            let plan = e
+                .thread_project(&tid)
+                .and_then(|p| e.gate(&p))
+                .ok()?
+                .lk()
+                .latest_plan(&tid)?;
+            let going = matches!(plan.status, PlanStatus::Approved | PlanStatus::InProgress);
+            let with_person = plan
+                .steps
+                .iter()
+                .any(|s| matches!(s.status, StepStatus::Proposed | StepStatus::Reviewing));
+            if waiting || !going || with_person {
+                return None;
+            }
+            let at = plan
+                .steps
+                .iter()
+                .position(|s| s.status == StepStatus::Planned)?;
+            Some(format!(
+                "Your turn ended but the plan is not done: step {} ({}) is next. Go on with it now and send it with veeria_propose. If you can't go on without the person, ask them one clear question instead.",
+                at + 1,
+                plan.steps[at].file
+            ))
+        })
+    }
+
     fn turn_idle(&self, thread_id: &str) {
         let waiting = {
             let st = self.0.st.lk();

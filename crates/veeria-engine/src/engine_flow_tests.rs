@@ -754,6 +754,30 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stops_early_is_told_the_next_step() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let owed = e.owed_by(&t.id);
+    assert_eq!(owed(), None, "no plan");
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let (s1, s2) = (plan.steps[0].clone(), plan.steps[1].clone());
+    assert!(owed().unwrap().contains(&format!("step 1 ({})", s1.file)));
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(&agent, &mut rx, &s1, &tasks_after(&original), json!([])).await;
+    assert_eq!(owed(), None, "the step is with the person");
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+    assert!(owed().unwrap().contains(&format!("step 2 ({})", s2.file)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_agent_hears_what_the_person_has_not_read() {
     let d = tempfile::tempdir().unwrap();
     let (e, root, t) = taskly(d.path()).await;
