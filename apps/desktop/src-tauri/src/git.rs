@@ -11,7 +11,7 @@ pub(crate) fn command(program: &str) -> Command {
     veeria_engine::proc::std_command(program)
 }
 
-fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let out = command("git")
         .args(args)
         .current_dir(cwd)
@@ -356,12 +356,12 @@ pub async fn git_sync(cwd: String, op: String) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
 
-    fn repo(name: &str) -> PathBuf {
+    pub(crate) fn repo(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("veeria-git-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();

@@ -11,7 +11,21 @@ await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/');
 await page.locator('.vx-status-btn', { hasText: 'Feedback' }).waitFor({ timeout: 15000 });
 let failed = 0;
 const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FAIL', label); if (!ok) failed++; };
-const step = async (label, fn) => { try { check(label, (await fn()) !== false); } catch (e) { check(`${label}: ${String(e).split('\n')[0]}`, false); } };
+const step = async (label, fn) => {
+  try { check(label, (await fn()) !== false); } catch (e) {
+    check(`${label}: ${String(e).split('\n')[0]}`, false);
+    // Which wait gave up, and what the page showed then.
+    console.log(String(e.stack).split('\n').filter((l) => l.includes('feedback.mjs')).join('\n'));
+    console.log(JSON.stringify(await page.evaluate(() => ({
+      dialog: document.querySelector('[role=dialog]')?.innerText.slice(0, 200) ?? null,
+      written: document.querySelector('.vx-fb-text')?.value.slice(0, 60) ?? null,
+      preview: document.querySelector('.vx-fb-preview pre')?.textContent.slice(0, 300) ?? null,
+      buttons: [...document.querySelectorAll('.vx-fb-actions button')].map((x) => x.disabled),
+      focus: document.activeElement?.className ?? null,
+      page: document.body.innerText.slice(0, 120),
+    }))));
+  }
+};
 const dialog = page.getByRole('dialog', { name: 'Send feedback' });
 
 await step('an uncaught error is recorded', async () => {
