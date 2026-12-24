@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { useStore, isViewTab } from '../state/store';
+import { useStore, isViewTab, REVIEW_TAB } from '../state/store';
 import { usePrefs } from '../state/prefs';
 
 export type BriefTab = 'map' | 'changes' | 'code' | 'report';
@@ -39,6 +39,12 @@ export function reveal(file: string, opts: { symbol?: string | null; hunkId?: st
   if (!agentMode() || st.tree.includes(file)) st.open(file);
   if (opts.hunkId) st.focusHunk(opts.hunkId);
   if (agentMode()) useBrief.getState().show(file, opts.symbol ?? null, opts.hunkId ?? null);
+}
+
+/** Everything the open thread changed, in one tab. Agent mode has no tabs, so it leaves for the editor. */
+export function openReview() {
+  if (agentMode()) usePrefs.getState().setPref('layout', 'editor');
+  useStore.getState().open(REVIEW_TAB);
 }
 
 /** Put a question about a function in the message box, ready to send or edit. */
