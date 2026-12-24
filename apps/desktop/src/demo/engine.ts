@@ -112,7 +112,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     run = { ...run, status: 'done', exitCode: 0, durationMs: Date.now() - t0, outputTail: out };
     setRun(run);
     await say('All 15 tests pass, so we start from green. Tell me what to change and I will keep them passing.');
-    status('awaiting-you', 'look', 'your turn');
+    status('idle', 'sleep', 'resting');
   }
 
   async function tool(label: string, ms = 380) {
@@ -239,7 +239,7 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
   }
 
   // Test hook for UI tests (VEE-074): every call is recorded, and a call named in `fail` throws.
-  const hook = { calls: [] as { name: string; args: unknown }[], fail: {} as Record<string, string>, files };
+  const hook = { calls: [] as { name: string; args: unknown }[], fail: {} as Record<string, string>, files, emit };
   (globalThis as unknown as { __demo: typeof hook }).__demo = hook;
 
   async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {

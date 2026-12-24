@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useStore, saveBeforeSend, setSaveBeforeSend } from '../state/store';
+import { useQueue } from '../state/queue';
 import { answerLeave } from '../state/workspace';
 
 const names = (files: string[], max = 4) => {
@@ -50,7 +51,12 @@ export function SendAskCard() {
   const savable = ask.files.filter((f) => !ask.conflicted.includes(f));
   const go = (save: 'save' | 'skip') => {
     if (save === 'save') setSaveBeforeSend(always ? 'always' : 'ask');
-    void send(ask.text, { save });
+    void send(ask.text, { save, queued: ask.queued });
+  };
+  const cancel = () => {
+    const { threadId } = useStore.getState();
+    if (ask.queued && threadId) useQueue.getState().putBack(threadId, ask.queued, 'You have unsaved files.');
+    useStore.setState({ sendAsk: null });
   };
   return (
     <div className="vx-send-ask" role="group" aria-label="Unsaved files" data-testid="send-ask">
@@ -62,7 +68,7 @@ export function SendAskCard() {
       <div className="vx-send-ask-row">
         {savable.length > 0 && <button className="btn primary sm" disabled={ask.busy} onClick={() => go('save')}>{ask.busy ? 'Saving…' : `Save ${savable.length === 1 ? 'it' : 'them'} and send`}</button>}
         <button className="btn sm" disabled={ask.busy} onClick={() => go('skip')}>Send without saving</button>
-        <button className="btn ghost sm" disabled={ask.busy} onClick={() => useStore.setState({ sendAsk: null })}>Cancel</button>
+        <button className="btn ghost sm" disabled={ask.busy} onClick={cancel}>Cancel</button>
         {savable.length > 0 && (
           <label className="vx-send-ask-always muted">
             <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} /> Always save before sending
