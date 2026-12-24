@@ -705,21 +705,19 @@ pub async fn run_for(
                 kill_tree(pid, &mut child).await;
             }
         }
-        if status.is_some() && !open {
-            break;
-        }
         if status.is_some() {
+            if !open {
+                break;
+            }
             // Drain what is left, but don't wait on grandchildren holding the pipes:
             // a background process that keeps writing must not keep this open forever.
             let until =
                 *drain_until.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
-            match tokio::time::timeout_at(until, rx.recv()).await {
-                Ok(Some((s, t))) => {
-                    keep(&mut kept, &t);
-                    let _ = chunks.send((s, t));
-                }
-                _ => break,
+            while let Ok(Some((s, t))) = tokio::time::timeout_at(until, rx.recv()).await {
+                keep(&mut kept, &t);
+                let _ = chunks.send((s, t));
             }
+            break;
         }
     }
     a.abort();
