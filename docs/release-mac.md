@@ -111,8 +111,10 @@ What it does:
    staples the DMG.
 6. Asks Gatekeeper (`spctl`) to assess both, then prints the SHA-256.
 7. Packs the stapled app again as `veeria-<version>-macos-<arch>.app.tar.gz`,
-   signs it with the update key and writes `update-macos-<arch>.json`. Upload
-   both to the release next to the DMG.
+   signs it with the update key and writes the update file:
+   `update-macos-aarch64.json` on Apple silicon (the archive says `arm64`),
+   `update-macos-x86_64.json` on Intel. Upload both to the release next to the
+   DMG.
 
 The release workflow does the same for Windows and the Linux AppImage. The
 `.deb`, `.rpm` and Arch packages belong to the package manager, so those copies

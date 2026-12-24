@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::utils::{config::BundleType, platform::bundle_type};
@@ -57,7 +58,8 @@ pub struct Update {
 #[derive(Default)]
 pub struct Downloaded(Mutex<Option<Waiting>>);
 
-type Waiting = (tauri_plugin_updater::Update, PathBuf);
+/// The flag says whether veeria already stopped its engine and hid its window for the installer.
+type Waiting = (tauri_plugin_updater::Update, PathBuf, Arc<AtomicBool>);
 
 impl Downloaded {
     #[allow(clippy::disallowed_methods)]
@@ -159,59 +161,74 @@ async fn look(app: &AppHandle) -> Result<Option<Update>, String> {
     ))
 }
 
-/// Downloads the newest version and checks its signature. Nothing is installed yet.
+/// Longest wait for the update's description, and for the next piece of the download.
+const STALLED: Duration = Duration::from_secs(60);
+
+/// Downloads the offered version and checks its signature. Nothing is installed yet. When another
+/// version came out since the offer, nothing is downloaded and that one is returned to offer instead.
 #[tauri::command]
 pub async fn update_download(
     app: AppHandle,
     downloaded: State<'_, Downloaded>,
+    version: String,
     progress: Channel<u8>,
-) -> Result<(), String> {
+) -> Result<Option<Update>, String> {
     if !can_install(&app) {
         return Err("This copy of veeria can't update itself.".into());
     }
-    let found = look(&app)
+    let mut found = look(&app)
         .await?
         .ok_or("This is already the newest version.")?;
+    if found.version != version {
+        found.installs = found.manifest.is_some();
+        return Ok(Some(found));
+    }
     let manifest = found
         .manifest
         .ok_or("This version has no file veeria can install by itself.")?;
     let manifest = tauri::Url::parse(&manifest).map_err(|e| e.to_string())?;
     let engine_app = app.clone();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopping = stopped.clone();
     let update = app
         .updater_builder()
         .endpoints(vec![manifest])
         .map_err(|e| e.to_string())?
         // Windows can't replace files in use, so OpenCode stops before the installer starts.
         .on_before_exit(move || {
+            stopping.store(true, Ordering::SeqCst);
             if let Some(engine) = engine_app.try_state::<veeria_engine::Engine>() {
                 tauri::async_runtime::block_on(engine.shutdown());
             }
             engine_app.cleanup_before_exit();
         })
         .build()
-        .map_err(|e| e.to_string())?
-        .check()
+        .map_err(|e| e.to_string())?;
+    let update = tokio::time::timeout(STALLED, update.check())
         .await
+        .map_err(|_| "The download server did not answer.")?
         .map_err(|e| e.to_string())?
         .ok_or("This is already the newest version.")?;
 
-    let (mut got, mut shown) = (0u64, 0u8);
-    let bytes = update
-        .download(
-            |chunk, total| {
-                got += chunk as u64;
-                let percent = total
-                    .filter(|t| *t > 0)
-                    .map_or(0, |t| (got * 100 / t).min(100) as u8);
-                if percent != shown {
-                    shown = percent;
-                    let _ = progress.send(percent);
-                }
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+    let received = AtomicU64::new(0);
+    let mut shown = 0u8;
+    let download = update.download(
+        |chunk, total| {
+            let got = received.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+            let percent = total
+                .filter(|t| *t > 0)
+                .map_or(0, |t| (got * 100 / t).min(100) as u8);
+            if percent != shown {
+                shown = percent;
+                let _ = progress.send(percent);
+            }
+        },
+        || {},
+    );
+    let bytes = tokio::select! {
+        done = download => done.map_err(|e| e.to_string())?,
+        () = stalled(&received, STALLED) => return Err("The download stopped halfway.".into()),
+    };
 
     // On disk, not in memory: the person may keep working for hours before restarting.
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
@@ -222,8 +239,21 @@ pub async fn update_download(
     tokio::fs::write(&file, bytes)
         .await
         .map_err(|e| format!("Could not save the update: {e}"))?;
-    *downloaded.get() = Some((update, file));
-    Ok(())
+    *downloaded.get() = Some((update, file, stopped));
+    Ok(None)
+}
+
+/// Ends once a whole `wait` passes without anything new received. A slow download goes on.
+async fn stalled(received: &AtomicU64, wait: Duration) {
+    let mut last = received.load(Ordering::Relaxed);
+    loop {
+        tokio::time::sleep(wait).await;
+        let now = received.load(Ordering::Relaxed);
+        if now == last {
+            return;
+        }
+        last = now;
+    }
 }
 
 /// Installs the downloaded version and starts it. On Windows the installer closes veeria itself.
@@ -232,24 +262,48 @@ pub async fn update_restart(
     app: AppHandle,
     downloaded: State<'_, Downloaded>,
 ) -> Result<(), String> {
-    let (update, file) = downloaded
+    let (update, file, stopped) = downloaded
         .get()
         .take()
         .ok_or("Download the update first.")?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let installed = tauri::async_runtime::spawn_blocking(move || {
         let bytes = std::fs::read(&file).map_err(|e| format!("Could not read the update: {e}"))?;
         let _ = std::fs::remove_file(&file);
         update.install(bytes).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    app.request_restart();
-    Ok(())
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    // If the Windows installer could not start, veeria has already stopped its engine and hidden
+    // its window. Starting the current version again is the way back.
+    if installed.is_ok() || stopped.load(Ordering::SeqCst) {
+        app.request_restart();
+    }
+    installed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_download_that_stops_counts_as_stalled() {
+        let received = AtomicU64::new(0);
+        let wait = Duration::from_millis(200);
+        let slow = async {
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                received.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+        tokio::select! {
+            () = slow => {}
+            () = stalled(&received, wait) => panic!("a slow download was given up"),
+        }
+        tokio::time::timeout(wait * 5, stalled(&received, wait))
+            .await
+            .expect("a stopped download is given up");
+    }
 
     fn release(tag: &str, assets: &[&str]) -> Release {
         Release {
