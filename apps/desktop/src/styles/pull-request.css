@@ -1,0 +1,16 @@
+/* The pull request part of source control. */
+.vx-pr { display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 8px; font-size: 12px; }
+.vx-pr-open { justify-content: center; }
+.vx-pr-form { gap: 10px; margin: 4px 6px 8px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--r-2); }
+.vx-pr-form label { display: flex; flex-direction: column; gap: 4px; color: var(--text-2); }
+.vx-pr-form label > .muted { font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.vx-pr-form textarea { resize: vertical; min-height: 72px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--card); font: inherit; font-size: 12.5px; line-height: 1.45; color: var(--text); outline: 0; }
+.vx-pr-form textarea:focus { border-color: var(--text-3); }
+.vx-pr-form p { margin: 0; line-height: 1.4; }
+.vx-pr-form .vx-pr-check { flex-direction: row; align-items: center; gap: 6px; }
+.vx-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.vx-pr-link { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 4px; border: 0; border-radius: 3px; background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.vx-pr-link:hover { background: var(--raised); }
+.vx-pr-link .mono { font-size: 11px; }
+.vx-pr-state { padding-left: 21px; color: var(--text-2); }
+.vx-pr-state.fails { color: var(--removed); }
