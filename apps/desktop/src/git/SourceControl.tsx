@@ -4,7 +4,7 @@ import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
 import { PullRequest } from './PullRequest';
-import { CommitCatchUp } from '../learn/CatchUpCard';
+import { FilesCatchUp, PullCatchUp } from '../learn/CatchUpCard';
 import { showChord } from '../commands/registry';
 
 export const DIFF_PREFIX = 'diff://';
@@ -109,7 +109,7 @@ export function SourceControl() {
                 <Icon name="edit" size={12} /> Use veeria's plan as the message
               </button>
             )}
-            <CommitCatchUp files={(staged.length ? staged : unstaged).map((f) => f.path)} />
+            <FilesCatchUp files={(staged.length ? staged : unstaged).map((f) => f.path)} scope="this commit" note="You can commit without it." />
             <button className="btn primary sm" disabled={!msg.trim() || busy || files.length === 0} onClick={() => void commit()}>
               {busy ? 'Committing…' : staged.length ? 'Commit staged' : 'Commit all'} <kbd>{showChord('mod+enter')}</kbd>
             </button>
@@ -118,6 +118,7 @@ export function SourceControl() {
           </div>
           {status && <SyncBar status={status} onError={setOpErr} />}
           {status && <PullRequest status={status} />}
+          <PullCatchUp besides={(staged.length ? staged : unstaged).map((f) => f.path)} />
           {staged.length > 0 && (
             <FileGroup title="Staged" files={staged} staged onAll={() => void op(() => git.unstage(staged.map((f) => f.path)))} onOne={(f) => void op(() => git.unstage([f.path]))} />
           )}

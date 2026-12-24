@@ -216,7 +216,7 @@ pub struct PrInfo {
     base: String,
     /// Commits it would hold, oldest first. `None` when the base branch isn't known locally.
     commits: Option<Vec<PrCommit>>,
-    /// Files those commits change.
+    /// Files those commits change in the open folder, by path from it.
     files: Vec<String>,
     template: Option<String>,
 }
@@ -257,7 +257,13 @@ fn info(cwd: &str, base: Option<String>) -> Result<Option<PrInfo>, String> {
     });
     let files = git(
         cwd,
-        &["diff", "--name-only", "-z", &format!("{base_ref}...HEAD")],
+        &[
+            "diff",
+            "--name-only",
+            "--relative",
+            "-z",
+            &format!("{base_ref}...HEAD"),
+        ],
     )
     .unwrap_or_default()
     .split('\0')
@@ -563,6 +569,12 @@ mod tests {
         assert_eq!(commits[0].subject, "First");
         assert_eq!(commits[0].body, "Why it changed");
         assert_eq!(commits[1].subject, "Second");
+        // Opened in a folder of the repository: paths match the project's own.
+        let app = d.join("app");
+        fs::create_dir(&app).unwrap();
+        commit("app/d.txt", "Third");
+        let i = info(app.to_str().unwrap(), None).unwrap().unwrap();
+        assert_eq!(i.files, ["d.txt"]);
         // A base that was never fetched: unknown, not "nothing to merge".
         let other = info(s, Some("release".into())).unwrap().unwrap();
         assert!(other.commits.is_none());

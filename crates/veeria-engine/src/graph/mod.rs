@@ -318,6 +318,42 @@ impl ProjectIndex {
         out
     }
 
+    /// Calls whose name has one definition in the project: (caller's file, caller,
+    /// callee's file, callee), once per pair. One pass over the project, for questions
+    /// about all of it. `x.map()` is likelier a library's than the one `map` defined
+    /// here, so a one-word method only counts when called on `self` or by itself. Only
+    /// languages veeria parses fully: elsewhere calls and function ends are guesses.
+    pub fn links(&self) -> Vec<(&str, &Symbol, &str, &Symbol)> {
+        let defs = &self.lookup().defs;
+        let mut out = vec![];
+        let parsed = |f: &str| Lang::from_path(f).is_some_and(|l| l.is_first_class());
+        for (file, fs) in self.files().filter(|(f, _)| parsed(f)) {
+            for s in &fs.symbols {
+                let mut seen: HashSet<&str> = HashSet::new();
+                for c in &s.calls {
+                    let own = matches!(c.receiver.as_deref(), None | Some("this" | "self" | "cls"));
+                    let one_word = !c.name.contains(|ch: char| ch == '_' || ch.is_uppercase());
+                    if !own && one_word {
+                        continue;
+                    }
+                    let Some([d]) = defs.get(&c.name).map(Vec::as_slice) else {
+                        continue;
+                    };
+                    if !parsed(&d.file) {
+                        continue;
+                    }
+                    let to = self
+                        .file(&d.file)
+                        .and_then(|t| t.symbols.iter().find(|t| t.qualified == d.qualified));
+                    if let Some(to) = to.filter(|_| seen.insert(&c.name)) {
+                        out.push((file.as_str(), s, &*d.file, to));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Resolves calls made from `file` (inside `class`, if a method) to the
     /// definitions they may reach: (definition, certain), each once, in call order.
     fn resolve(

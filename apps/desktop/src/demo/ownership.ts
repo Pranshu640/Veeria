@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import type { CatchUpItem, FileOwnership as CoreFileOwnership, Hunk, LearnMark, OwnLevel, ProjectOwnership } from '@veeria/contracts';
+import type { CatchUpItem, CodeStory, StoryChange, FileOwnership as CoreFileOwnership, Hunk, KnownCode, LearnMark, OwnLevel, ProjectOwnership } from '@veeria/contracts';
 import { useStore } from '../state/store';
+import { TASKLY_FILES } from './taskly';
 
 /**
  * The browser demo's stand-in for the core's ownership scoring (VEE-028 T1): what you did in
@@ -81,23 +82,69 @@ export function demoOwnership(projectId: string): ProjectOwnership {
 const unread = new Map<string, { file: string; planId: string; hunk: Hunk; at: number }>();
 
 /** The core works this out from the call graph; the demo finds the function in the text. */
+function find(text: string, symbol: string) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.includes(symbol) && /function|class|const/.test(l));
+  if (at < 0) return null;
+  const len = Math.max(0, lines.slice(at).findIndex((l) => /^}/.test(l)));
+  return { start: at + 1, end: at + 1 + len, signature: lines[at].trim(), text: lines.slice(at, at + len + 1).join('\n') };
+}
+
+/** You know the demo project as it ships, so that is what a changed function is shown against. */
+export function demoSince(file: string, symbol: string): KnownCode | null {
+  const was = find(TASKLY_FILES[file] ?? '', symbol);
+  const is = find(useStore.getState().files[file] ?? '', symbol);
+  if (!was || !is || was.text === is.text) return null;
+  return { known: was.text, now: is.text, start: is.start, at: Date.now() - 864e5, commit: '' };
+}
+
+/** learn_story: the demo's own steps, and one commit from before them. */
+export function demoStory(file: string, line: number): CodeStory {
+  const s = useStore.getState();
+  const text = s.files[file] ?? TASKLY_FILES[file] ?? '';
+  const names = [...text.matchAll(/(?:function|class)\s+(\w+)/g)].map((m) => m[1]);
+  const symbol = names.find((n) => { const f = find(text, n); return f && f.start <= line && line <= f.end; });
+  const f = symbol && find(text, symbol);
+  if (!symbol || !f) throw new Error(`There is no function at line ${line} of ${file}.`);
+  const changes: StoryChange[] = Object.values(s.hunks)
+    .filter((h) => h.symbol === symbol && (h.decision === 'accepted' || h.decision === 'edited') && s.plan?.steps.some((x) => x.id === h.stepId && x.file === file))
+    .map((h) => ({ at: Date.now(), title: s.plan!.steps.find((x) => x.id === h.stepId)!.intent, why: h.reason, who: '', commit: '', task: s.plan!.goal, threadId: s.threadId ?? undefined }));
+  if (find(TASKLY_FILES[file] ?? '', symbol)) {
+    changes.push({ at: Date.now() - 20 * 864e5, title: 'Start with sign-up and tasks', why: 'Enough to try the app with one user.', who: 'Dana Reyes', commit: '4e1c9a2' });
+  }
+  return { file, symbol, lines: { start: f.start, end: f.end }, changes, more: false };
+}
+
 function catchUp(): CatchUpItem[] {
   const s = useStore.getState();
   return [...unread.values()].flatMap(({ file, planId, hunk, at }) => {
-    const lines = (s.files[file] ?? '').split('\n');
-    const start = lines.findIndex((l) => l.includes(hunk.symbol) && /function|class|const/.test(l));
-    if (start < 0) return [];
-    const len = lines.slice(start).findIndex((l) => /^}/.test(l));
+    const f = find(s.files[file] ?? '', hunk.symbol);
+    if (!f) return [];
     return [{
-      id: `${file}::${hunk.symbol}`, file, symbol: hunk.symbol, lines: { start: start + 1, end: start + 1 + Math.max(0, len) },
-      signature: lines[start].trim(), reason: 'unread' as const, tier: hunk.tier, callers: DEMO_CALLERS[hunk.symbol] ?? 0, why: hunk.reason, planId, at,
+      id: `${file}::${hunk.symbol}`, file, symbol: hunk.symbol, lines: { start: f.start, end: f.end },
+      signature: f.signature, reason: demoSince(file, hunk.symbol) ? 'changed' as const : 'unread' as const, tier: hunk.tier, callers: DEMO_CALLERS[hunk.symbol] ?? 0, why: hunk.reason, planId, at,
     }];
   }).sort((a, b) => b.callers - a.callers);
 }
 const DEMO_CALLERS: Record<string, number> = { normalizeEmail: 2, LoginError: 2, postLogin: 1 };
 
+/** learn_start: what the core would suggest reading first here, minus what you have met. */
+const START = [['src/middleware/session.ts', 'createSession'], ['src/models/user.ts', 'createUser']];
+const met = new Set<string>();
+
+export function demoStart(): CatchUpItem[] {
+  const own = useOwnership.getState().files;
+  return START.flatMap(([file, symbol]) => {
+    const id = `${file}::${symbol}`;
+    const f = find(useStore.getState().files[file] ?? TASKLY_FILES[file] ?? '', symbol);
+    if (!f || met.has(id) || own[file]?.symbols[symbol]) return [];
+    return [{ id, file, symbol, lines: { start: f.start, end: f.end }, signature: f.signature, reason: 'central' as const, callers: 1, why: '', at: 0 }];
+  });
+}
+
 export function demoMark(file: string, symbol: string, mark: LearnMark) {
   unread.delete(`${file}::${symbol}`);
+  met.add(`${file}::${symbol}`);
   if (mark === 'later') return;
   bump(file, mark === 'read' ? 'reviewed' : mark === 'missed' ? 'skimmed' : 'understood', symbol);
 }

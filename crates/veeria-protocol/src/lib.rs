@@ -50,8 +50,9 @@ wire_enum! {
     pub enum OwnLevel { Understood, Wrote, Reviewed, Skimmed, Unseen }
     /// Why a function is worth catching up on: it landed without you opening it, the agent
     /// changed code you knew, it changed outside veeria since you last read it, or you
-    /// missed a question about it.
-    pub enum CatchUpReason { Unread, Changed, Outside, Missed }
+    /// missed a question about it. Central is not a change: much of the project runs
+    /// through it and you have not met it yet.
+    pub enum CatchUpReason { Unread, Changed, Outside, Missed, Central }
     /// What you did with a function: read its brief, said you know it, put it off until it
     /// changes again, or answered its question right or wrong.
     pub enum LearnMark { Read, Known, Later, Right, Missed }
@@ -594,6 +595,52 @@ wire! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub check: Option<QuickCheck>,
+    }
+
+    /// A function as it is now, next to the last version the person knew.
+    pub struct KnownCode {
+        pub known: String,
+        pub now: String,
+        /// Line of the file `now` starts on.
+        pub start: u32,
+        /// When they last knew it, ms since the epoch.
+        pub at: u64,
+        /// The newest commit that changed it since, "subject, by author"; empty when there
+        /// is none, like for a change that is not committed yet.
+        pub commit: String,
+    }
+
+    /// Why a function is the way it is: the changes behind it, newest first.
+    pub struct CodeStory {
+        pub file: String,
+        pub symbol: String,
+        pub lines: LineRange,
+        pub changes: Vec<StoryChange>,
+        /// Older changes were left out.
+        pub more: bool,
+    }
+
+    /// One change to a function: a step veeria did, a commit, or a step and the commit
+    /// it went into.
+    pub struct StoryChange {
+        /// ms since the epoch.
+        pub at: u64,
+        /// What was done: the step's intent, or the commit's subject.
+        pub title: String,
+        /// Why, in the words recorded at the time; empty when nobody wrote it down.
+        pub why: String,
+        /// The commit's author; empty for a change that is not committed.
+        pub who: String,
+        /// Short hash; empty for a change that is not committed.
+        pub commit: String,
+        /// The goal of the task it was part of, for changes made in veeria.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub task: Option<String>,
+        /// The conversation it came from, while that still exists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub thread_id: Option<Id>,
     }
 
     /// One file in the code map.
@@ -1332,6 +1379,16 @@ pub mod calls {
         pub struct OwnershipGet { pub project_id: Id }
         /// The brief for one function: what it does, what changed, what to watch for.
         pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// A function next to the last version of it you knew.
+        pub struct LearnSinceGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// Why the function at a line (1-based) is the way it is. Reads veeria's own
+        /// record and git, no model.
+        pub struct LearnStoryGet { pub project_id: Id, pub file: String, pub line: u32 }
+        /// The few functions to read first in code that is new to you.
+        pub struct LearnStart { pub project_id: Id }
+        /// Counts functions you changed in your own commits as known. Answers with how many
+        /// records are new; cheap when nothing was committed since.
+        pub struct LearnHistoryScan { pub project_id: Id }
         /// Records what you did with a function in its current form.
         pub struct LearnMarkSet { pub project_id: Id, pub file: String, pub symbol: String, pub mark: LearnMark }
         /// File-level code map from the call graph. `folder` limits it to one subtree.

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { CatchUpItem, CatchUpReason, LearnBrief, LearnMark } from '@veeria/contracts';
+import type { CatchUpItem, CatchUpReason, LearnBrief, LearnMark, ProjectOwnership } from '@veeria/contracts';
 import { call } from '../core/bridge';
 import { useStore } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -22,11 +22,13 @@ interface CatchUp {
   /** The question is showing for the current function. */
   asking: boolean;
   picked: number | null;
+  /** Where to start in a project you don't know yet; loaded when there is nothing to catch up on. */
+  start: CatchUpItem[];
   /** Plans whose end-of-task line was dismissed. */
   dismissed: string[];
 }
 
-export const useCatchUp = create<CatchUp>(() => ({ items: null, at: 0, scope: null, briefs: {}, asking: false, picked: null, dismissed: [] }));
+export const useCatchUp = create<CatchUp>(() => ({ items: null, at: 0, scope: null, briefs: {}, asking: false, picked: null, start: [], dismissed: [] }));
 
 /** One version of one function: a brief is only good for the change it was written about. */
 export const keyOf = (i: CatchUpItem) => `${i.id}@${i.at}`;
@@ -64,6 +66,16 @@ function show(at: number) {
   const st = useStore.getState();
   st.showRange(item.file, item.lines.start, item.lines.end);
   void loadBrief(item);
+}
+
+/** Below this score a project counts as new to you, so Learn suggests where to start. */
+const NEW_BELOW = 50;
+
+export async function loadStart(own: ProjectOwnership | null) {
+  const p = useStore.getState().project;
+  if (!p || !own || own.projectId !== p.id) return;
+  const start = own.score < NEW_BELOW ? ((await call('learn_start', { projectId: p.id }).catch(() => [])) as CatchUpItem[]) : [];
+  if (useStore.getState().project?.id === p.id) useCatchUp.setState({ start });
 }
 
 /** Starts on a list: the whole project's, or the part of it a task or a commit is about. */
@@ -118,8 +130,9 @@ export const useCatchUpList = () => useLearn((s) => s.own?.catchUp ?? EMPTY);
 export const REASON: Record<CatchUpReason, string> = {
   unread: 'Landed without you opening it',
   changed: 'Changed since you knew it',
-  outside: 'Changed outside veeria since you read it',
+  outside: 'Changed outside veeria since you knew it',
   missed: 'You missed the question on this one',
+  central: 'Much of this project runs through it',
 };
 
 export const functions = (n: number) => `${n} function${n === 1 ? '' : 's'}`;
@@ -137,6 +150,6 @@ export function wireCatchUp() {
     }
     if (s.project?.id === project) return;
     project = s.project?.id;
-    useCatchUp.setState({ items: null, at: 0, scope: null, briefs: {}, asking: false, picked: null, dismissed: [] });
+    useCatchUp.setState({ items: null, at: 0, scope: null, briefs: {}, asking: false, picked: null, start: [], dismissed: [] });
   });
 }

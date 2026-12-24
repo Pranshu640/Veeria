@@ -149,6 +149,8 @@
 .vx-catch-opts .vx-opt.wrong { opacity: 1; border-color: var(--removed); }
 .vx-catch-text b { font-weight: 500; }
 .vx-catch-actions { display: flex; align-items: center; gap: 4px; }
+.vx-story { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.vx-story li { overflow-wrap: anywhere; }
 .vx-catch-line { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 40px; font-size: 12.5px; }
 .vx-catch-line > span { flex: 1; min-width: 0; }
 .vx-catch-line .btn { flex: none; }

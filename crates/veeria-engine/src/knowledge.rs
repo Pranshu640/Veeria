@@ -4,7 +4,8 @@
 //! text), so knowledge goes stale by itself: when the function changes, records about
 //! the old version stop counting, and when a rewind brings the old version back they
 //! count again. Records come from things the person did anyway: reviewing a hunk,
-//! writing code, following a walkthrough, answering a question, reading a brief.
+//! writing code, following a walkthrough, answering a question, reading a brief, and
+//! committing changes before or outside veeria.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +21,9 @@ use crate::store::StoredProposal;
 
 /// The most functions the catch-up list holds. More than this is a wall, not a list.
 pub const MAX_ITEMS: usize = 30;
+/// How many functions to start with in new code, and the shortest one worth it, in lines.
+const START_ITEMS: usize = 7;
+const START_LINES: u32 = 6;
 /// A missed question comes back after this long, not at once.
 const MISSED_AGAIN_MS: u64 = 20 * 60 * 60 * 1000;
 
@@ -37,6 +41,8 @@ pub enum How {
     Reviewed,
     /// Read its brief or its walkthrough stop.
     Read,
+    /// Changed it in one of their own commits, outside veeria (see history.rs).
+    Committed,
     /// Its change landed without being opened.
     Skimmed,
     /// Answered a question about it wrong.
@@ -50,7 +56,7 @@ impl How {
         match self {
             How::Right | How::Known => OwnLevel::Understood,
             How::Wrote => OwnLevel::Wrote,
-            How::Reviewed | How::Read => OwnLevel::Reviewed,
+            How::Reviewed | How::Read | How::Committed => OwnLevel::Reviewed,
             How::Skimmed | How::Missed => OwnLevel::Skimmed,
             How::Later => OwnLevel::Unseen,
         }
@@ -95,6 +101,9 @@ pub struct Known {
     pub at: u64,
     /// The step whose change this is about, if any.
     pub step_id: Option<Id>,
+    /// The function itself, to show a later change against. Set on records of code the
+    /// person knows as they are made; left out when records are read back.
+    pub text: Option<String>,
 }
 
 /// Identifies one version of a function. Formatting does not change it, except
@@ -120,7 +129,7 @@ pub fn fingerprint(file: &str, text: &str) -> String {
     format!("{h:016x}")
 }
 
-fn is_function(s: &Symbol) -> bool {
+pub(crate) fn is_function(s: &Symbol) -> bool {
     s.kind != NodeKind::Class && s.qualified != TOP_LEVEL
 }
 
@@ -166,13 +175,14 @@ pub fn after_change(
             continue;
         }
         let hash = fingerprint(file, &s.text);
-        let record = |how, step_id: Option<&str>, at| Known {
+        let record = |how: How, step_id: Option<&str>, at| Known {
             file: file.into(),
             symbol: s.qualified.clone(),
             hash: hash.clone(),
             how,
             at,
             step_id: step_id.map(Into::into),
+            text: how.knows().then(|| s.text.clone()),
         };
         // What was known about the version this one replaces.
         let prior: Vec<&Known> = match &c.before {
@@ -395,7 +405,7 @@ pub fn catch_up(
         weight += match reason {
             CatchUpReason::Missed => 3.0,
             CatchUpReason::Changed => 2.0,
-            CatchUpReason::Unread => 0.0,
+            CatchUpReason::Unread | CatchUpReason::Central => 0.0,
             CatchUpReason::Outside => -3.0,
         };
         let why = hunks
@@ -446,6 +456,79 @@ pub fn catch_up(
     out.into_iter().take(MAX_ITEMS).map(|(_, i)| i).collect()
 }
 
+/// Where to start in code that is new to you: functions much of the project runs
+/// through and that do real work, most telling first. `skip` says which ones the person
+/// has already met.
+pub fn start_here(index: &ProjectIndex, skip: impl Fn(&str, &str) -> bool) -> Vec<CatchUpItem> {
+    #[derive(Default)]
+    struct Links<'a> {
+        callers: u32,
+        from: HashSet<&'a str>,
+        calls: u32,
+    }
+    // Tests and tooling around the project are not how it works.
+    let aside = |f: &str| {
+        let tool = |d| matches!(d, "scripts" | "tooling" | "tools" | "examples");
+        is_test(f) || f.split('/').any(tool)
+    };
+    let mut by: HashMap<(&str, &str), Links> = HashMap::new();
+    for (file, s, to_file, to) in index.links() {
+        if aside(file) || (file, &s.qualified) == (to_file, &to.qualified) {
+            continue;
+        }
+        by.entry((file, &s.qualified)).or_default().calls += 1;
+        let e = by.entry((to_file, &to.qualified)).or_default();
+        e.callers += 1;
+        e.from.insert(file);
+    }
+    let mut found: Vec<(f64, CatchUpItem)> = by
+        .into_iter()
+        .filter(|((file, symbol), l)| l.callers >= 2 && !aside(file) && !skip(file, symbol))
+        .filter_map(|((file, symbol), l)| {
+            let s = function(index, file, symbol)?;
+            let size = s.end_line + 1 - s.start_line.min(s.end_line);
+            if size < START_LINES {
+                return None;
+            }
+            // Many callers alone finds small helpers; a function that also calls others
+            // shows how the parts fit together. Length counts up to a point.
+            let weight = (l.from.len() as f64 + l.callers as f64 / 4.0).ln_1p()
+                * (1.0 + (l.calls as f64).ln_1p())
+                * (size.min(80) as f64).ln();
+            let item = CatchUpItem {
+                id: node_id(file, symbol),
+                file: file.into(),
+                symbol: symbol.into(),
+                lines: LineRange {
+                    start: s.start_line,
+                    end: s.end_line,
+                },
+                signature: s.signature.clone(),
+                reason: CatchUpReason::Central,
+                tier: None,
+                callers: l.callers,
+                why: String::new(),
+                plan_id: None,
+                at: 0,
+            };
+            Some((weight, item))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    // Two from one file is enough to know what it is for.
+    let mut per_file: HashMap<String, u32> = HashMap::new();
+    found
+        .into_iter()
+        .map(|(_, i)| i)
+        .filter(|i| {
+            let n = per_file.entry(i.file.clone()).or_default();
+            *n += 1;
+            *n <= 2
+        })
+        .take(START_ITEMS)
+        .collect()
+}
+
 /// Records a mark on a function and on the ones defined inside it.
 pub fn mark(
     index: &ProjectIndex,
@@ -473,6 +556,7 @@ pub fn mark(
                 how,
                 at,
                 step_id: None,
+                text: how.knows().then(|| x.text.clone()),
             })
             .collect(),
     )

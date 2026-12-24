@@ -17,14 +17,31 @@ interface LearnData {
 
 export const useLearn = create<LearnData>(() => ({ own: null, graph: null, graphLoading: false, error: null }));
 
+/** One look at the commit history at a time, shared by whoever asks meanwhile. */
+const scans = new Map<string, Promise<number>>();
+function scanHistory(projectId: string) {
+  let scan = scans.get(projectId);
+  if (!scan) {
+    scan = (call('learn_history', { projectId }) as Promise<number>).catch(() => 0).finally(() => scans.delete(projectId));
+    scans.set(projectId, scan);
+  }
+  return scan;
+}
+
 let ownSeq = 0;
 export async function refreshOwnership() {
   const p = useStore.getState().project;
   if (!p) { useLearn.setState({ own: null }); return; }
   const n = ++ownSeq;
-  try {
+  const current = () => n === ownSeq && useStore.getState().project?.id === p.id;
+  const get = async () => {
     const own = (await call('ownership_get', { projectId: p.id })) as ProjectOwnership;
-    if (n === ownSeq && useStore.getState().project?.id === p.id) useLearn.setState({ own });
+    if (current()) useLearn.setState({ own });
+  };
+  try {
+    await get();
+    // The first look at a long history takes seconds, so the answer without it shows first.
+    if ((await scanHistory(p.id)) && current()) await get();
   } catch (err) {
     if (n === ownSeq) useLearn.setState({ error: String(err).replace(/^Error: /, '') });
   }
@@ -52,7 +69,7 @@ export function ownOf(own: ProjectOwnership | null, file: string): { level: OwnL
 
 /**
  * Keeps ownership fresh: on project open, and a moment after anything that can change it
- * (a decided hunk, an applied step, graded questions, a file created or deleted).
+ * (a decided hunk, an applied step, graded questions, a file created or deleted), or when a panel that shows it opens.
  */
 export function wireLearn() {
   let prev = useStore.getState();
@@ -65,6 +82,8 @@ export function wireLearn() {
       useLearn.setState({ own: null, graph: null, graphLoading: false, error: null });
       if (s.project) void refreshOwnership();
     } else if (s.hunks !== prev.hunks || s.plan !== prev.plan || s.feed !== prev.feed || s.tree !== prev.tree) soon();
+    // A pull or a commit in a terminal changes none of those, so look again when it is about to be seen.
+    else if (s.panel !== prev.panel && (s.panel === 'learn' || s.panel === 'changes')) soon();
     prev = s;
   });
 }

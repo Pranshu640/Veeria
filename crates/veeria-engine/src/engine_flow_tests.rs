@@ -734,23 +734,38 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
         assert!(asked[0].contains("CALLED BY seed"), "{}", asked[0]);
     }
 
-    // The same code: no second model call. Changed code: a new brief.
+    // The same code: no second model call. Changed code: a new brief, against the version
+    // they last knew even when the change came from outside veeria.
     let again = e
         .learn_brief(&pid, "src/tasks.js", "createTask")
         .await
         .unwrap();
     assert_eq!((again, asked.lk().len()), (b, 1));
     let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
-    e.fs_write(
-        &pid,
-        "src/tasks.js",
-        &text.replace("A task needs a title", "Give the task a title"),
+    let since = || async {
+        e.learn_since(&pid, "src/tasks.js", "createTask")
+            .await
+            .unwrap()
+    };
+    assert_eq!(since().await, None, "never known");
+    e.learn_mark(&pid, "src/tasks.js", "createTask", LearnMark::Read)
+        .unwrap();
+    assert_eq!(since().await, None, "known as it is");
+    std::fs::write(
+        root.join("src/tasks.js"),
+        text.replace("A task needs a title", "Give the task a title"),
     )
     .unwrap();
+    let code = since().await.unwrap();
+    assert!(code.known.contains("A task needs a title"), "{code:?}");
+    assert!(code.now.contains("Give the task a title"), "{code:?}");
     e.learn_brief(&pid, "src/tasks.js", "createTask")
         .await
         .unwrap();
-    assert_eq!(asked.lk().len(), 2);
+    let asked = asked.lk();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains("LAST KNEW IT"), "{}", asked[1]);
+    assert!(asked[1].contains("A task needs a title"), "{}", asked[1]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -830,6 +845,143 @@ async fn the_agent_hears_what_the_person_has_not_read() {
         .unwrap();
     assert!(e.learn_after(&plan).contains("one comprehension question"));
     assert_eq!(e.learn_before(&plan), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_you_committed_yourself_counts_as_known() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = e.thread_project(&t.id).unwrap();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+    };
+    git(&["config", "user.name", "Ada"]);
+    git(&["config", "user.email", "ada@x.dev"]);
+    let commit = |author: &str, from: &str, to: &str| {
+        let p = root.join("src/tasks.js");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains(from));
+        std::fs::write(&p, text.replace(from, to)).unwrap();
+        git(&["commit", "-qam", "Reword the error", "--author", author]);
+    };
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-qm",
+        "Start",
+        "--allow-empty",
+        "--author",
+        "Dana <dana@x.dev>",
+    ]);
+    commit("Ada <ada@x.dev>", "A task needs a title", "Give it a title");
+    assert_eq!(e.learn_history(&pid).await.unwrap(), 1);
+    assert_eq!(
+        e.learn_history(&pid).await.unwrap(),
+        0,
+        "HEAD has not moved"
+    );
+    assert!(e.ownership_get(&pid).unwrap().catch_up.is_empty());
+
+    // A teammate changes it later: the list says so, and names the commit.
+    // Commit times have whole seconds.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    commit("Dana <dana@x.dev>", "Give it a title", "Title missing");
+    assert_eq!(e.learn_history(&pid).await.unwrap(), 0);
+    let own = e.ownership_get(&pid).unwrap();
+    assert_eq!(own.catch_up.len(), 1, "{:#?}", own.catch_up);
+    assert_eq!(own.catch_up[0].reason, CatchUpReason::Outside);
+    let code = e
+        .learn_since(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(code.known.contains("Give it a title"), "{code:?}");
+    assert_eq!(code.commit, "Reword the error, by Dana");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_function_tells_which_steps_and_commits_made_it() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = e.thread_project(&t.id).unwrap();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(["-c", "commit.gpgsign=false"])
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@x.dev"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "Start", "--allow-empty"]);
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let s1 = plan.steps[0].clone();
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &tasks_after(&original),
+        json!([{"symbol": "createTask", "tier": "risky"}, {"symbol": "listTasks", "tier": "routine"}, {"symbol": "clampLimit", "tier": "routine", "reason": "keeps lists small"}]),
+    )
+    .await;
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+
+    let story = |symbol: &'static str| {
+        let (e, pid, root) = (e.clone(), pid.clone(), root.clone());
+        async move {
+            let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+            let line = text
+                .lines()
+                .position(|l| l.contains(&format!("function {symbol}(")))
+                .unwrap() as u32
+                + 1;
+            let s = e.learn_story(&pid, "src/tasks.js", line).await.unwrap();
+            assert_eq!((s.symbol.as_str(), s.more), (symbol, false));
+            s.changes
+        }
+    };
+    let new = story("clampLimit").await;
+    assert_eq!(new.len(), 1, "{new:#?}");
+    assert_eq!(new[0].title, s1.intent);
+    assert!(new[0].why.contains("keeps lists small"), "{new:#?}");
+    assert_eq!(new[0].task.as_ref(), Some(&plan.goal));
+    assert_eq!(new[0].thread_id.as_ref(), Some(&t.id));
+    assert_eq!(new[0].commit, "");
+
+    // Committing the step adds the commit to it, not a second entry.
+    git(&["commit", "-qam", "Limit lists"]);
+    let new = story("clampLimit").await;
+    assert_eq!(new.len(), 1, "{new:#?}");
+    assert_eq!(
+        (new[0].title.as_str(), new[0].who.as_str()),
+        (s1.intent.as_str(), "Ada")
+    );
+    assert!(!new[0].commit.is_empty());
+    let old = story("createTask").await;
+    assert_eq!(old.len(), 2, "{old:#?}");
+    assert_eq!(
+        (old[1].title.as_str(), old[1].task.is_none()),
+        ("Start", true)
+    );
+
+    assert!(e.learn_story(&pid, "src/tasks.js", 100_000).await.is_err());
 }
 
 #[tokio::test]

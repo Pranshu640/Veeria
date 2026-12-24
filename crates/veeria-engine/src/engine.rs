@@ -203,6 +203,8 @@ struct State {
 
 #[path = "engine_learn.rs"]
 mod learn_calls;
+#[path = "engine_story.rs"]
+mod story_calls;
 
 /// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
 /// forces the file (CI and dev boxes without a keychain).

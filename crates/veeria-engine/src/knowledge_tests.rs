@@ -260,3 +260,41 @@ fn a_nested_function_is_read_with_the_one_around_it() {
     known.extend(mark(&i, "a.js", "outer", How::Read, 3).unwrap());
     assert!(list(&known, &[], &i, 4).is_empty());
 }
+
+#[test]
+fn new_code_starts_with_what_the_project_runs_through() {
+    let body = |calls: &str| {
+        format!("  const a = 1;\n  const b = 2;\n  const c = 3;\n{calls}  return a + b + c;\n")
+    };
+    let core = format!(
+        "export function placeOrder(o) {{\n{}}}\nexport function pad(s) {{\n  return s;\n}}\n",
+        body("  checkStock(o);\n  chargeCard(o);\n")
+    );
+    let helpers = format!(
+        "export function checkStock(o) {{\n{}}}\nexport function chargeCard(o) {{\n{}}}\nfunction map(x) {{\n{}}}\n",
+        body(""),
+        body(""),
+        body("")
+    );
+    let page = |n: &str| {
+        format!("export function {n}(o) {{\n  chargeCard(o);\n  pad(o);\n  o.items.map(pad);\n  o.rows.map(pad);\n  return placeOrder(o);\n}}\n")
+    };
+    let (cart, admin) = (page("cartPage"), page("adminPage"));
+    let test = page("placesOrders");
+    let (_d, i) = index(&[
+        ("src/order.js", &core),
+        ("src/helpers.js", &helpers),
+        ("src/cart.js", &cart),
+        ("src/admin.js", &admin),
+        ("tests/order.test.js", &test),
+    ]);
+    let names = |skip: &str| -> Vec<String> {
+        start_here(&i, |_, s| s == skip)
+            .into_iter()
+            .map(|i| format!("{} {}", i.symbol, i.callers))
+            .collect()
+    };
+    // Not `pad` (too small), not `map` (a list's own), and calls from tests don't count.
+    assert_eq!(names(""), ["placeOrder 2", "chargeCard 3"]);
+    assert_eq!(names("placeOrder"), ["chargeCard 3"]);
+}

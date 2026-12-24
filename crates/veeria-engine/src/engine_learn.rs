@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::graph::{node_id, symbols::Symbol, ProjectIndex};
+use crate::history;
 use crate::knowledge::{self, Change, How, Known};
 
 /// Longest function text sent to the model, in lines.
@@ -152,6 +153,113 @@ impl Engine {
         self.0.store.save_knowledge(project_id, &rows)
     }
 
+    /// A function next to the last version of it the person knew. None when they never
+    /// knew it, or know it as it is.
+    pub async fn learn_since(
+        &self,
+        project_id: &str,
+        file: &str,
+        symbol: &str,
+    ) -> Result<Option<KnownCode>> {
+        let g = self.gate(project_id)?;
+        let (mut code, end) = {
+            let mut g = g.lk();
+            g.index.refresh();
+            let s = knowledge::function(&g.index, file, symbol)
+                .ok_or_else(|| anyhow!("{symbol} is no longer in {file}"))?;
+            let Some((known, at)) = self.known_before(project_id, file, s)? else {
+                return Ok(None);
+            };
+            let code = KnownCode {
+                known,
+                now: s.text.clone(),
+                start: s.start_line,
+                at,
+                commit: String::new(),
+            };
+            (code, s.end_line)
+        };
+        let root = self.project_root(project_id)?;
+        code.commit = self
+            .commit_behind(root, file, (code.start, end), code.at)
+            .await;
+        Ok(Some(code))
+    }
+
+    fn known_before(
+        &self,
+        project_id: &str,
+        file: &str,
+        s: &Symbol,
+    ) -> Result<Option<(String, u64)>> {
+        let same =
+            |t: &str| knowledge::fingerprint(file, t) == knowledge::fingerprint(file, &s.text);
+        Ok(self
+            .0
+            .store
+            .known_code(project_id, file, &s.qualified)?
+            .filter(|(t, _)| !same(t)))
+    }
+
+    /// Counts the functions the person changed in their own commits as known, from the
+    /// last commit looked at on. Returns how many records are new, 0 when HEAD has not
+    /// moved, so it is cheap to call often.
+    pub async fn learn_history(&self, project_id: &str) -> Result<u32> {
+        let root = self.project_root(project_id)?;
+        let key = format!("history:{project_id}");
+        let last = self.0.store.meta_get(&key)?;
+        let (from, at) = (last.clone(), root.clone());
+        let found = tokio::task::spawn_blocking(move || -> Result<_> {
+            let Some(head) = history::head(&at).filter(|h| Some(h) != from.as_ref()) else {
+                return Ok(None);
+            };
+            let rows = history::committed(&at, from.as_deref())
+                // The last commit may be gone (a rebase, a fresh clone): look at them all.
+                .or_else(|_| history::committed(&at, None))?;
+            Ok(Some((head, rows)))
+        })
+        .await??;
+        let Some((head, mut rows)) = found else {
+            return Ok(0);
+        };
+        // veeria saw how this exact code landed, so its own record wins: committing a
+        // change nobody opened is not reading it.
+        let known = self.0.store.knowledge(project_id)?;
+        let have: HashSet<(&str, &str, &str)> = known
+            .iter()
+            .map(|k| (k.file.as_str(), k.symbol.as_str(), k.hash.as_str()))
+            .collect();
+        rows.retain(|k| !have.contains(&(&k.file, &k.symbol, &k.hash)));
+        self.0.store.save_knowledge(project_id, &rows)?;
+        self.0.store.meta_set(&key, &head)?;
+        Ok(rows.len() as u32)
+    }
+
+    /// The few functions to read first in a project the person does not know yet.
+    pub fn learn_start(&self, project_id: &str) -> Result<Vec<CatchUpItem>> {
+        let known = self.0.store.knowledge(project_id)?;
+        let met: HashSet<(&str, &str)> = known
+            .iter()
+            .map(|k| (k.file.as_str(), k.symbol.as_str()))
+            .collect();
+        let g = self.gate(project_id)?;
+        let mut g = g.lk();
+        g.index.refresh();
+        Ok(knowledge::start_here(&g.index, |file, symbol| {
+            met.contains(&(file, symbol))
+        }))
+    }
+
+    /// The commit that changed a function since `than`, when veeria did not change it.
+    async fn commit_behind(&self, root: PathBuf, file: &str, s: (u32, u32), than: u64) -> String {
+        let file = file.to_string();
+        tokio::task::spawn_blocking(move || history::changed_by(&root, &file, s.0, s.1, than))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
     /// The brief for one function. Written once per version of the function by a light
     /// free model, from its code, its callers and the change that last touched it.
     pub async fn learn_brief(
@@ -162,6 +270,7 @@ impl Engine {
     ) -> Result<LearnBrief> {
         let node = node_id(file, symbol);
         let g = self.gate(project_id)?;
+        let since = self.learn_since(project_id, file, symbol).await?;
         let (hash, callers, prompt) = {
             let mut g = g.lk();
             g.index.refresh();
@@ -172,7 +281,10 @@ impl Engine {
                 return Ok(b);
             }
             let rows = self.learning_now(project_id, &g)?;
-            let change = last_change(&rows, file, symbol, &hash);
+            let change = Past {
+                since,
+                last: last_change(&rows, file, symbol, &hash),
+            };
             let callers: Vec<Id> = g
                 .index
                 .callers_of(file, s)
@@ -190,6 +302,14 @@ impl Engine {
             .save_brief(project_id, &node, &hash, &b, now_ms())?;
         Ok(b)
     }
+}
+
+/// What a brief can say a function changed from.
+struct Past {
+    /// The last version the person knew, if there is one.
+    since: Option<KnownCode>,
+    /// The last step that changed it: the text before, and why.
+    last: Option<(Option<String>, String)>,
 }
 
 /// The function's text before the step that produced this version of it, and why that
@@ -242,12 +362,7 @@ fn cut(text: &str, lines: usize) -> String {
     out.join("\n")
 }
 
-fn brief_prompt(
-    index: &ProjectIndex,
-    file: &str,
-    s: &Symbol,
-    change: Option<(Option<String>, String)>,
-) -> String {
+fn brief_prompt(index: &ProjectIndex, file: &str, s: &Symbol, past: Past) -> String {
     let mut body = format!(
         "FUNCTION {} in {file}, lines {}-{}\n```\n{}\n```\n",
         s.qualified,
@@ -255,13 +370,31 @@ fn brief_prompt(
         s.end_line,
         cut(&s.text, CODE_LINES)
     );
-    match &change {
-        Some((Some(before), why)) => body.push_str(&format!(
-            "\nBEFORE THE LAST CHANGE\n```\n{}\n```\nWHY IT CHANGED: {why}\n",
-            cut(before, CODE_LINES)
-        )),
-        Some((None, why)) => body.push_str(&format!("\nIT IS NEW. WHY: {why}\n")),
-        None => {}
+    let (stepped, why) = match past.last {
+        Some((before, why)) => (before, Some(why)),
+        // Not veeria's change: the commit says what it was for.
+        None => (
+            None,
+            past.since
+                .as_ref()
+                .map(|s| s.commit.clone())
+                .filter(|c| !c.is_empty()),
+        ),
+    };
+    let before = match (past.since, stepped) {
+        (Some(s), _) => Some(("AS THE DEVELOPER LAST KNEW IT", s.known)),
+        (None, Some(t)) => Some(("BEFORE THE LAST CHANGE", t)),
+        (None, None) => None,
+    };
+    match (&before, &why) {
+        (Some((title, text)), _) => {
+            body.push_str(&format!("\n{title}\n```\n{}\n```\n", cut(text, CODE_LINES)));
+            if let Some(why) = &why {
+                body.push_str(&format!("WHY IT LAST CHANGED: {why}\n"));
+            }
+        }
+        (None, Some(why)) => body.push_str(&format!("\nIT IS NEW. WHY: {why}\n")),
+        (None, None) => {}
     }
     for (f, c, _) in index.callers_of(file, s).into_iter().take(3) {
         let at = c
@@ -300,7 +433,7 @@ fn brief_prompt(
         "You are veeria. A professional developer owns this code but has not read this function as it is now. Catch them up in the fewest words that let them work on it safely. Everything you need is below; do not read files. Only say what the code shows. If you are not sure of something, leave it out.\n\n{body}\n\
 Reply with JSON only:\n\
 {{\"what\": \"what it does for its callers, one sentence, at most 25 words\",\n\
- \"change\": \"what the last change made different in behaviour, one sentence, at most 25 words; empty if there is no earlier version above\",\n\
+ \"change\": \"what is different in behaviour from the earlier version above, one sentence, at most 25 words; empty if there is no earlier version above\",\n\
  \"watch\": \"the one thing most likely to bite someone editing or calling it: an edge case, a side effect, an order that matters. One sentence, at most 25 words; empty if nothing stands out\",\n\
  \"question\": \"one question about what happens in a concrete case, answerable from the code above\",\n\
  \"choices\": [\"three short, plausible answers\", \"...\", \"...\"],\n\

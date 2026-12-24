@@ -1,17 +1,25 @@
+import { useEffect } from 'react';
 import type { CatchUpItem } from '@veeria/contracts';
 import { askAbout } from '../agent/brief';
 import { useStore } from '../state/store';
 import { usePrefs } from '../state/prefs';
 import { Icon } from '../shell/Icon';
 import {
-  forFiles, forPlan, functions, keyOf, nextItem, pickAnswer, REASON, retryBrief, startCatchUp, stopCatchUp, useCatchUp, useCatchUpList,
+  forFiles, forPlan, functions, keyOf, loadStart, nextItem, pickAnswer, REASON, retryBrief, startCatchUp, stopCatchUp, useCatchUp, useCatchUpList,
 } from './catchup';
+import { useLearn } from './data';
+import { openSince } from './SinceView';
+import { openStory } from './StoryCard';
 
 /** The top of Learn: one line when there is something to catch up on, then one function at a time. */
 export function CatchUpCard() {
   const items = useCatchUp((s) => s.items);
   const at = useCatchUp((s) => s.at);
   const list = useCatchUpList();
+  const start = useCatchUp((s) => s.start);
+  const own = useLearn((s) => s.own);
+  const idle = !items && !list.length;
+  useEffect(() => { if (idle) void loadStart(own); }, [idle, own]);
   const item = items?.[at];
   if (item) return <Current key={keyOf(item)} item={item} at={at} total={items!.length} />;
   return (
@@ -21,6 +29,12 @@ export function CatchUpCard() {
           <p className="vx-catch-lead">{functions(list.length)} you haven't read as {list.length === 1 ? 'it is' : 'they are'} now.</p>
           <p className="muted vx-catch-next">First: <span className="mono">{list[0].symbol}</span></p>
           <button className="btn primary sm" onClick={() => startCatchUp(list)}>Catch me up</button>
+        </>
+      ) : start.length ? (
+        <>
+          <p className="vx-catch-lead">New to this code? Start with {functions(start.length)} much of it runs through.</p>
+          <p className="muted vx-catch-next">First: <span className="mono">{start[0].symbol}</span></p>
+          <button className="btn sm" onClick={() => startCatchUp(start, 'where to start')}>Show me</button>
         </>
       ) : (
         <p className="muted vx-catch-next">You're caught up. When code lands that you haven't read, it shows up here.</p>
@@ -49,7 +63,9 @@ function Current({ item, at, total }: { item: CatchUpItem; at: number; total: nu
         <span className="mono muted vx-catch-n">{at + 1}/{total}</span>
         <button className="btn ghost icon xs" aria-label="Stop catching up" title="Stop" onClick={stopCatchUp}><Icon name="x" size={12} /></button>
       </div>
-      <p className="muted vx-catch-facts">{facts}{scope ? ` · ${scope}` : ''}</p>
+      <p className="muted vx-catch-facts">{facts}{scope ? ` · ${scope}` : ''}
+        {(item.reason === 'changed' || item.reason === 'outside') && <> <span style={{ whiteSpace: 'nowrap' }}>· <button className="vx-link" onClick={() => openSince(item.id)}>See what changed</button></span></>}
+      </p>
 
       {asking && check ? (
         <div className="vx-catch-ask">
@@ -92,6 +108,7 @@ function Current({ item, at, total }: { item: CatchUpItem; at: number; total: nu
           </>
         )}
         <span style={{ flex: 1 }} />
+        <button className="btn ghost icon xs" title="Why this code is here" aria-label={`Why ${item.symbol} is here`} onClick={() => void openStory(item.file, item.lines.start)}><Icon name="history" size={13} /></button>
         <button className="btn ghost icon xs" title={`Ask veeria about ${item.symbol}`} aria-label={`Ask veeria about ${item.symbol}`} onClick={() => { useStore.setState({ agentOpen: true }); askAbout(item.symbol, item.file); }}><Icon name="ask" size={13} /></button>
       </div>
     </section>
@@ -118,13 +135,26 @@ export function TaskCatchUp() {
   );
 }
 
-/** One line above the commit button: what a reviewer could ask you about that you haven't read. */
-export function CommitCatchUp({ files }: { files: string[] }) {
+/** One line under pull: code you knew that others (or the agent) have changed since. `besides`
+ *  are the files about to be committed, which have their own line. */
+export function PullCatchUp({ besides }: { besides: string[] }) {
+  const on = usePrefs((p) => p.catchUpHints);
+  const mine = useCatchUpList().filter((i) => (i.reason === 'outside' || i.reason === 'changed') && !besides.includes(i.file));
+  if (!on || !mine.length) return null;
+  return (
+    <button type="button" className="btn ghost sm vx-scm-suggest" title="What changed in each one, and a short brief" onClick={() => startCatchUp(mine, 'code you knew')}>
+      <Icon name="learn" size={12} /> {functions(mine.length)} you knew {mine.length === 1 ? 'has' : 'have'} changed
+    </button>
+  );
+}
+
+/** One line above a commit or pull request button: what a reviewer could ask you about that you haven't read. */
+export function FilesCatchUp({ files, scope, note }: { files: string[]; scope: string; note: string }) {
   const on = usePrefs((p) => p.catchUpHints);
   const mine = forFiles(useCatchUpList(), files);
   if (!on || !mine.length) return null;
   return (
-    <button className="btn ghost sm vx-scm-suggest" title="A short brief on each one. You can commit without it." onClick={() => startCatchUp(mine, 'this commit')}>
+    <button type="button" className="btn ghost sm vx-scm-suggest" title={`A short brief on each one. ${note}`} onClick={() => startCatchUp(mine, scope)}>
       <Icon name="learn" size={12} /> {functions(mine.length)} in here you haven't read
     </button>
   );

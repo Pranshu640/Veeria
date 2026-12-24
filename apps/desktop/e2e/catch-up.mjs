@@ -14,7 +14,17 @@ const visible = (loc, timeout = 8000) => loc.waitFor({ timeout }).then(() => tru
 await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/');
 await page.waitForFunction(() => window.__store?.getState().project, null, { timeout: 15000 });
 await store(() => window.__store.getState().setPanel('learn'));
-check('nothing to catch up on at first', await visible(page.getByText("You're caught up.", { exact: false })));
+const card = page.locator('.vx-catch');
+// A project you don't know yet: a few functions to start with, then the quiet line.
+check('new code offers a place to start', await visible(card.getByText('New to this code?', { exact: false })));
+await shot('0-start');
+await card.getByRole('button', { name: 'Show me' }).click();
+check('it says why this one', await visible(card.getByText('Much of this project runs through it', { exact: false })));
+check('with a brief', await visible(card.getByText('Stores a new session', { exact: false })));
+await card.getByRole('button', { name: 'Got it' }).click();
+await visible(card.getByText('Inserts a user', { exact: false }));
+await card.getByRole('button', { name: 'Skip' }).click();
+check('then there is nothing to catch up on', await visible(card.getByText("You're caught up.", { exact: false })));
 
 await page.getByText('Add login with email and password').click();
 await page.getByText('Answer and plan').click({ timeout: 15000 });
@@ -23,7 +33,6 @@ await page.getByText('Approve plan').click({ timeout: 15000 });
 await page.waitForFunction(() => window.__store.getState().hunks.h1b, null, { timeout: 15000 });
 await store(() => { const s = window.__store.getState(); s.decide('h1b', 'accepted'); s.acceptRoutine('s1'); });
 await store(() => window.__store.getState().setPanel('learn'));
-const card = page.locator('.vx-catch');
 check('an unopened change is listed', await visible(card.getByText('1 function you haven\'t read', { exact: false })));
 check('and named', await card.getByText('normalizeEmail').isVisible());
 await shot('1-idle');
@@ -60,6 +69,47 @@ await commit.click();
 check('and opens it', await visible(card.getByText('this commit', { exact: false })));
 await card.getByRole('button', { name: 'Skip' }).click();
 check('skipping clears it', await visible(card.getByText("You're caught up.", { exact: false })));
+
+// A function you knew that changed under you: the two versions side by side.
+await store(() => {
+  const s = window.__store.getState();
+  const file = 'src/controllers/authController.ts';
+  const h = { ...s.hunks.h1a, id: 'x1', stepId: 's3', symbol: 'postRegister', auto: true, decision: 'accepted', reason: 'Sign-up sets the same cookie.' };
+  s.setDisk(file, s.saved[file].replace("res.cookie('sid', session.id", "res.cookie('session', session.id"));
+  window.__store.setState({ hunks: { ...s.hunks, x1: h } });
+  s.setPanel('learn');
+});
+await card.getByRole('button', { name: 'Catch me up' }).click();
+check('it says you knew it', await visible(card.getByText('Changed since you knew it', { exact: false })));
+await card.getByRole('button', { name: 'See what changed' }).click();
+check('the two versions open', await visible(page.locator('.vx-diff-host .modified-in-monaco-diff-editor').getByText('session', { exact: false }).first()));
+check('the tab is named after the function', await page.getByRole('tab', { name: 'postRegister (what changed)' }).count() === 1 || await page.getByText('postRegister (what changed)').count() > 0);
+await page.waitForTimeout(400);
+await shot('6-since');
+
+// Source control says it too, once the change is committed.
+await card.getByRole('button', { name: 'Stop catching up' }).click();
+await store(() => window.__store.getState().setPanel('changes'));
+await page.locator('.vx-scm-commit textarea').fill('Rename the cookie');
+await page.getByRole('button', { name: 'Commit all' }).click();
+const knew = page.getByRole('button', { name: '1 function you knew has changed' });
+check('source control lists code you knew that changed', await visible(knew));
+await shot('7-pull');
+await knew.click();
+check('and opens it in Learn', await visible(card.getByText('code you knew', { exact: false })));
+
+// And so does the pull request form, which keeps what was written.
+await store(() => window.__store.getState().setPanel('changes'));
+await page.locator('.vx-pr-open').click();
+const form = page.locator('.vx-pr-form');
+await form.getByLabel('Title').fill('Rename it');
+const ask = form.getByRole('button', { name: "1 function in here you haven't read" });
+check('the pull request form says what is unread', await visible(ask));
+await shot('8-pr');
+await ask.click();
+check('and opens it, without sending the form', await visible(card.getByText('this pull request', { exact: false })) && await page.locator('.vx-pr-link').count() === 0);
+await store(() => window.__store.getState().setPanel('changes'));
+check('the form is still there', await form.getByLabel('Title').inputValue() === 'Rename it');
 check('no page errors', errs.length === 0);
 if (errs.length) console.log(errs);
 await browser.close();

@@ -56,6 +56,10 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-module-graph`
 - `allow-learn-brief`
 - `allow-learn-mark`
+- `allow-learn-since`
+- `allow-learn-story`
+- `allow-learn-history`
+- `allow-learn-start`
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`
@@ -931,6 +935,32 @@ Denies the learn_brief command without any pre-configured scope.
 <tr>
 <td>
 
+`veeria:allow-learn-history`
+
+</td>
+<td>
+
+Enables the learn_history command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-history`
+
+</td>
+<td>
+
+Denies the learn_history command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `veeria:allow-learn-mark`
 
 </td>
@@ -950,6 +980,84 @@ Enables the learn_mark command without any pre-configured scope.
 <td>
 
 Denies the learn_mark command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-since`
+
+</td>
+<td>
+
+Enables the learn_since command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-since`
+
+</td>
+<td>
+
+Denies the learn_since command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-start`
+
+</td>
+<td>
+
+Enables the learn_start command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-start`
+
+</td>
+<td>
+
+Denies the learn_start command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-story`
+
+</td>
+<td>
+
+Enables the learn_story command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-story`
+
+</td>
+<td>
+
+Denies the learn_story command without any pre-configured scope.
 
 </td>
 </tr>

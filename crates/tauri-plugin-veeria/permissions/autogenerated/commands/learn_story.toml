@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-learn-story"
+description = "Enables the learn_story command without any pre-configured scope."
+commands.allow = ["learn_story"]
+
+[[permission]]
+identifier = "deny-learn-story"
+description = "Denies the learn_story command without any pre-configured scope."
+commands.deny = ["learn_story"]

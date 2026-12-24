@@ -100,9 +100,10 @@ at: number, };
 /**
  * Why a function is worth catching up on: it landed without you opening it, the agent
  * changed code you knew, it changed outside veeria since you last read it, or you
- * missed a question about it.
+ * missed a question about it. Central is not a change: much of the project runs
+ * through it and you have not met it yet.
  */
-export type CatchUpReason = "unread" | "changed" | "outside" | "missed";
+export type CatchUpReason = "unread" | "changed" | "outside" | "missed" | "central";
 
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
@@ -273,6 +274,15 @@ required: Array<string>,
  * Filled in by a `coach.cases` event once veeria has written them.
  */
 cases: Array<string>, };
+
+/**
+ * Why a function is the way it is: the changes behind it, newest first.
+ */
+export type CodeStory = { file: string, symbol: string, lines: LineRange, changes: Array<StoryChange>, 
+/**
+ * Older changes were left out.
+ */
+more: boolean, };
 
 /**
  * Python files only for now. Send the whole text on open and on each change.
@@ -483,6 +493,24 @@ export type HunkRejectWithDependents = { hunkId: string, reason: string | null, 
 export type HunkViewed = { hunkId: string, };
 
 /**
+ * A function as it is now, next to the last version the person knew.
+ */
+export type KnownCode = { known: string, now: string, 
+/**
+ * Line of the file `now` starts on.
+ */
+start: number, 
+/**
+ * When they last knew it, ms since the epoch.
+ */
+at: number, 
+/**
+ * The newest commit that changed it since, "subject, by author"; empty when there
+ * is none, like for a change that is not committed yet.
+ */
+commit: string, };
+
+/**
  * The short version of a function, written from its code, its callers and the change
  * that touched it. Kept until the function changes.
  */
@@ -510,6 +538,12 @@ callers: Array<string>, check?: QuickCheck, };
 export type LearnBriefGet = { projectId: string, file: string, symbol: string, };
 
 /**
+ * Counts functions you changed in your own commits as known. Answers with how many
+ * records are new; cheap when nothing was committed since.
+ */
+export type LearnHistoryScan = { projectId: string, };
+
+/**
  * What you did with a function: read its brief, said you know it, put it off until it
  * changes again, or answered its question right or wrong.
  */
@@ -519,6 +553,22 @@ export type LearnMark = "read" | "known" | "later" | "right" | "missed";
  * Records what you did with a function in its current form.
  */
 export type LearnMarkSet = { projectId: string, file: string, symbol: string, mark: LearnMark, };
+
+/**
+ * A function next to the last version of it you knew.
+ */
+export type LearnSinceGet = { projectId: string, file: string, symbol: string, };
+
+/**
+ * The few functions to read first in code that is new to you.
+ */
+export type LearnStart = { projectId: string, };
+
+/**
+ * Why the function at a line (1-based) is the way it is. Reads veeria's own
+ * record and git, no model.
+ */
+export type LearnStoryGet = { projectId: string, file: string, line: number, };
 
 /**
  * 1-based, inclusive line range in the file as it was before the step.
@@ -995,6 +1045,40 @@ export type StepProposal = { step: Step, hunks: Array<Hunk>, before: string, gra
 export type StepSetMode = { stepId: string, mode: ThreadMode, };
 
 export type StepStatus = "planned" | "proposed" | "reviewing" | "applied" | "skipped";
+
+/**
+ * One change to a function: a step veeria did, a commit, or a step and the commit
+ * it went into.
+ */
+export type StoryChange = { 
+/**
+ * ms since the epoch.
+ */
+at: number, 
+/**
+ * What was done: the step's intent, or the commit's subject.
+ */
+title: string, 
+/**
+ * Why, in the words recorded at the time; empty when nobody wrote it down.
+ */
+why: string, 
+/**
+ * The commit's author; empty for a change that is not committed.
+ */
+who: string, 
+/**
+ * Short hash; empty for a change that is not committed.
+ */
+commit: string, 
+/**
+ * The goal of the task it was part of, for changes made in veeria.
+ */
+task?: string, 
+/**
+ * The conversation it came from, while that still exists.
+ */
+threadId?: string, };
 
 export type SymbolOwnership = { 
 /**

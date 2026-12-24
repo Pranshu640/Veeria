@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CoachHint } from '@veeria/contracts';
+import { openStory } from '../learn/StoryCard';
 import { monaco, modelFor } from './monaco';
 import { useStore, stepHunks, reviewUnits } from '../state/store';
 import { usePrefs } from '../state/prefs';
@@ -52,6 +53,10 @@ export function CodeEditor({ path }: { path: string }) {
       theme: useStore.getState().theme === 'dark' ? 'veeria-dark' : 'veeria-light',
     });
     setEditor(ed);
+    ed.addAction({
+      id: 'veeria.why', label: 'Why is this code here?', contextMenuGroupId: 'navigation', contextMenuOrder: 9,
+      run: (e) => { const m = e.getModel(), at = e.getPosition(); if (m && at) void openStory(m.uri.path.slice(1), at.lineNumber); },
+    });
     // Cards between the code are as wide as the visible text area, never wider.
     const fit = () => {
       const l = ed.getLayoutInfo();

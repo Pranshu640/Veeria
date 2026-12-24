@@ -7,6 +7,7 @@ import '../styles/pull-request.css';
 import { openExternal } from '../core/external';
 import { Icon } from '../shell/Icon';
 import { showChord } from '../commands/registry';
+import { FilesCatchUp } from '../learn/CatchUpCard';
 import { git, useGit, type GitStatus } from './git';
 import { branchName, draftPr, prFormUrl, prNoun, type OpenPr, type PrInfo, type PrLookup } from './prDraft';
 
@@ -159,6 +160,7 @@ export function PullRequest({ status }: { status: GitStatus }) {
             : 'This pushes the branch, then opens GitHub in your browser with the form filled in. Run gh auth login in the terminal to do it all from here.'}
         </p>
       )}
+      <FilesCatchUp files={info.files} scope={`this ${noun}`} note="What you have written here stays." />
       <div className="vx-pr-actions">
         <button type="submit" className="btn primary sm" disabled={!ready}>{busy ?? (direct ? `Open ${noun}` : 'Continue in browser')} {!busy && <kbd>{showChord('mod+enter')}</kbd>}</button>
         <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => setForm(null)}>Cancel</button>
