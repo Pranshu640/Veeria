@@ -38,7 +38,7 @@ what was accepted, rejected (with reasons) or rewritten.
 ## Rules the engine enforces
 
 - Every plan step names exactly one file inside the project.
-- Steps run in order; a proposal for another step or another file is refused with an explanation the agent can act on.
+- Steps are reviewed in order; a proposal for another step or another file is refused with an explanation the agent can act on. The exception is a draft of the next step, see "Working ahead".
 - Changes become hunks grouped by function (a new file is split into one card per function).
 - Tiers: **mechanical** only when a tool proves it (whitespace/formatting, import order; Python indentation counts as code) and is applied automatically; **routine** and **risky** are the agent's call per `assets/risk-guidelines.md` (v1), plus raise-only checks: no annotation, risky path from settings, "review everything", removing a function other files call, and patterns for the guideline rules. Nothing lowers a tier. Raises are logged to the `tier_corrections` table in veeria.db to tune the guidelines.
 - Risky hunks cannot be confirmed as a group. `step_apply` refuses while anything is pending, and refuses (marks stale) if the file changed on disk meanwhile.
@@ -53,6 +53,25 @@ asks the file's language server (ty, or TypeScript 7) for errors in the text
 before and after the step. Only errors the step added fail it, matched by code
 and message. With no server, or no answer within 30 s, the check is skipped
 and the skip is noted in the Output panel.
+
+## Working ahead
+
+While the person reviews a step, the agent drafts the next ones (`ahead.rs`), so the next
+file is ready when they finish. `veeria_propose` then returns at once with the step to
+draft instead of blocking. The agent gets up to two steps ahead, then its call waits.
+
+- Drafts stay in the engine and the step shows as `proposed` ("drafted"). A draft becomes a
+  proposal, with the same checks before review, once the steps before it are applied, so
+  review stays one step at a time and in order.
+- A draft assumes the steps before it went through as proposed. When one is rejected,
+  edited, fails a check or no longer fits its file, later drafts are dropped and the agent
+  is told why before it proposes them again.
+- Only steps veeria writes, for a file no open step touches, can be drafted.
+- A new message, cancel, rewind or a new plan drops the drafts. They are not kept across
+  restarts.
+- If the agent's turn ends early, the outcome of the review starts its next one.
+
+`workAhead` in the project settings turns this off.
 
 ## Call graph
 
