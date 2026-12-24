@@ -143,9 +143,6 @@ struct CmdRt {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-/// What the agent does once a plan is through.
-const ALL_APPLIED: &str = "All steps are applied. Now call veeria_questions with one to three comprehension questions, then write a short wrap-up through the call path.";
-
 /// How long the after-step type check waits for the language server (a cold
 /// TypeScript project can take a while to load).
 const TYPES_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -194,6 +191,9 @@ struct State {
     /// Threads whose agent drafts later steps while the person reviews one.
     ahead: HashMap<Id, ahead::Ahead>,
 }
+
+#[path = "engine_learn.rs"]
+mod learn_calls;
 
 /// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
 /// forces the file (CI and dev boxes without a keychain).
@@ -814,7 +814,12 @@ impl Engine {
         let mut gg = g.lk();
         let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
-        Ok(crate::learn::ownership(project_id, &rows, &gg.index))
+        Ok(crate::learn::ownership(
+            project_id,
+            &rows,
+            &gg.index,
+            now_ms(),
+        ))
     }
 
     /// File-level code map from the call graph, with your ownership score per file.
@@ -823,7 +828,7 @@ impl Engine {
         let mut gg = g.lk();
         let rows = self.learning_now(project_id, &gg)?;
         gg.index.refresh();
-        let own = crate::learn::ownership(project_id, &rows, &gg.index);
+        let own = crate::learn::ownership(project_id, &rows, &gg.index, now_ms());
         Ok(crate::learn::module_graph(&gg.index, &own, folder))
     }
 
@@ -2829,8 +2834,9 @@ impl Engine {
         if let Some(call) = self.take_wait(&Wait::Plan(plan_id.into())) {
             let first = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
             self.0.bridge.resolve(&call, format!(
-                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}",
+                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}{}",
                 describe_steps(&plan),
+                self.learn_before(&plan),
                 first.map(|s| format!("Now read {} and call veeria_propose for stepId {}.", s.file, s.id)).unwrap_or_default()
             ));
         }
@@ -2853,10 +2859,15 @@ impl Engine {
         reason: Option<String>,
     ) -> Result<Hunk> {
         let (_, g) = self.gate_for_hunk(hunk_id)?;
-        let h = g
-            .lk()
-            .decide(hunk_id, decision, user_text, reason)
-            .map_err(gate_err)?;
+        let h = {
+            let mut g = g.lk();
+            // Deciding one change on its own means it was looked at.
+            if decision != HunkDecision::Pending {
+                g.mark_viewed(hunk_id, now_ms()).map_err(gate_err)?;
+            }
+            g.decide(hunk_id, decision, user_text, reason)
+                .map_err(gate_err)?
+        };
         self.emit(ServerEvent::HunkUpdated { hunk: h.clone() });
         Ok(h)
     }
@@ -3068,6 +3079,14 @@ impl Engine {
         Ok(())
     }
 
+    /// What the agent does once a plan's steps are all through.
+    fn wrap_up(&self, plan: &Plan) -> String {
+        format!(
+            "All steps are applied. {} Then write a short wrap-up through the call path.",
+            self.learn_after(plan)
+        )
+    }
+
     /// Tells the agent something with the next message.
     fn add_note(&self, thread_id: &str, text: &str) {
         if let Some(t) = self.0.st.lk().threads.get_mut(thread_id) {
@@ -3173,6 +3192,7 @@ impl Engine {
             after: text.into(),
         });
         self.log_keep_rate(_pid, g, &step.plan_id, step_id);
+        self.learn_step(_pid, g, step_id, text, coach_note.is_some());
         let mut results = vec![];
         let syntax = checks::syntax(step_id, &step.file, text);
         let syntax_ok = syntax.as_ref().is_none_or(|r| r.passed);
@@ -3331,7 +3351,7 @@ impl Engine {
                     "\n\nNext: read {} and call veeria_propose for step {} (stepId {}).",
                     s.file, s.order, s.id
                 ),
-                None => format!("\n\n{ALL_APPLIED}"),
+                None => format!("\n\n{}", self.wrap_up(&plan)),
             });
         }
         if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
@@ -3935,6 +3955,7 @@ impl Engine {
                 })
                 .collect(),
         };
+        self.learn_answers(&pid, &set, &graded);
         let cleared = {
             let mut st = self.0.st.lk();
             let q = st
@@ -4420,7 +4441,10 @@ impl Engine {
                 step.order
             );
         }
+        let before = gg.read_file(&rel);
         gg.write_file(&rel, text).map_err(gate_err)?;
+        drop(gg);
+        self.learn_edit(project_id, &rel, &before, text);
         Ok(())
     }
 

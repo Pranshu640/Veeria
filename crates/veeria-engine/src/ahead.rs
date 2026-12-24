@@ -39,7 +39,8 @@ struct Draft {
 enum Todo {
     Draft(Step),
     Propose(Step),
-    WrapUp,
+    /// The plan is through: the closing task.
+    WrapUp(String),
 }
 
 impl Todo {
@@ -53,7 +54,7 @@ impl Todo {
                 "Next: read {} and call veeria_propose for step {} (stepId {}).",
                 s.file, s.order, s.id
             ),
-            Todo::WrapUp => ALL_APPLIED.into(),
+            Todo::WrapUp(text) => text.clone(),
         }
     }
 }
@@ -62,14 +63,17 @@ impl Engine {
     fn ahead_todo(&self, thread_id: &str) -> Option<(Plan, Option<Todo>)> {
         let pid = self.thread_project(thread_id).ok()?;
         let g = self.gate(&pid).ok()?;
-        let g = g.lk();
-        let plan = g.thread_plan(thread_id)?.clone();
-        let todo = match g.current_step(&plan.id) {
-            None => Some(Todo::WrapUp),
-            Some(s) if s.status == StepStatus::Planned || g.is_stale(&s.id) => {
-                Some(Todo::Propose(s.clone()))
-            }
-            Some(_) => g.next_to_draft(&plan.id).cloned().map(Todo::Draft),
+        let gg = g.lk();
+        let plan = gg.thread_plan(thread_id)?.clone();
+        let Some(current) = gg.current_step(&plan.id).cloned() else {
+            drop(gg);
+            let text = self.wrap_up(&plan);
+            return Some((plan, Some(Todo::WrapUp(text))));
+        };
+        let todo = if current.status == StepStatus::Planned || gg.is_stale(&current.id) {
+            Some(Todo::Propose(current))
+        } else {
+            gg.next_to_draft(&plan.id).cloned().map(Todo::Draft)
         };
         Some((plan, todo))
     }
@@ -293,7 +297,7 @@ impl Engine {
             }
         }
         let Some(todo) = todo else { return };
-        let wrap = matches!(todo, Todo::WrapUp);
+        let wrap = matches!(todo, Todo::WrapUp(_));
         if let Some(call) = self.take_wait(&Wait::Ahead(thread_id.into())) {
             let intro = match current {
                 Some(s) if s.status == StepStatus::Reviewing && matches!(todo, Todo::Draft(_)) => {

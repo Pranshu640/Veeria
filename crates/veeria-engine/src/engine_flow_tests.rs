@@ -620,3 +620,181 @@ async fn news_after_the_agents_turn_ended_starts_the_next_one() {
     }
     panic!("the agent never heard that step 1 was applied");
 }
+
+#[tokio::test]
+async fn changes_you_never_opened_are_offered_for_catching_up() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = e.thread_project(&t.id).unwrap();
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let s1 = plan.steps[0].clone();
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &tasks_after(&original),
+        json!([{"symbol": "createTask", "tier": "risky"}, {"symbol": "listTasks", "tier": "routine"}, {"symbol": "clampLimit", "tier": "routine", "reason": "keeps lists small"}]),
+    )
+    .await;
+    // One change is opened; the rest land with "accept all", which opens nothing.
+    e.hunk_viewed(&hunk(&hunks, "listTasks").id).unwrap();
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+
+    let own = e.ownership_get(&pid).unwrap();
+    let names: Vec<&str> = own.catch_up.iter().map(|i| i.symbol.as_str()).collect();
+    assert_eq!(names, ["clampLimit"], "{:#?}", own.catch_up);
+    assert_eq!(own.catch_up[0].why, "keeps lists small");
+    assert_eq!(own.catch_up[0].plan_id.as_ref(), Some(&plan.id));
+
+    e.learn_mark(&pid, "src/tasks.js", "clampLimit", LearnMark::Read)
+        .unwrap();
+    assert!(e.ownership_get(&pid).unwrap().catch_up.is_empty());
+    assert!(e
+        .learn_mark(&pid, "src/tasks.js", "gone", LearnMark::Read)
+        .is_err());
+
+    // Their own edit to it is not something to catch up on.
+    let now = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    e.fs_write(
+        &pid,
+        "src/tasks.js",
+        &now.replace("Math.min(100", "Math.min(50"),
+    )
+    .unwrap();
+    let own = e.ownership_get(&pid).unwrap();
+    assert!(own.catch_up.is_empty(), "{:#?}", own.catch_up);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_brief_is_written_once_from_the_code_and_its_callers() {
+    use axum::{routing::post, Json, Router};
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = asked.clone();
+    let app = Router::new().route(
+        "/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            seen.lk().push(body["messages"].to_string());
+            async {
+                let brief = json!({"what": "Adds a task for a user.", "change": "", "watch": "An empty title throws.",
+                    "question": "What does a title of spaces do?", "choices": ["Throws", "Saves it"], "answer": 0, "because": "It is trimmed first."});
+                Json(json!({"choices": [{"message": {"role": "assistant", "content": brief.to_string()}, "finish_reason": "stop"}], "usage": {}}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // GMI's base URL is only overridden by this test.
+    std::env::set_var("VEERIA_API_BASE_GMI", format!("http://{addr}"));
+
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    std::fs::write(
+        root.join("src/seed.js"),
+        "import { createTask } from './tasks.js';\n\nexport function seed(user) {\n  createTask(user, 'Say hello');\n}\n",
+    )
+    .unwrap();
+    let pid = e.thread_project(&t.id).unwrap();
+    e.save_key("gmi", "k").unwrap();
+    let settings = ProjectSettings {
+        fast_model: "gmi/fake".into(),
+        ..e.gate(&pid).unwrap().lk().settings.clone()
+    };
+    e.update_settings(&pid, settings).unwrap();
+
+    let b = e
+        .learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!(b.what, "Adds a task for a user.");
+    assert_eq!(b.callers, ["src/seed.js::seed"]);
+    let c = b.check.as_ref().unwrap();
+    assert_eq!(c.choices[c.answer as usize], "Throws");
+    {
+        let asked = asked.lk();
+        assert!(asked[0].contains("A task needs a title"), "{}", asked[0]);
+        assert!(asked[0].contains("CALLED BY seed"), "{}", asked[0]);
+    }
+
+    // The same code: no second model call. Changed code: a new brief.
+    let again = e
+        .learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!((again, asked.lk().len()), (b, 1));
+    let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    e.fs_write(
+        &pid,
+        "src/tasks.js",
+        &text.replace("A task needs a title", "Give the task a title"),
+    )
+    .unwrap();
+    e.learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!(asked.lk().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_hears_what_the_person_has_not_read() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let (s1, s2) = (plan.steps[0].clone(), plan.steps[1].clone());
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &tasks_after(&original),
+        json!([{"symbol": "createTask", "tier": "risky"}, {"symbol": "listTasks", "tier": "routine"}, {"symbol": "clampLimit", "tier": "routine", "reason": "keeps lists small"}]),
+    )
+    .await;
+    e.hunk_viewed(&hunk(&hunks, "listTasks").id).unwrap();
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+
+    let plan = e
+        .gate_for_plan(&plan.id)
+        .unwrap()
+        .1
+        .lk()
+        .thread_plan(&t.id)
+        .unwrap()
+        .clone();
+    let ask = e.learn_after(&plan);
+    assert!(
+        ask.contains("- clampLimit in src/tasks.js, lines "),
+        "{ask}"
+    );
+    assert!(!ask.contains("listTasks"), "{ask}");
+    assert!(e.learn_before(&plan).contains("- clampLimit in"));
+
+    // A plan that stays out of that file says nothing about it.
+    let mut elsewhere = plan.clone();
+    elsewhere.steps = vec![s2];
+    assert_eq!(e.learn_before(&elsewhere), "");
+
+    // Once it is read, one question is enough.
+    let pid = e.thread_project(&t.id).unwrap();
+    e.learn_mark(&pid, "src/tasks.js", "clampLimit", LearnMark::Read)
+        .unwrap();
+    assert!(e.learn_after(&plan).contains("one comprehension question"));
+    assert_eq!(e.learn_before(&plan), "");
+}

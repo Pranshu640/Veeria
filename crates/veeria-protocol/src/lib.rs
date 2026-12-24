@@ -44,9 +44,17 @@ wire_enum! {
     pub enum StepStatus { Planned, Proposed, Reviewing, Applied, Skipped }
     pub enum PlanStatus { Draft, Approved, InProgress, Done, Abandoned }
     pub enum ThreadMode { Review, Coach }
-    /// How well you know a piece of code: you wrote it (Coach), reviewed it hunk by hunk,
-    /// let it apply on its own (mechanical), or never saw it in veeria.
-    pub enum OwnLevel { Wrote, Reviewed, Skimmed, Unseen }
+    /// How well you know a piece of code: you answered a question about it or said you know
+    /// it, wrote it, read it (a reviewed hunk, a walkthrough stop, a brief), let it land
+    /// without opening it, or never saw it in veeria.
+    pub enum OwnLevel { Understood, Wrote, Reviewed, Skimmed, Unseen }
+    /// Why a function is worth catching up on: it landed without you opening it, the agent
+    /// changed code you knew, it changed outside veeria since you last read it, or you
+    /// missed a question about it.
+    pub enum CatchUpReason { Unread, Changed, Outside, Missed }
+    /// What you did with a function: read its brief, said you know it, put it off until it
+    /// changes again, or answered its question right or wrong.
+    pub enum LearnMark { Read, Known, Later, Right, Missed }
     pub enum ThreadStatus { Idle, Working, AwaitingYou, Done }
     pub enum LumiMood { Awake, Look, Happy, Sleep }
     pub enum NodeStatus { Added, Review, Planned, Removed, Modified, Unchanged }
@@ -512,6 +520,63 @@ wire! {
         pub code_files: u32,
         /// Only files you touched in veeria; the rest are unseen.
         pub files: Vec<FileOwnership>,
+        /// Functions worth catching up on, the most important first.
+        #[serde(default)]
+        pub catch_up: Vec<CatchUpItem>,
+    }
+
+    /// One function you have not really read in its current form.
+    pub struct CatchUpItem {
+        /// Graph node id, `file::Qualified.name`.
+        pub id: Id,
+        pub file: String,
+        pub symbol: String,
+        pub lines: LineRange,
+        pub signature: String,
+        pub reason: CatchUpReason,
+        /// The change's review tier, when veeria's agent made it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub tier: Option<Tier>,
+        /// Functions that call this one.
+        pub callers: u32,
+        /// The agent's own reason for the change; empty when it was not veeria's change.
+        pub why: String,
+        /// The plan that last changed it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub plan_id: Option<Id>,
+        /// When it last changed under you, ms since the epoch.
+        pub at: u64,
+    }
+
+    /// One multiple-choice question about a function. The answer comes with it, so
+    /// checking it needs no second model call.
+    pub struct QuickCheck {
+        pub question: String,
+        pub choices: Vec<String>,
+        /// Index into `choices`.
+        pub answer: u32,
+        /// Why that is the answer.
+        pub because: String,
+    }
+
+    /// The short version of a function, written from its code, its callers and the change
+    /// that touched it. Kept until the function changes.
+    pub struct LearnBrief {
+        pub file: String,
+        pub symbol: String,
+        /// What it does for the code that calls it.
+        pub what: String,
+        /// What the last change did; empty when there is no change to describe.
+        pub change: String,
+        /// What to watch for when you touch it.
+        pub watch: String,
+        /// Who calls it, as graph node ids.
+        pub callers: Vec<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub check: Option<QuickCheck>,
     }
 
     /// One file in the code map.
@@ -1210,6 +1275,10 @@ pub mod calls {
         pub struct WalkthroughQuiz { pub walkthrough_id: Id, pub thread_id: Id }
         /// How well you know this project, from veeria.db.
         pub struct OwnershipGet { pub project_id: Id }
+        /// The brief for one function: what it does, what changed, what to watch for.
+        pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// Records what you did with a function in its current form.
+        pub struct LearnMarkSet { pub project_id: Id, pub file: String, pub symbol: String, pub mark: LearnMark }
         /// File-level code map from the call graph. `folder` limits it to one subtree.
         pub struct ModuleGraphGet { pub project_id: Id, pub folder: Option<String> }
         pub struct CheckpointsList { pub thread_id: Id }

@@ -23,6 +23,7 @@ const st = () => useStore.getState();
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'walk', title: 'Walk me through a part of the code', icon: 'play', args: 'topic' },
   { name: 'explain', title: 'Explain the function under the cursor', icon: 'ask', command: 'lumi.explain' },
+  { name: 'catchup', title: "Catch up on code you haven't read", icon: 'learn', command: 'learn.catchUp' },
   { name: 'new', title: 'Start a new thread', icon: 'plus', command: 'lumi.newThread' },
   { name: 'stop', title: 'Stop veeria', icon: 'close', command: 'lumi.stop' },
   { name: 'model', title: 'Change model', icon: 'models', command: 'lumi.model' },
