@@ -7625,15 +7625,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn project_opens_when_the_agent_cannot_start() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.txt"), "hello").unwrap();
         // Something that exists but is not OpenCode.
         let bin = d.path().join("opencode");
-        std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&bin, "#!/bin/sh\nexit 1\n");
         let e = Engine::start(EngineConfig {
             data_dir: d.path().join("data"),
             opencode_bin: Some(bin),
@@ -7657,21 +7655,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn project_opens_before_the_agent_has_started() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
         // Passes the version check, then takes a moment and dies instead of serving.
         let bin = d.path().join("opencode");
-        std::fs::write(
+        crate::proc::write_program(
             &bin,
             format!(
                 "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {}; exit 0; fi\nsleep 1\nexit 3\n",
                 opencode::PINNED_VERSION
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let e = Engine::start(EngineConfig {
             data_dir: d.path().join("data"),
             opencode_bin: Some(bin),
@@ -7709,7 +7704,6 @@ mod tests {
     /// Stands in for `opencode serve`: healthy at once, one free model, silent events.
     #[cfg(unix)]
     fn fake_opencode(d: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let bin = d.join("opencode");
         let script = r#"#!/usr/bin/env python3
 import http.server, json, os, sys
@@ -7733,8 +7727,7 @@ class H(http.server.BaseHTTPRequestHandler):
 port = int(sys.argv[sys.argv.index("--port") + 1])
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 "#;
-        std::fs::write(&bin, script.replace("@VERSION@", opencode::PINNED_VERSION)).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&bin, script.replace("@VERSION@", opencode::PINNED_VERSION));
         bin
     }
 
