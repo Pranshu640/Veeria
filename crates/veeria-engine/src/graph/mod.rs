@@ -261,6 +261,11 @@ impl ProjectIndex {
         out
     }
 
+    /// How many functions and methods in the project have this name.
+    pub fn defined(&self, short: &str) -> usize {
+        self.lookup().defs.get(short).map_or(0, Vec::len)
+    }
+
     /// Who calls `short`? Returns (caller file, caller symbol, certain).
     pub fn callers_of(&self, target_file: &str, target: &Symbol) -> Vec<(&str, &Symbol, bool)> {
         let Some(sites) = self.lookup().callers.get(&target.short) else {
