@@ -68,6 +68,42 @@ projectDefaults?: ProjectSettings, };
  */
 export type AttachPaste = { name: string, data: string, };
 
+/**
+ * One function you have not really read in its current form.
+ */
+export type CatchUpItem = { 
+/**
+ * Graph node id, `file::Qualified.name`.
+ */
+id: string, file: string, symbol: string, lines: LineRange, signature: string, reason: CatchUpReason, 
+/**
+ * The change's review tier, when veeria's agent made it.
+ */
+tier?: Tier, 
+/**
+ * Functions that call this one.
+ */
+callers: number, 
+/**
+ * The agent's own reason for the change; empty when it was not veeria's change.
+ */
+why: string, 
+/**
+ * The plan that last changed it.
+ */
+planId?: string, 
+/**
+ * When it last changed under you, ms since the epoch.
+ */
+at: number, };
+
+/**
+ * Why a function is worth catching up on: it landed without you opening it, the agent
+ * changed code you knew, it changed outside veeria since you last read it, or you
+ * missed a question about it.
+ */
+export type CatchUpReason = "unread" | "changed" | "outside" | "missed";
+
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
 /**
@@ -441,6 +477,44 @@ export type HunkRejectWithDependents = { hunkId: string, reason: string | null, 
 export type HunkViewed = { hunkId: string, };
 
 /**
+ * The short version of a function, written from its code, its callers and the change
+ * that touched it. Kept until the function changes.
+ */
+export type LearnBrief = { file: string, symbol: string, 
+/**
+ * What it does for the code that calls it.
+ */
+what: string, 
+/**
+ * What the last change did; empty when there is no change to describe.
+ */
+change: string, 
+/**
+ * What to watch for when you touch it.
+ */
+watch: string, 
+/**
+ * Who calls it, as graph node ids.
+ */
+callers: Array<string>, check?: QuickCheck, };
+
+/**
+ * The brief for one function: what it does, what changed, what to watch for.
+ */
+export type LearnBriefGet = { projectId: string, file: string, symbol: string, };
+
+/**
+ * What you did with a function: read its brief, said you know it, put it off until it
+ * changes again, or answered its question right or wrong.
+ */
+export type LearnMark = "read" | "known" | "later" | "right" | "missed";
+
+/**
+ * Records what you did with a function in its current form.
+ */
+export type LearnMarkSet = { projectId: string, file: string, symbol: string, mark: LearnMark, };
+
+/**
  * 1-based, inclusive line range in the file as it was before the step.
  */
 export type LineRange = { start: number, end: number, };
@@ -662,10 +736,11 @@ export type NodeKind = "function" | "method" | "component" | "route" | "class";
 export type NodeStatus = "added" | "review" | "planned" | "removed" | "modified" | "unchanged";
 
 /**
- * How well you know a piece of code: you wrote it (Coach), reviewed it hunk by hunk,
- * let it apply on its own (mechanical), or never saw it in veeria.
+ * How well you know a piece of code: you answered a question about it or said you know
+ * it, wrote it, read it (a reviewed hunk, a walkthrough stop, a brief), let it land
+ * without opening it, or never saw it in veeria.
  */
-export type OwnLevel = "wrote" | "reviewed" | "skimmed" | "unseen";
+export type OwnLevel = "understood" | "wrote" | "reviewed" | "skimmed" | "unseen";
 
 /**
  * How well you know this project, from veeria.db.
@@ -705,7 +780,11 @@ score: number, codeFiles: number,
 /**
  * Only files you touched in veeria; the rest are unseen.
  */
-files: Array<FileOwnership>, };
+files: Array<FileOwnership>, 
+/**
+ * Functions worth catching up on, the most important first.
+ */
+catchUp: Array<CatchUpItem>, };
 
 export type ProjectSettings = { 
 /**
@@ -778,6 +857,20 @@ walkthroughId?: string,
 required: boolean, questions: Array<ComprehensionQuestion>, };
 
 export type QuestionsAnswer = { setId: string, answers: { [key in string]: string }, };
+
+/**
+ * One multiple-choice question about a function. The answer comes with it, so
+ * checking it needs no second model call.
+ */
+export type QuickCheck = { question: string, choices: Array<string>, 
+/**
+ * Index into `choices`.
+ */
+answer: number, 
+/**
+ * Why that is the answer.
+ */
+because: string, };
 
 export type RewindFile = { path: string, 
 /**
