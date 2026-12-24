@@ -32,5 +32,12 @@
     "category": "DeveloperTool",
     "shortDescription": "A second pair of eyes for your code",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ3QzY1OTEzMDVCNjE3MkQKUldRdEY3WUZFMW5HMTQxTmpHdTUraGFmSU02VFplM2ZhNnhnVzNxLy90TC9HR0VXcXRrNlVqT1kK",
+      "requireSignedVersion": true,
+      "endpoints": []
+    }
   }
 }

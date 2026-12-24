@@ -149,3 +149,18 @@ spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG
 # Checksum file names the DMG only, so `shasum -c` works after download and no local path leaks.
 (cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 say "Done: $DMG"
+
+# --- 7. In-app update ------------------------------------------------------------
+# The stapled app again, packed the way the updater reads it and signed with the update key.
+UPDATE_KEY="${VEERIA_UPDATE_KEY:-$HOME/.tauri/veeria.key}"
+if [[ -r "$UPDATE_KEY" ]]; then
+  case "$ARCH" in arm64) SYSTEM=macos-aarch64 ;; *) SYSTEM=macos-x86_64 ;; esac
+  TARBALL="$OUT_DIR/veeria-$VERSION-macos-$ARCH.app.tar.gz"
+  # No ._ files: they would break the app's signature after the update.
+  COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C "$(dirname "$APP")" "$(basename "$APP")"
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATE_KEY")" \
+    node "$ROOT/scripts/update-manifest.mjs" "${RELEASE_TAG:-v$VERSION}" "$SYSTEM" "app=$TARBALL"
+  say "Upload these too, so veeria can update itself: $(basename "$TARBALL"), update-$SYSTEM.json"
+else
+  warn "no update key at $UPDATE_KEY: veeria can't install this version by itself (see docs/release-mac.md)"
+fi

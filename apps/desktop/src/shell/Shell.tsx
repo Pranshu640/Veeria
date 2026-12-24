@@ -1,5 +1,4 @@
-import { useUpdate } from './updates';
-import { openExternal } from '../core/external';
+import { UpdateNotice } from './UpdateNotice';
 import { useMemo } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, type Panel, stepHunks } from '../state/store';
 import { toggleTheme } from '../state/prefs';
@@ -163,7 +162,6 @@ function ProblemsButton() {
 }
 
 export function StatusBar() {
-  const update = useUpdate((s) => s.update);
   const usage = useStore((s) => s.usage);
   const mode = useStore((s) => s.thread.mode);
   const line = useStore((s) => s.thread.line);
@@ -184,7 +182,7 @@ export function StatusBar() {
       {project && <EditorStatusItems />}
       {project && <ProblemsButton />}
       {project && <button className="vx-status-btn" onClick={() => runCommand('view.terminal', 'menu')} title={`Toggle terminal (${shortcutOf('view.terminal') ?? ''})`}><Icon name="code" size={12} /> Terminal</button>}
-      {update && <button className="vx-status-btn vx-status-update" onClick={() => void openExternal(update.url)} title="Opens the download page. Your projects, threads and settings stay.">veeria {update.version} is out</button>}
+      <UpdateNotice />
       <button className="vx-status-btn" onClick={() => runCommand('help.feedback', 'menu')} title="Send feedback or report a bug"><Icon name="ask" size={12} /> Feedback</button>
       <span className="px" style={{ color: mood === 'look' ? 'var(--accent-text)' : 'var(--text-2)' }}>veeria · {line}</span>
     </footer>

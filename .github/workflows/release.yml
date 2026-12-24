@@ -107,6 +107,25 @@ jobs:
           name: veeria-${{ runner.os }}
           path: out/*
 
+      # In-app updates: signs the installers with the update key and describes them in
+      # update-<system>.json. The key is only given to this step, and only for a release.
+      - name: Sign for in-app updates
+        if: env.TAG != ''
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set, so veeria can't install this release by itself."
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            node scripts/update-manifest.mjs "$TAG" linux-x86_64 appimage="$(ls out/*.AppImage)"
+          else
+            node scripts/update-manifest.mjs "$TAG" windows-x86_64 nsis="$(ls out/*-setup.exe)" msi="$(ls out/*.msi)"
+          fi
+
       - name: Upload to the release
         if: env.TAG != ''
         shell: bash

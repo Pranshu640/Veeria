@@ -1,6 +1,7 @@
 import { BUILD_INFO, buildLabel } from '../buildInfo';
 import { openExternal } from '../core/external';
-import { checkForUpdate, useUpdate } from '../shell/updates';
+import { checkForUpdate, downloadUpdate, restartToUpdate, useUpdate } from '../shell/updates';
+import { useTurns } from '../agent/turns';
 import { ProjectRulesFiles } from './projectRules';
 import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
@@ -203,7 +204,7 @@ export function SettingsView() {
                 </span>
               </Row>
               <UpdateRow />
-              <Row label="Tell me about new versions" hint="Asks GitHub once a day whether a newer veeria is out. Nothing about you or your code is sent, and nothing installs on its own." keys="update upgrade release automatic">
+              <Row label="Tell me about new versions" hint="Asks GitHub once a day whether a newer veeria is out. Nothing about you or your code is sent, and nothing downloads or installs until you ask." keys="update upgrade release automatic">
                 <Toggle on={prefs.checkForUpdates} onChange={(v) => setPref('checkForUpdates', v)} />
               </Row>
               <Row label="Engine" hint="Inference runs through OpenCode (MIT licence). Thank you to its authors." keys="opencode licence credits">
@@ -222,19 +223,32 @@ export function SettingsView() {
 }
 
 function UpdateRow() {
-  const { update, state, error } = useUpdate();
-  const hint = update
-    ? `veeria ${update.version} is out. Download it and install it over this one; your projects, threads and settings stay.`
-    : state === 'failed' ? `Could not check: ${error}`
-    : state === 'current' ? 'This is the newest version.'
-    : 'Look for a newer version on GitHub.';
-  return (
-    <Row label="Updates" hint={hint} keys="update upgrade version release download">
-      {update
-        ? <button className="btn primary sm" onClick={() => void openExternal(update.url)}>Get {update.version}</button>
-        : <button className="btn sm" disabled={state === 'checking'} onClick={() => void checkForUpdate()}>{state === 'checking' ? 'Checking…' : 'Check now'}</button>}
-    </Row>
-  );
+  const { update, state, error, install, progress, installError } = useUpdate();
+  const busy = useTurns((s) => Object.keys(s.turns).length > 0);
+  const page = update && <button className="btn sm" onClick={() => void openExternal(update.url)}>What's new</button>;
+  const keep = 'Your projects, threads and settings stay.';
+  let hint = 'Look for a newer version on GitHub.';
+  let action = <button className="btn sm" disabled={state === 'checking'} onClick={() => void checkForUpdate()}>{state === 'checking' ? 'Checking…' : 'Check now'}</button>;
+  if (!update) {
+    if (state === 'failed') hint = `Could not check: ${error}`;
+    else if (state === 'current') hint = 'This is the newest version.';
+  } else if (!update.installs) {
+    hint = `veeria ${update.version} is out. Download it and install it over this one. ${keep}`;
+    action = <button className="btn primary sm" onClick={() => void openExternal(update.url)}>Get {update.version}</button>;
+  } else if (install === 'downloading') {
+    hint = `${progress < 100 ? 'Downloading' : 'Checking the signature of'} veeria ${update.version}. You can keep working.`;
+    action = <>{page}<button className="btn sm" disabled>{progress < 100 ? `${progress}%` : 'Checking…'}</button></>;
+  } else if (install === 'ready' || install === 'restarting') {
+    hint = busy ? `veeria ${update.version} is ready. Restarting would stop the work in progress, so wait for it or stop it first.` : `veeria ${update.version} is ready and starts after a restart. ${keep}`;
+    action = <>{page}<button className="btn primary sm" disabled={busy || install === 'restarting'} onClick={restartToUpdate}>{install === 'restarting' ? 'Restarting…' : 'Restart now'}</button></>;
+  } else if (install === 'failed') {
+    hint = `Could not install veeria ${update.version}: ${installError} You can try again or download it from its page.`;
+    action = <><button className="btn sm" onClick={() => void openExternal(update.url)}>Open the page</button><button className="btn primary sm" onClick={() => void downloadUpdate()}>Try again</button></>;
+  } else {
+    hint = `veeria ${update.version} is out. It downloads while you work and starts after a restart. ${keep}`;
+    action = <>{page}<button className="btn primary sm" onClick={() => void downloadUpdate()}>Download {update.version}</button></>;
+  }
+  return <Row label="Updates" hint={hint} keys="update upgrade version release download restart install"><span className="vx-set-update">{action}</span></Row>;
 }
 
 function Stepper({ value, min, max, step = 1, onChange }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void }) {

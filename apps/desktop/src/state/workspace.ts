@@ -182,7 +182,7 @@ export async function openFolder(path?: string | null, force = false, resume = f
   if (!root) return;
   const dirty = dirtyPaths(useStore.getState());
   if (!force && dirty.length) {
-    useStore.setState({ leaveAsk: { target: root, files: dirty, resume } });
+    useStore.setState({ leaveAsk: { files: dirty, go: () => openFolder(root, true, resume) } });
     return;
   }
   saveWorkspace();
@@ -193,7 +193,7 @@ export async function openFolder(path?: string | null, force = false, resume = f
   }
 }
 
-/** Answers the unsaved-files question before a project switch. "save" stops if any file has a
+/** Answers the unsaved-files question before a project switch or a restart. "save" stops if any file has a
  *  disk conflict or fails to save; "discard" switches and the drafts go with the old project
  *  (only once the new one has opened, so a failed switch loses nothing). */
 export async function answerLeave(choice: 'save' | 'discard' | 'cancel') {
@@ -218,7 +218,7 @@ export async function answerLeave(choice: 'save' | 'discard' | 'cancel') {
     }
   }
   useStore.setState({ leaveAsk: null });
-  await openFolder(ask.target, true, ask.resume);
+  await ask.go();
 }
 
 // Test hook for UI tests (VEE-074): switch projects the way the palette and Welcome do.
