@@ -374,6 +374,7 @@ impl Native {
     pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
         self.abort().await;
         let turn = Turn {
+            role: Role::Agent,
             api: self.api,
             key: self.key.clone(),
             model: model.to_string(),
@@ -495,6 +496,13 @@ fn local_tools() -> Vec<(String, String, Value)> {
                 "pattern": {"type": "string"},
                 "glob": {"type": "string", "description": "Only files matching this glob, e.g. *.ts"}
             }, "required": ["pattern"]}),
+        ),
+        (
+            EXPLORE.into(),
+            "Send a read-only helper to look into one question about the code. It searches and reads in its own context and comes back with a short answer that names files and lines, so your own context stays small. Use it when the answer takes reading many files (how a feature works end to end, every place that must change). Ask for several at once when the questions don't depend on each other. For one or two known files, read them yourself.".into(),
+            json!({"type": "object", "properties": {
+                "question": {"type": "string", "description": "What to find out, with everything the helper needs to know: it does not see this conversation"}
+            }, "required": ["question"]}),
         ),
     ]
 }
@@ -733,7 +741,13 @@ pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec
 /// covers the tools ahead of them) and on the last two user messages, so each
 /// call reads what the call before it wrote. Claude models behind OpenRouter
 /// take the same markers in the OpenAI format.
-pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Value]) -> Value {
+pub fn request_body(
+    style: Style,
+    model: &str,
+    instructions: &str,
+    tools: Vec<Value>,
+    history: &[Value],
+) -> Value {
     let eph = json!({"type": "ephemeral"});
     match style {
         Style::OpenAi => {
@@ -748,7 +762,7 @@ pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Va
             if claude {
                 mark_last_users(&mut messages, 2);
             }
-            json!({"model": model, "messages": messages, "tools": tool_defs(style), "stream": true})
+            json!({"model": model, "messages": messages, "tools": tools, "stream": true})
         }
         Style::Anthropic => {
             let mut messages: Vec<Value> = history.to_vec();
@@ -758,7 +772,7 @@ pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Va
                 "max_tokens": 16000,
                 "system": [{"type": "text", "text": instructions, "cache_control": eph}],
                 "messages": messages,
-                "tools": tool_defs(style),
+                "tools": tools,
                 "stream": true,
             })
         }
@@ -867,7 +881,25 @@ fn passes(status: u16, text: &str) -> bool {
         && !super::compact::is_context_error(text)
 }
 
+/// The tool that starts an explorer.
+const EXPLORE: &str = "explore";
+/// Model calls one explorer may make.
+const EXPLORE_STEPS: usize = 16;
+/// Explorers of one turn that run at the same time.
+const EXPLORERS: usize = 3;
+const EXPLORE_INSTRUCTIONS: &str = "You explore a code base for another agent and answer its question. You can only look: read, list, grep and veeria_map (who calls what, file outlines). Start with veeria_map or grep, read only the parts that matter, and make independent calls together. Stop as soon as you can answer.\n\nYour last message is the whole answer the other agent gets, and it has not seen any file. Answer the question first, then the evidence: the files, functions and line numbers that matter, with the few lines of code it will need to copy or change, and how they connect. Say what you did not find or did not check. No plan, no advice beyond the question, at most 60 lines.";
+
+/// What a loop is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// The thread's agent.
+    Agent,
+    /// A helper with its own history that can only read.
+    Explorer,
+}
+
 struct Turn {
+    role: Role,
     api: Api,
     key: String,
     model: String,
@@ -880,7 +912,67 @@ struct Turn {
 }
 
 impl Turn {
+    fn tools(&self) -> Vec<Value> {
+        let mut tools = tool_defs(self.api.style());
+        if self.role == Role::Explorer {
+            tools.retain(|t| {
+                let name = t["name"]
+                    .as_str()
+                    .or_else(|| t["function"]["name"].as_str());
+                name.is_some_and(explorer_may)
+            });
+        }
+        tools
+    }
+
+    /// Looks into a question in a history of its own and returns the answer.
+    // Boxed: this is the loop inside its own tool call.
+    fn explore<'a>(
+        &'a self,
+        args: &'a Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.role == Role::Explorer {
+                return Err(anyhow!("a helper can't send another helper: look yourself"));
+            }
+            let question = args["question"].as_str().unwrap_or("").trim();
+            if question.is_empty() {
+                return Err(anyhow!("explore needs a question"));
+            }
+            let helper = Turn {
+                role: Role::Explorer,
+                api: self.api,
+                key: self.key.clone(),
+                model: self.model.clone(),
+                session: self.session.clone(),
+                root: self.root.clone(),
+                instructions: EXPLORE_INSTRUCTIONS.into(),
+                mcp_url: self.mcp_url.clone(),
+                events: self.events.clone(),
+                history: Arc::new(Mutex::new(vec![user_message(
+                    self.api.style(),
+                    question,
+                    &[],
+                )])),
+            };
+            let answer = helper.run().await?;
+            if answer.trim().is_empty() {
+                return Err(anyhow!("the helper came back without an answer"));
+            }
+            Ok(cap(answer))
+        })
+    }
+
     fn send(&self, ev: AgentEvent) {
+        // An explorer's words are for the agent; the person sees what it looks at.
+        if self.role == Role::Explorer
+            && matches!(
+                ev,
+                AgentEvent::Delta { .. } | AgentEvent::MessageDone { .. }
+            )
+        {
+            return;
+        }
         let _ = self.events.send((self.session.clone(), ev));
     }
 
@@ -911,12 +1003,17 @@ impl Turn {
         true
     }
 
-    async fn run(&self) -> Result<()> {
+    /// Runs until the model answers without a tool call. Returns that last message.
+    async fn run(&self) -> Result<String> {
         let style = self.api.style();
         let budget = super::compact::Budget::from_env();
         let mut last_calls: Vec<(String, String)> = vec![];
         let mut repeats = 0;
-        for _ in 0..MAX_STEPS {
+        let steps = match self.role {
+            Role::Agent => MAX_STEPS,
+            Role::Explorer => EXPLORE_STEPS,
+        };
+        for step in 1..=steps {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
             self.compact(&budget, false);
             let reply = match self.call_with_retries(&message_id).await {
@@ -951,7 +1048,7 @@ impl Turn {
             };
             if calls.is_empty() {
                 self.history.lk().extend(step_messages(style, &reply, &[]));
-                return Ok(());
+                return Ok(reply.text);
             }
             let same: Vec<(String, String)> = calls
                 .iter()
@@ -971,24 +1068,29 @@ impl Turn {
                     text.push_str(&format!("\n[veeria] You have made this exact call {repeats} times in a row and the answer is the same. Do something else: use what you have, read other lines, or go on to the next step."));
                 }
             }
+            if self.role == Role::Explorer && step + 1 == steps {
+                if let Some((_, text)) = results.last_mut() {
+                    text.push_str("\n[veeria] Your next message is the last one: answer now with what you found, without another tool call.");
+                }
+            }
             // A step goes into the history only once all its tools answered, so an
             // aborted turn never leaves a call without its result.
             self.history
                 .lk()
                 .extend(step_messages(style, &reply, &results));
         }
-        Err(anyhow!("stopped after {MAX_STEPS} steps without finishing"))
+        Err(anyhow!("stopped after {steps} steps without finishing"))
     }
 
     /// Runs one reply's tool calls, results in call order. Runs of read-only
-    /// calls go in parallel; veeria's tools, which wait for the person, run one
+    /// calls, explorers included, go in parallel; veeria's tools, which wait for the person, run one
     /// at a time in the order the model asked.
     async fn run_calls(&self, calls: Vec<Call>) -> Vec<(Call, String)> {
         let mut results = Vec::with_capacity(calls.len());
         let mut i = 0;
         while i < calls.len() {
             let end = (i..calls.len())
-                .find(|&k| !is_read_only(&calls[k].name))
+                .find(|&k| !side_by_side(&calls[k].name))
                 .unwrap_or(calls.len());
             if end == i {
                 let c = calls[i].clone();
@@ -1011,16 +1113,26 @@ impl Turn {
             for (c, l) in batch.iter().zip(&labels) {
                 self.tool_state(c, l, ToolState::Run);
             }
+            let free = tokio::sync::Semaphore::new(EXPLORERS);
             let runs = batch.iter().map(|c| {
-                let (root, name, args) = (self.root.clone(), c.name.clone(), parse_args(c));
-                tokio::task::spawn_blocking(move || match args {
-                    Err(e) => Err(anyhow!("{e}")),
-                    Ok(a) => local_tool(&root, &name, &a),
-                })
+                let free = &free;
+                async move {
+                    let args = parse_args(c)?;
+                    if c.name == EXPLORE {
+                        let _turn = free.acquire().await?;
+                        return self.explore(&args).await;
+                    }
+                    if !is_read_only(&c.name) {
+                        return self.tool(&c.name, &args).await;
+                    }
+                    let (root, name) = (self.root.clone(), c.name.clone());
+                    tokio::task::spawn_blocking(move || local_tool(&root, &name, &args))
+                        .await
+                        .unwrap_or_else(|e| Err(anyhow!("the tool stopped: {e}")))
+                }
             });
             let outs = futures_util::future::join_all(runs).await;
             for ((c, l), out) in batch.into_iter().zip(&labels).zip(outs) {
-                let out = out.unwrap_or_else(|e| Err(anyhow!("the tool stopped: {e}")));
                 results.push(self.finish_call(c, l, out));
             }
             i = end;
@@ -1075,7 +1187,7 @@ impl Turn {
         let style = self.api.style();
         let mut body = {
             let h = self.history.lk();
-            request_body(style, &self.model, &self.instructions, &h)
+            request_body(style, &self.model, &self.instructions, self.tools(), &h)
         };
         if self.api.streams_usage() {
             body["stream_options"] = json!({"include_usage": true});
@@ -1191,6 +1303,11 @@ impl Turn {
     }
 
     async fn tool(&self, name: &str, args: &Value) -> Result<String> {
+        if self.role == Role::Explorer && !explorer_may(name) {
+            return Err(anyhow!(
+                "a helper can only look: read, list, grep and veeria_map"
+            ));
+        }
         match name {
             n if n.starts_with("veeria_") => self.veeria_tool(n, args).await,
             n => local_tool(&self.root, n, args),
@@ -1228,6 +1345,15 @@ impl Turn {
 /// The read-only file tools, safe to run side by side.
 pub fn is_read_only(name: &str) -> bool {
     matches!(name, "read" | "list" | "grep")
+}
+
+/// Calls that wait for nobody and change nothing, so one reply's can run together.
+fn side_by_side(name: &str) -> bool {
+    is_read_only(name) || matches!(name, EXPLORE | "veeria_map")
+}
+
+fn explorer_may(name: &str) -> bool {
+    is_read_only(name) || name == "veeria_map"
 }
 
 fn local_tool(root: &Path, name: &str, args: &Value) -> Result<String> {
@@ -1424,6 +1550,12 @@ fn label(name: &str, args: &Value) -> String {
             }
         ),
         "grep" => format!("searched for {}", s("pattern")),
+        EXPLORE => {
+            let q = s("question");
+            let short: String = q.chars().take(80).collect();
+            let dots = if short.len() < q.len() { "…" } else { "" };
+            format!("looked into: {short}{dots}")
+        }
         n => super::claude::veeria_tool_label(n),
     }
 }
@@ -1650,7 +1782,13 @@ mod tests {
         );
         assert_eq!(msgs[0]["content"][1]["input"]["summary"], "x");
         assert_eq!(msgs[1]["content"][0]["tool_use_id"], "tu1");
-        let body = request_body(Style::Anthropic, "claude-x", "be careful", &msgs);
+        let body = request_body(
+            Style::Anthropic,
+            "claude-x",
+            "be careful",
+            tool_defs(Style::Anthropic),
+            &msgs,
+        );
         assert_eq!(body["system"][0]["text"], "be careful");
         assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
         assert!(body["tools"]
@@ -1769,7 +1907,13 @@ mod tests {
                 &[],
             ));
             for step in 0..3 {
-                let body = request_body(Style::Anthropic, "claude-x", &instructions, &history);
+                let body = request_body(
+                    Style::Anthropic,
+                    "claude-x",
+                    &instructions,
+                    tool_defs(Style::Anthropic),
+                    &history,
+                );
                 let (i, c) = sim.request(&body);
                 if turn >= 3 {
                     input += i;
@@ -1808,7 +1952,13 @@ mod tests {
         let mut history = vec![user_message(Style::OpenAi, "hi", &[])];
         let mut last: Option<Vec<String>> = None;
         for step in 0..5 {
-            let body = request_body(Style::OpenAi, "gpt-x", "rules", &history);
+            let body = request_body(
+                Style::OpenAi,
+                "gpt-x",
+                "rules",
+                tool_defs(Style::OpenAi),
+                &history,
+            );
             let msgs: Vec<String> = body["messages"]
                 .as_array()
                 .unwrap()
@@ -1837,8 +1987,22 @@ mod tests {
                 &[(r.calls[0].clone(), "a.py".into())],
             ));
         }
-        let a = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
-        let b = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
+        let a = request_body(
+            Style::OpenAi,
+            "gpt-x",
+            "rules",
+            tool_defs(Style::OpenAi),
+            &history,
+        )
+        .to_string();
+        let b = request_body(
+            Style::OpenAi,
+            "gpt-x",
+            "rules",
+            tool_defs(Style::OpenAi),
+            &history,
+        )
+        .to_string();
         assert_eq!(a, b);
     }
 
@@ -2107,5 +2271,102 @@ mod tests {
         assert!(e.contains("cut off"), "{e}");
         let e = local_tool(Path::new("/"), "write_file", &json!({})).unwrap_err();
         assert!(e.to_string().contains("veeria_propose"), "{e}");
+    }
+
+    /// The agent sends two explorers; each reads in its own history and only their
+    /// answers come back.
+    #[tokio::test]
+    async fn explorers_read_in_their_own_context() {
+        use axum::{routing::post, Json, Router};
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+                let tools: Vec<String> = body["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                    .collect();
+                let helper = msgs[0]["content"].as_str().unwrap_or("").starts_with("You explore");
+                let last = msgs.last().cloned().unwrap_or_default();
+                let call = |id: &str, name: &str, args: Value| {
+                    json!({"id": id, "type": "function",
+                        "function": {"name": name, "arguments": args.to_string()}})
+                };
+                let reply = match (helper, last["role"] == "tool") {
+                    (false, false) => json!({"tool_calls": [
+                        call("e1", "explore", json!({"question": "what is in a.txt?"})),
+                        call("e2", "explore", json!({"question": "what is in b.txt?"})),
+                    ]}),
+                    (false, true) => {
+                        let got: Vec<&str> = msgs
+                            .iter()
+                            .filter(|m| m["role"] == "tool")
+                            .filter_map(|m| m["content"].as_str())
+                            .collect();
+                        json!({"content": format!("{} | {} messages", got.join(" + "), msgs.len())})
+                    }
+                    (true, false) => {
+                        assert_eq!(tools, ["read", "list", "grep", "veeria_map"]);
+                        let file = if last["content"].as_str().unwrap().contains("a.txt") { "a.txt" } else { "b.txt" };
+                        json!({"tool_calls": [
+                            call("r", "read", json!({"path": file})),
+                            call("w", "veeria_run", json!({"command": "ls"})),
+                        ]})
+                    }
+                    (true, true) => {
+                        assert!(last["content"].as_str().unwrap().contains("can only look"));
+                        let read = msgs[msgs.len() - 2]["content"].as_str().unwrap();
+                        json!({"content": format!("found {}", read.split_whitespace().last().unwrap())})
+                    }
+                };
+                Json(json!({"choices": [{"message": reply, "finish_reason": "stop"}]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Google's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_GOOGLE", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.txt"), "alpha\n").unwrap();
+        std::fs::write(d.path().join("b.txt"), "beta\n").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::Google,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+            },
+        )
+        .unwrap();
+        n.prompt("m", "compare them", &[]).await.unwrap();
+        let (mut text, mut labels) = (String::new(), vec![]);
+        loop {
+            let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+                .await
+                .expect("an event")
+                .unwrap();
+            match ev {
+                AgentEvent::Delta { text: t, .. } => text.push_str(&t),
+                AgentEvent::Tool { label, .. } => labels.push(label),
+                AgentEvent::Error(e) => panic!("{e}"),
+                AgentEvent::Idle => break,
+                _ => {}
+            }
+        }
+        // Only the answers reached the agent, in the order it asked: 5 messages in all.
+        assert_eq!(text, "found alpha + found beta | 5 messages");
+        assert!(
+            labels.contains(&"looked into: what is in a.txt?".into()),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"read a.txt".into()), "{labels:?}");
     }
 }

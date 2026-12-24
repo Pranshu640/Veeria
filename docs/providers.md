@@ -40,6 +40,10 @@ veeria calls these providers itself. OpenCode never sees their keys:
   Edits that differ from the file only in white space or line endings are placed
   if there is one such place; otherwise the agent gets the closest text.
 - A model that makes the same call five times in a row is told, then stopped.
+- For a question that takes reading many files, the agent can send helpers with the
+  `explore` tool. A helper runs on the same model and key in a history of its own, can
+  only read (`read`, `list`, `grep`, `veeria_map`), and hands back a short answer. Up to
+  three run at once. They are API calls inside veeria, not extra processes.
 - On a free model, a rate limit moves the thread to the next model of the free
   pool, with its history handed over. A paid model never switches on its own.
 
