@@ -6,6 +6,7 @@ mod files;
 mod git;
 mod preview;
 mod pty;
+mod pull_request;
 mod sample;
 mod updates;
 
@@ -41,6 +42,9 @@ pub fn run() {
             git::git_checkout,
             git::git_discard,
             git::git_sync,
+            pull_request::pr_info,
+            pull_request::pr_find,
+            pull_request::pr_create,
             files::files_index,
             preview::file_bytes,
             preview::file_probe,
