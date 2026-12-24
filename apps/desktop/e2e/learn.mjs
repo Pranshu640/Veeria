@@ -20,9 +20,9 @@ await page.waitForFunction(() => Object.keys(window.__store.getState().hunks).le
 await page.evaluate(() => { const s = window.__store.getState(); for (const h of Object.values(s.hunks)) s.decide(h.id, 'accepted'); });
 await page.evaluate(() => window.__store.getState().setPanel('learn'));
 const row = page.locator('.vx-learn-row', { hasText: 'user.ts' });
-await row.filter({ hasText: 'reviewed' }).waitFor({ timeout: 10000 }).catch(() => {});
+await row.filter({ hasText: 'read' }).waitFor({ timeout: 10000 }).catch(() => {});
 check('reviewed file listed', await row.isVisible());
-check('reviewed level shown', (await row.innerText()).includes('reviewed'));
+check('reviewed level shown', /\bread\b/.test(await row.innerText()));
 check('meter moved', (await meterScore()) > 0);
 await page.getByText('Open the code map').click();
 await page.waitForSelector('.vx-node', { timeout: 10000 });
