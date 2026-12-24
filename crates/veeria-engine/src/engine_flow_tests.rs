@@ -384,3 +384,56 @@ async fn applied_steps_rewind_and_the_rewind_can_be_undone() {
     assert_eq!(read("src/users.js"), mine);
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn changes_you_never_opened_are_offered_for_catching_up() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = e.thread_project(&t.id).unwrap();
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let s1 = plan.steps[0].clone();
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &tasks_after(&original),
+        json!([{"symbol": "createTask", "tier": "risky"}, {"symbol": "listTasks", "tier": "routine"}, {"symbol": "clampLimit", "tier": "routine", "reason": "keeps lists small"}]),
+    )
+    .await;
+    // One change is opened; the rest land with "accept all", which opens nothing.
+    e.hunk_viewed(&hunk(&hunks, "listTasks").id).unwrap();
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+
+    let own = e.ownership_get(&pid).unwrap();
+    let names: Vec<&str> = own.catch_up.iter().map(|i| i.symbol.as_str()).collect();
+    assert_eq!(names, ["clampLimit"], "{:#?}", own.catch_up);
+    assert_eq!(own.catch_up[0].why, "keeps lists small");
+    assert_eq!(own.catch_up[0].plan_id.as_ref(), Some(&plan.id));
+
+    e.learn_mark(&pid, "src/tasks.js", "clampLimit", LearnMark::Read)
+        .unwrap();
+    assert!(e.ownership_get(&pid).unwrap().catch_up.is_empty());
+    assert!(e
+        .learn_mark(&pid, "src/tasks.js", "gone", LearnMark::Read)
+        .is_err());
+
+    // Their own edit to it is not something to catch up on.
+    let now = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    e.fs_write(
+        &pid,
+        "src/tasks.js",
+        &now.replace("Math.min(100", "Math.min(50"),
+    )
+    .unwrap();
+    let own = e.ownership_get(&pid).unwrap();
+    assert!(own.catch_up.is_empty(), "{:#?}", own.catch_up);
+}
