@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { isDemo } from '../core/bridge';
 import { useStore } from '../state/store';
 import { TASKLY_FILES } from '../demo/taskly';
+import type { PrInfo, PrLookup, OpenPr } from './pullRequest';
 
 export type GitFile = { path: string; index: string; worktree: string; from?: string };
 export type GitStatus = { branch: string; upstream: string | null; ahead: number; behind: number; remotes: string[]; files: GitFile[] };
@@ -24,6 +25,9 @@ const demoBranches = ['main', 'login-page'];
 let demoBranch = 'main';
 const demoPublished = new Set(['main']);
 const demoAhead: Record<string, number> = {};
+/** What each branch adds to origin/main, and the pull requests opened from them. */
+const demoAdds: Record<string, { commits: { subject: string; body: string }[]; files: string[] }> = {};
+const demoPrs: Record<string, OpenPr> = {};
 /** The committed text of each file, kept apart from `saved` (disk): the demo project as shipped,
  *  moved on by each commit. Null: not in the last commit (a file a step created). */
 const demoHead: Record<string, string | null> = {};
@@ -50,7 +54,12 @@ export const git = {
     if (!isDemo) return inv<string>('git_commit', { message, all });
     demoCommits.unshift({ hash: Math.random().toString(16).slice(2, 9), subject: message.split('\n')[0], author: 'you', at: Date.now() / 1000 });
     const s = useStore.getState();
-    for (const p of all ? demoStatus().files.map((f) => f.path) : demoStaged) demoHead[p] = s.files[p] ?? s.saved[p] ?? null;
+    const paths = all ? demoStatus().files.map((f) => f.path) : [...demoStaged];
+    const [subject, ...rest] = message.split('\n');
+    const adds = (demoAdds[demoBranch] ??= { commits: [], files: [] });
+    adds.commits.push({ subject, body: rest.join('\n').trim() });
+    adds.files.push(...paths);
+    for (const p of paths) demoHead[p] = s.files[p] ?? s.saved[p] ?? null;
     demoStaged = new Set();
     demoAhead[demoBranch] = (demoAhead[demoBranch] ?? 0) + 1;
     return Promise.resolve(demoCommits[0].hash);
@@ -58,7 +67,7 @@ export const git = {
   branches: () => (isDemo ? Promise.resolve(demoBranches.map((name) => ({ name, current: name === demoBranch }))) : inv<GitBranch[]>('git_branches', {})),
   checkout: (name: string, create: boolean) => {
     if (!isDemo) return inv<void>('git_checkout', { name, create });
-    if (create) demoBranches.push(name);
+    if (create) { demoBranches.push(name); demoAdds[name] = structuredClone(demoAdds[demoBranch] ?? { commits: [], files: [] }); }
     demoBranch = name;
     return Promise.resolve();
   },
@@ -74,8 +83,24 @@ export const git = {
   },
   sync: (op: SyncOp) => {
     if (!isDemo) return inv<string>('git_sync', { op });
-    if (op === 'push') { demoPublished.add(demoBranch); demoAhead[demoBranch] = 0; }
+    if (op === 'push') { demoPublished.add(demoBranch); demoAhead[demoBranch] = 0; if (demoBranch === 'main') delete demoAdds.main; }
     return new Promise<string>((r) => setTimeout(() => r(''), 400));
+  },
+  /** What a pull request from this branch would hold; null when the remote isn't on a known host. */
+  prInfo: (base?: string): Promise<PrInfo | null> => {
+    if (!isDemo) return inv<PrInfo | null>('pr_info', { base });
+    const adds = demoAdds[demoBranch] ?? { commits: [], files: [] };
+    return Promise.resolve({ host: 'github', domain: 'github.com', baseRepo: 'you/taskly', headRepo: 'you/taskly', branch: demoBranch, base: base ?? 'main', ...structuredClone(adds), template: null });
+  },
+  /** The pull request already open from this branch, asked of the host. */
+  prFind: (): Promise<PrLookup> => (isDemo ? Promise.resolve({ gh: 'ready', pr: demoPrs[demoBranch] ?? null }) : inv<PrLookup>('pr_find', {})),
+  /** Opens a pull request from the current, pushed branch; returns its address. */
+  prCreate: (pr: { base: string; title: string; body: string; draft: boolean }): Promise<string> => {
+    if (!isDemo) return inv<string>('pr_create', pr);
+    const number = 12 + Object.keys(demoPrs).length;
+    const url = `https://github.com/you/taskly/pull/${number}`;
+    demoPrs[demoBranch] = { number, title: pr.title, url, draft: pr.draft, review: '', checks: { passed: 0, failed: 0, pending: 2 } };
+    return Promise.resolve(url);
   },
   log: (limit = 30) => (isDemo ? Promise.resolve(demoCommits.slice(0, limit)) : inv<GitCommit[]>('git_log', { limit })),
 };
