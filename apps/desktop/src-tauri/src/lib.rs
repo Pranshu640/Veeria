@@ -8,6 +8,7 @@ mod preview;
 mod pty;
 mod pull_request;
 mod sample;
+mod updates;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -51,7 +52,8 @@ pub fn run() {
             crash::crash_record,
             crash::crash_unseen,
             crash::crash_mark_seen,
-            crash::diagnostics
+            crash::diagnostics,
+            updates::update_check
         ])
         .run(tauri::generate_context!())
         .expect("error while running veeria");

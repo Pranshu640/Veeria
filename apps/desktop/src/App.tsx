@@ -30,6 +30,7 @@ import { useOnboarding } from './onboarding/sample';
 
 import { FeedbackDialog, CrashNotice } from './feedback/FeedbackDialog';
 import { LeaveDialog } from './shell/Unsaved';
+import { wireUpdates } from './shell/updates';
 import { CheckTrustPrompt, wireCheckTrust } from './settings/checkTrust';
 export function App() {
   const theme = useStore((s) => s.theme);
@@ -45,6 +46,7 @@ export function App() {
 
   const core = useStore((s) => s.core);
   useEffect(() => { if (core) wireCheckTrust(); }, [core]);
+  useEffect(wireUpdates, []);
   const onboarded = usePrefs((p) => p.onboarded);
   const agentMode = usePrefs((p) => p.layout === 'agent');
   const asked = useOnboarding((s) => s.open);
