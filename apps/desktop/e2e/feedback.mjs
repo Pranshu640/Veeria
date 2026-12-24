@@ -68,6 +68,21 @@ await step('Escape closes the dialog and focus returns to the opener', async () 
   await dialog.waitFor({ state: 'detached', timeout: 3000 });
   return page.evaluate(() => document.activeElement?.textContent?.includes('Feedback'));
 });
+await step('a second click right after closing opens the dialog again', async () => {
+  // In one go: a script that talks to the browser between the clicks is only sometimes quick enough.
+  await page.evaluate(async () => {
+    const button = [...document.querySelectorAll('.vx-status-btn')].find((b) => b.textContent.includes('Feedback'));
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    button.click();
+    await frame();
+    document.querySelector('[role=dialog] [aria-label=Close]').click();
+    await frame();
+    button.click();
+  });
+  await dialog.waitFor({ timeout: 3000 });
+  await dialog.getByLabel('What happened').press('Escape');
+  await dialog.waitFor({ state: 'detached', timeout: 3000 });
+});
 await step('a long non-ASCII report still fits GitHub\'s URL limit', async () => {
   await page.locator('.vx-status-btn', { hasText: 'Feedback' }).click();
   await dialog.getByLabel('What happened').fill('错'.repeat(3000));
