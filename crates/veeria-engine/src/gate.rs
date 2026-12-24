@@ -121,7 +121,13 @@ impl Gate {
     /// Reloads plans and proposals saved in veeria's store (after a restart).
     /// Plans must come oldest first so each thread's latest plan wins.
     pub fn restore(&mut self, plans: Vec<Plan>, proposals: Vec<crate::store::StoredProposal>) {
-        for plan in plans {
+        for mut plan in plans {
+            // Drafts live only as long as the run that made them.
+            for s in &mut plan.steps {
+                if s.status == StepStatus::Proposed {
+                    s.status = StepStatus::Planned;
+                }
+            }
             for s in &plan.steps {
                 self.step_plan.insert(s.id.clone(), plan.id.clone());
             }
@@ -395,28 +401,76 @@ impl Gate {
         std::fs::read_to_string(self.root.join(rel)).unwrap_or_default()
     }
 
-    pub fn propose(&mut self, args: ProposeArgs) -> R<Proposal> {
-        let step = self.step(&args.step_id).map_err(|_| {
+    /// The step a proposal names, when its plan is approved.
+    pub fn approved_step(&self, step_id: &str) -> R<Step> {
+        let step = self.step(step_id).map_err(|_| {
             GateError::Refused(format!(
-                "unknown stepId {}. Use a stepId from the approved plan",
-                args.step_id
+                "unknown stepId {step_id}. Use a stepId from the approved plan"
             ))
         })?;
-        let plan = self.plan_of_step(&step.id)?.clone();
-        if !matches!(plan.status, PlanStatus::Approved | PlanStatus::InProgress) {
+        if !matches!(
+            self.plan_of_step(step_id)?.status,
+            PlanStatus::Approved | PlanStatus::InProgress
+        ) {
             return refuse("the plan is not approved yet; wait for the person to approve it");
         }
-        let current = self.current_step(&plan.id).map(|s| s.id.clone());
-        if current.as_deref() != Some(step.id.as_str()) {
-            let cur = current.and_then(|c| plan.steps.iter().find(|s| s.id == c).cloned());
-            return refuse(match cur {
-                Some(c) => format!(
-                    "one step at a time: the current step is {} ({}, {}). Propose that step first",
-                    c.order, c.id, c.file
-                ),
-                None => "every step of this plan is finished".to_string(),
-            });
+        Ok(step)
+    }
+
+    /// The step the agent may draft while the ones before it are in review or drafted:
+    /// the first planned one, when it is close enough, both sides are written by the agent
+    /// and its file isn't changed by a step still open (the draft would be made on old
+    /// text).
+    pub fn next_to_draft(&self, plan_id: &str) -> Option<&Step> {
+        if !self.settings.work_ahead {
+            return None;
         }
+        let mut open: Vec<&Step> = vec![];
+        for s in &self.plans.get(plan_id)?.steps {
+            match s.status {
+                StepStatus::Applied | StepStatus::Skipped => {}
+                StepStatus::Reviewing | StepStatus::Proposed => open.push(s),
+                StepStatus::Planned => {
+                    let ready = !open.is_empty()
+                        && open.len() <= crate::engine::MAX_AHEAD
+                        && s.mode == ThreadMode::Review
+                        && open
+                            .iter()
+                            .all(|o| o.mode == ThreadMode::Review && o.file != s.file);
+                    return ready.then_some(s);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn set_drafted(&mut self, step_id: &str) -> R<()> {
+        self.step_mut(step_id)?.status = StepStatus::Proposed;
+        Ok(())
+    }
+
+    /// Drafted steps go back to planned. The plan, when that changed it.
+    pub fn undraft(&mut self, plan_id: &str) -> Option<Plan> {
+        let plan = self.plans.get_mut(plan_id)?;
+        let mut changed = false;
+        for s in &mut plan.steps {
+            if s.status == StepStatus::Proposed {
+                s.status = StepStatus::Planned;
+                changed = true;
+            }
+        }
+        changed.then(|| plan.clone())
+    }
+
+    /// The step's proposal was made on text that has changed on disk since.
+    pub fn is_stale(&self, step_id: &str) -> bool {
+        self.proposals
+            .get(step_id)
+            .is_some_and(|p| p.hunks.iter().any(|h| h.stale == Some(true)))
+    }
+
+    /// Places a proposal on its step's file: the file, its text now and the text proposed.
+    pub fn resolve(&self, step: &Step, args: &ProposeArgs) -> R<(String, String, String)> {
         let file = self.rel(if args.file.trim().is_empty() {
             &step.file
         } else {
@@ -454,6 +508,24 @@ impl Gate {
         if after == before {
             return refuse("the proposal does not change the file");
         }
+        Ok((file, before, after))
+    }
+
+    pub fn propose(&mut self, args: ProposeArgs) -> R<Proposal> {
+        let step = self.approved_step(&args.step_id)?;
+        let plan = self.plan_of_step(&step.id)?.clone();
+        let current = self.current_step(&plan.id).map(|s| s.id.clone());
+        if current.as_deref() != Some(step.id.as_str()) {
+            let cur = current.and_then(|c| plan.steps.iter().find(|s| s.id == c).cloned());
+            return refuse(match cur {
+                Some(c) => format!(
+                    "one step at a time: the current step is {} ({}, {}). Propose that step first",
+                    c.order, c.id, c.file
+                ),
+                None => "every step of this plan is finished".to_string(),
+            });
+        }
+        let (file, before, after) = self.resolve(&step, &args)?;
         let raw = hunks::compute(&before, &after);
         let before_syms = graph::parse(&file, &before).unwrap_or_default();
         let after_syms = graph::parse(&file, &after).unwrap_or_default();

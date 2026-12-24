@@ -132,6 +132,8 @@ enum Wait {
     Clarify(Id),
     /// A command card: pending approval, then running (the agent's call waits on both).
     Command(Id),
+    /// A thread working ahead: its agent has drafted all it can for now.
+    Ahead(Id),
 }
 
 /// A command the agent asked for, while this run of veeria knows it.
@@ -140,6 +142,9 @@ struct CmdRt {
     /// Stops it while it runs.
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
+
+/// What the agent does once a plan is through.
+const ALL_APPLIED: &str = "All steps are applied. Now call veeria_questions with one to three comprehension questions, then write a short wrap-up through the call path.";
 
 /// How long the after-step type check waits for the language server (a cold
 /// TypeScript project can take a while to load).
@@ -186,6 +191,8 @@ struct State {
     /// Models (or "provider/*") known to be limited, until a time (ms).
     limited: HashMap<String, u64>,
     commands: HashMap<Id, CmdRt>,
+    /// Threads whose agent drafts later steps while the person reviews one.
+    ahead: HashMap<Id, ahead::Ahead>,
 }
 
 /// The keychain when it works here, else keys.json. `VEERIA_KEYSTORE=file`
@@ -1302,6 +1309,13 @@ impl Engine {
     }
 
     fn status(&self, thread_id: &str, status: ThreadStatus, mood: LumiMood, line: &str) {
+        // An agent that drafts the next step doesn't take the turn from the person.
+        let (status, mood, line) =
+            if status == ThreadStatus::Working && self.ahead_in_review(thread_id) {
+                (ThreadStatus::AwaitingYou, LumiMood::Look, "your turn")
+            } else {
+                (status, mood, line)
+            };
         let t = {
             let mut st = self.0.st.lk();
             st.threads.get_mut(thread_id).map(|t| {
@@ -2270,6 +2284,9 @@ impl Engine {
         if let Some(set) = self.blocking_questions(&pid) {
             bail!("Answers required is on: answer veeria's questions first (question set {set})");
         }
+        if record {
+            self.drop_ahead(thread_id, "The person wrote a new message. Stop here.");
+        }
         // The model this message goes to, skipping models limited right now.
         let model = {
             let chain = self.model_chain(&pid);
@@ -2695,6 +2712,10 @@ impl Engine {
             .threads
             .get(thread_id)
             .and_then(|t| t.session.clone());
+        self.drop_ahead(
+            thread_id,
+            "Cancelled by the person. Stop and wait for their next message.",
+        );
         // Release any tool call waiting on the person in this thread.
         let calls: Vec<(Wait, String)> = {
             let st = self.0.st.lk();
@@ -2722,7 +2743,7 @@ impl Engine {
 
     fn wait_thread(&self, st: &State, w: &Wait) -> Option<Id> {
         match w {
-            Wait::Clarify(t) => Some(t.clone()),
+            Wait::Clarify(t) | Wait::Ahead(t) => Some(t.clone()),
             Wait::Command(r) => st.commands.get(r).map(|c| c.run.thread_id.clone()),
             Wait::Plan(p) => st
                 .projects
@@ -2964,10 +2985,14 @@ impl Engine {
                 if let Ok(plan) = g.lk().plan_of_step(step_id).cloned() {
                     self.emit(ServerEvent::AgentError { thread_id: plan.thread_id, message: "The file changed on disk during review, so veeria is re-proposing this step.".into() });
                 }
-                if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
-                    self.0.bridge.resolve(&call, format!(
-                        "The file changed on disk while the person was reviewing, so nothing was written. Re-read the file and call veeria_propose again for stepId {step_id}."
-                    ));
+                let told = format!(
+                    "The file changed on disk while the person was reviewing, so nothing was written. Re-read the file and call veeria_propose again for stepId {step_id}."
+                );
+                let plan = g.lk().plan_of_step(step_id).cloned();
+                if !plan.is_ok_and(|p| self.ahead_outcome(&p, told.clone(), false)) {
+                    if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
+                        self.0.bridge.resolve(&call, told);
+                    }
                 }
                 bail!("{m}");
             }
@@ -3028,20 +3053,30 @@ impl Engine {
         let mut report = format!(
             "The person rejected every change in this step, so {file} was not written and the step is marked skipped. Do not assume any of that code exists."
         );
+        if self.ahead_outcome(&plan, report.clone(), false) {
+            return Ok(());
+        }
         report.push_str(&match next {
             Some(s) => format!("\n\nNext: read {} and call veeria_propose for step {} (stepId {}), adjusting for what was rejected.", s.file, s.order, s.id),
             None => "\n\nNo steps are left. Write a short wrap-up through the call path that says what was rejected.".into(),
         });
         if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
             self.0.bridge.resolve(&call, report);
-        } else if let Some(t) = self.0.st.lk().threads.get_mut(&plan.thread_id) {
+        } else {
+            self.add_note(&plan.thread_id, &report);
+        }
+        Ok(())
+    }
+
+    /// Tells the agent something with the next message.
+    fn add_note(&self, thread_id: &str, text: &str) {
+        if let Some(t) = self.0.st.lk().threads.get_mut(thread_id) {
             let n = t.note.get_or_insert_with(String::new);
             if !n.is_empty() {
                 n.push_str("\n\n");
             }
-            n.push_str(&report);
+            n.push_str(text);
         }
-        Ok(())
     }
 
     /// Shared tail of applying a step (agent-written or coach-written).
@@ -3275,32 +3310,42 @@ impl Engine {
         }
         let plan = g.lk().plan_of_step(step_id).map_err(gate_err)?.clone();
         self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
-        if failed.is_empty() {
-            let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
-            report.push_str(&match next {
-                Some(s) => format!("\n\nNext: read {} and call veeria_propose for step {} (stepId {}).", s.file, s.order, s.id),
-                None => "\n\nAll steps are applied. Now call veeria_questions with one to three comprehension questions, then write a short wrap-up through the call path.".into(),
-            });
-        }
-        if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
-            self.0.bridge.resolve(&call, report);
-        } else if let Some(t) = self.0.st.lk().threads.get_mut(&plan.thread_id) {
-            // No agent turn is waiting (e.g. applied after a restart): tell it next time.
-            let n = t.note.get_or_insert_with(String::new);
-            if !n.is_empty() {
-                n.push_str("\n\n");
-            }
-            n.push_str(&format!(
-                "Step {} ({}) was applied while you were away.\n{report}",
-                step.order, step.file
-            ));
-        }
+        let as_proposed = coach_note.is_none()
+            && g.lk()
+                .proposal(step_id)
+                .is_ok_and(|p| p.hunks.iter().all(|h| h.decision == HunkDecision::Accepted));
+        let clean = failed.is_empty() && as_proposed;
         let (mood, line) = if failed.is_empty() {
             (LumiMood::Happy, "got it")
         } else {
             (LumiMood::Awake, "check failed")
         };
         self.status(&plan.thread_id, ThreadStatus::Working, mood, line);
+        if self.ahead_outcome(&plan, report.clone(), clean) {
+            return Ok(());
+        }
+        if failed.is_empty() {
+            let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
+            report.push_str(&match next {
+                Some(s) => format!(
+                    "\n\nNext: read {} and call veeria_propose for step {} (stepId {}).",
+                    s.file, s.order, s.id
+                ),
+                None => format!("\n\n{ALL_APPLIED}"),
+            });
+        }
+        if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
+            self.0.bridge.resolve(&call, report);
+        } else {
+            // No agent turn is waiting (e.g. applied after a restart): tell it next time.
+            self.add_note(
+                &plan.thread_id,
+                &format!(
+                    "Step {} ({}) was applied while you were away.\n{report}",
+                    step.order, step.file
+                ),
+            );
+        }
         Ok(())
     }
 
@@ -4049,6 +4094,10 @@ impl Engine {
             ),
         }
         g.lk().index.refresh();
+        self.drop_ahead(
+            &plan.thread_id,
+            "The person rewound the project to an earlier step. Stop and wait for their next message.",
+        );
         let plan = g.lk().plan(&plan.id).map_err(gate_err)?.clone();
         self.emit(ServerEvent::PlanUpdated { plan: plan.clone() });
         let note = format!(
@@ -5346,6 +5395,7 @@ impl Engine {
             .map(|t| t.thread.mode)
             .unwrap_or(ThreadMode::Review);
         let g = self.gate(&pid)?;
+        self.drop_ahead(thread_id, "This plan was replaced by a new one.");
         let (plan, graph) = {
             let mut gg = g.lk();
             gg.index.refresh();
@@ -5371,24 +5421,46 @@ impl Engine {
             serde_json::from_value(call.args.clone()).context("bad arguments")?;
         let pid = self.thread_project(thread_id)?;
         let g = self.gate(&pid)?;
+        if let Some(answer) = self.ahead_propose(thread_id, &g, call, &args)? {
+            return Ok(answer);
+        }
         let proposal = {
             let mut gg = g.lk();
             gg.index.refresh();
             gg.propose(args).map_err(gate_err)?
         };
-        for hid in &proposal.raised {
-            if let Some(h) = proposal.hunks.iter().find(|h| &h.id == hid) {
-                self.log_tuning("raised-by-core", h);
-            }
-        }
-        let step_id = proposal.step.id.clone();
         // Verify before review: the person never sees a proposal that fails the
         // syntax or type check on its first try; the agent gets it back, once.
-        let flagged = if proposal.step.mode == ThreadMode::Coach {
-            vec![]
-        } else {
-            self.pre_review(&pid, &proposal).await
-        };
+        let flagged = self.pre_review(&pid, &proposal).await;
+        if let Some(back) = self.send_back(&pid, thread_id, &g, &proposal, &flagged)? {
+            return Ok(Some(back));
+        }
+        // While the person reviews this step, the agent may draft the next.
+        let ahead = self.ahead_shown(thread_id, &call.id);
+        if !ahead {
+            self.0
+                .st
+                .lk()
+                .waits
+                .insert(Wait::Step(proposal.step.id.clone()), call.id.clone());
+        }
+        self.show_proposal(&pid, thread_id, &g, &proposal, flagged)
+            .await?;
+        self.pump(thread_id);
+        Ok(None)
+    }
+
+    /// Takes a proposal that fails the checks before review back from the gate and returns
+    /// what to tell the agent. None: it can be shown (it passed, or this is its second try).
+    fn send_back(
+        &self,
+        pid: &str,
+        thread_id: &str,
+        g: &Arc<Mutex<Gate>>,
+        p: &crate::gate::Proposal,
+        flagged: &[CheckResult],
+    ) -> Result<Option<String>> {
+        let step_id = p.step.id.clone();
         if !flagged.is_empty() && self.0.retried.lk().insert(step_id.clone()) {
             g.lk().withdraw(&step_id).map_err(gate_err)?;
             let problems = flagged
@@ -5397,27 +5469,40 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join("\n");
             self.log(
-                Some(&pid),
+                Some(pid),
                 LogSource::Engine,
                 LogLevel::Info,
                 format!(
                     "step {} ({}): the proposal failed {} before review; returned to the agent once",
-                    proposal.step.order,
-                    proposal.step.file,
+                    p.step.order,
+                    p.step.file,
                     flagged.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")
                 ),
             );
             self.0.metrics.retried(&self.0.store, thread_id, &step_id);
             return Ok(Some(format!(
                 "veeria checked this proposal before showing it to the person and it fails:\n{problems}\nThe person has not seen it. Fix the problems and call veeria_propose again for stepId {step_id} (file {}). This is the only time veeria sends a proposal back; a proposal that still fails goes to the person with the failures shown.",
-                proposal.step.file
+                p.step.file
             )));
         }
-        self.0
-            .st
-            .lk()
-            .waits
-            .insert(Wait::Step(step_id.clone()), call.id.clone());
+        Ok(None)
+    }
+
+    /// Puts a proposal in front of the person.
+    async fn show_proposal(
+        &self,
+        pid: &str,
+        thread_id: &str,
+        g: &Arc<Mutex<Gate>>,
+        proposal: &crate::gate::Proposal,
+        flagged: Vec<CheckResult>,
+    ) -> Result<()> {
+        let step_id = proposal.step.id.clone();
+        for hid in &proposal.raised {
+            if let Some(h) = proposal.hunks.iter().find(|h| &h.id == hid) {
+                self.log_tuning("raised-by-core", h);
+            }
+        }
         let pending = proposal
             .hunks
             .iter()
@@ -5427,14 +5512,14 @@ impl Engine {
             // One part at a time: the file opens with only the first part's guide
             // comment. Hints keep their lines in `before`; the editor places the
             // next part's comment when the person moves on.
-            let mut hints = Self::coach_hints(&proposal);
+            let mut hints = Self::coach_hints(proposal);
             hints.sort_by_key(|h| h.line);
             let (scaffold, _) = coach_scaffold(
                 &proposal.step.file,
                 &proposal.before,
                 hints.iter().take(1).cloned().collect(),
             );
-            let task = Self::coach_task(&proposal);
+            let task = Self::coach_task(proposal);
             self.0
                 .st
                 .lk()
@@ -5448,7 +5533,7 @@ impl Engine {
                 task: task.clone(),
                 scaffold,
             });
-            let (e, pid, sid) = (self.clone(), pid.clone(), step_id.clone());
+            let (e, pid, sid) = (self.clone(), pid.to_string(), step_id.clone());
             let (file, before) = (proposal.step.file.clone(), proposal.before.clone());
             tokio::spawn(
                 async move { e.coach_write_cases(&pid, &sid, &file, &before, &task).await },
@@ -5459,7 +5544,7 @@ impl Engine {
                 LumiMood::Look,
                 "your turn",
             );
-            return Ok(None);
+            return Ok(());
         }
         let graph = g.lk().step_graph(&step_id).map_err(gate_err)?;
         self.emit(ServerEvent::StepProposed {
@@ -5483,12 +5568,15 @@ impl Engine {
                 "your turn",
             );
         }
-        Ok(None)
+        Ok(())
     }
 
     /// The syntax and type checks on a proposal's text, before the person sees
     /// it. Returns the failures, named "... (before review)".
     async fn pre_review(&self, pid: &str, p: &crate::gate::Proposal) -> Vec<CheckResult> {
+        if p.step.mode == ThreadMode::Coach {
+            return vec![];
+        }
         let (sid, file) = (&p.step.id, &p.step.file);
         let mut out = vec![];
         match checks::syntax(sid, file, &p.after) {
@@ -6136,7 +6224,16 @@ impl Engine {
                 .keys()
                 .any(|w| self.wait_thread(&st, w).as_deref() == Some(thread_id))
         };
-        if waiting {
+        let in_review = !waiting && self.ahead_idle(thread_id);
+        if in_review {
+            self.emit(ServerEvent::AgentDelta {
+                thread_id: thread_id.into(),
+                message_id: String::new(),
+                text: String::new(),
+                done: Some(true),
+            });
+        }
+        if waiting || in_review {
             self.status(
                 thread_id,
                 ThreadStatus::AwaitingYou,
@@ -6603,8 +6700,19 @@ fn describe_steps(plan: &Plan) -> String {
         .filter(|s| s.status != StepStatus::Skipped)
         .map(|s| {
             format!(
-                "{}. stepId {} | file {} | mode {:?} | {}",
-                s.order, s.id, s.file, s.mode, s.intent
+                "{}. stepId {} | file {} | mode {:?} | {} | {}",
+                s.order,
+                s.id,
+                s.file,
+                s.mode,
+                match s.status {
+                    StepStatus::Planned => "to do",
+                    StepStatus::Proposed => "drafted, not shown yet",
+                    StepStatus::Reviewing => "in review with the person",
+                    StepStatus::Applied => "applied",
+                    StepStatus::Skipped => "skipped",
+                },
+                s.intent
             )
         })
         .collect::<Vec<_>>()
@@ -6932,6 +7040,10 @@ fn clip(s: &str, max: usize) -> String {
     }
     format!("{}\n… (cut)", &s[..end])
 }
+
+#[path = "ahead.rs"]
+mod ahead;
+pub(crate) use ahead::MAX_AHEAD;
 
 #[cfg(test)]
 #[path = "engine_flow_tests.rs"]

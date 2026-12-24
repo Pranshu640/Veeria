@@ -87,7 +87,7 @@ async fn next<T>(
 }
 
 /// A copy of the Taskly sample, opened in a fresh engine, with one thread bound to
-/// the scripted agent's session.
+/// the scripted agent's session. The agent waits for each review.
 async fn taskly(d: &Path) -> (Engine, PathBuf, Thread) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/sample/taskly");
     let root = d.join("taskly");
@@ -103,6 +103,7 @@ async fn taskly(d: &Path) -> (Engine, PathBuf, Thread) {
         .unwrap()
         .project
         .id;
+    e.gate(&pid).unwrap().lk().settings.work_ahead = false;
     let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
     e.0.st
         .lk()
@@ -383,4 +384,239 @@ async fn applied_steps_rewind_and_the_rewind_can_be_undone() {
     assert_eq!(read("src/tasks.js"), applied[0]);
     assert_eq!(read("src/users.js"), mine);
     e.shutdown().await;
+}
+
+/// Like `taskly`, with the agent allowed to draft ahead, a plan approved and its first
+/// step in review. Returns the plan, the step's hunks and the new texts of both files.
+struct AheadCase {
+    e: Engine,
+    root: PathBuf,
+    thread: Thread,
+    agent: Agent,
+    rx: broadcast::Receiver<ServerEvent>,
+    plan: Plan,
+    hunks: Vec<Hunk>,
+    texts: [String; 2],
+}
+
+async fn ahead_case(d: &Path) -> AheadCase {
+    let (e, root, thread) = taskly(d).await;
+    e.gate(&thread.project_id).unwrap().lk().settings.work_ahead = true;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+    let texts = [
+        tasks_after(&read("src/tasks.js")),
+        format!("{}\nexport const MAX_USERS = 1000;\n", read("src/users.js")),
+    ];
+    let (call, hunks) = propose(&agent, &mut rx, &plan.steps[0], &texts[0], json!([])).await;
+    // The agent isn't held up by the review: it is asked for the next step.
+    let told = agent.answer(&call).await;
+    assert!(told.contains("is with the person now"), "{told}");
+    assert!(told.contains("as a draft"), "{told}");
+    assert!(told.contains(&plan.steps[1].id), "{told}");
+    AheadCase {
+        e,
+        root,
+        thread,
+        agent,
+        rx,
+        plan,
+        hunks,
+        texts,
+    }
+}
+
+impl AheadCase {
+    async fn draft_second(&self) -> String {
+        let s = &self.plan.steps[1];
+        let call = self
+            .agent
+            .call(
+                "veeria_propose",
+                json!({"stepId": s.id, "file": s.file, "content": self.texts[1], "changes": []}),
+            )
+            .await;
+        for _ in 0..200 {
+            if self.status_of(1) == StepStatus::Proposed {
+                return call;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("step 2 was not drafted");
+    }
+
+    fn status_of(&self, i: usize) -> StepStatus {
+        let g = self.e.gate(&self.thread.project_id).unwrap();
+        let s = g.lk().step(&self.plan.steps[i].id).unwrap();
+        s.status
+    }
+
+    fn thread_status(&self) -> ThreadStatus {
+        self.e.0.st.lk().threads[&self.thread.id].thread.status
+    }
+
+    fn accept(&self, hunks: &[Hunk]) {
+        for h in hunks {
+            self.e
+                .hunk_decide(&h.id, HunkDecision::Accepted, None, None)
+                .unwrap();
+        }
+    }
+
+    async fn second_shown(&mut self) -> Vec<Hunk> {
+        let id = self.plan.steps[1].id.clone();
+        next(&mut self.rx, "step.proposed", |ev| match ev {
+            ServerEvent::StepProposed { step, hunks, .. } if step.id == id => Some(hunks),
+            _ => None,
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_drafted_step_is_shown_once_the_one_before_it_is_applied() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = ahead_case(d.path()).await;
+    assert_eq!(c.thread_status(), ThreadStatus::AwaitingYou);
+
+    // A step under review can't be swapped out.
+    let s1 = c.plan.steps[0].clone();
+    let again = c
+        .agent
+        .call(
+            "veeria_propose",
+            json!({"stepId": s1.id, "file": s1.file, "content": c.texts[0], "changes": []}),
+        )
+        .await;
+    let told = c.agent.answer(&again).await;
+    assert!(told.contains("is with the person already"), "{told}");
+
+    let call = c.draft_second().await;
+    assert_eq!(c.status_of(0), StepStatus::Reviewing);
+    let users = std::fs::read_to_string(c.root.join("src/users.js")).unwrap();
+    assert!(!users.contains("MAX_USERS"));
+
+    c.accept(&c.hunks);
+    c.e.step_apply(&s1.id).await.unwrap();
+    let hunks = c.second_shown().await;
+    assert_eq!(c.status_of(1), StepStatus::Reviewing);
+    c.accept(&hunks);
+    c.e.step_apply(&c.plan.steps[1].id).await.unwrap();
+    let users = std::fs::read_to_string(c.root.join("src/users.js")).unwrap();
+    assert!(users.contains("MAX_USERS"));
+
+    // One answer carries both outcomes and the last task.
+    let told = c.agent.answer(&call).await;
+    assert_eq!(told.matches("src/").count().min(2), 2, "{told}");
+    assert!(told.contains("veeria_questions"), "{told}");
+    assert!(!c.e.is_ahead(&c.thread.id));
+    c.e.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_rejection_drops_the_drafts_written_on_top_of_it() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = ahead_case(d.path()).await;
+    let call = c.draft_second().await;
+    let (first, rest) = c.hunks.split_first().unwrap();
+    c.e.hunk_decide(
+        &first.id,
+        HunkDecision::Rejected,
+        None,
+        Some("not like this".into()),
+    )
+    .unwrap();
+    c.accept(rest);
+    c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
+
+    let told = c.agent.answer(&call).await;
+    assert!(told.contains("not like this"), "{told}");
+    assert!(told.contains("were dropped"), "{told}");
+    let s2 = c.plan.steps[1].clone();
+    assert!(told.contains(&s2.id), "{told}");
+    assert_eq!(c.status_of(1), StepStatus::Planned);
+
+    // Proposed again, it goes to the person directly.
+    let text = c.texts[1].clone();
+    let (_, hunks) = propose(&c.agent, &mut c.rx, &s2, &text, json!([])).await;
+    assert!(!hunks.is_empty());
+    c.e.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_draft_in_progress_when_an_edit_lands_is_not_shown() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ahead_case(d.path()).await;
+    // The person rejects something while the agent is still writing step 2.
+    let (first, rest) = c.hunks.split_first().unwrap();
+    c.e.hunk_decide(&first.id, HunkDecision::Rejected, None, None)
+        .unwrap();
+    c.accept(rest);
+    c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
+    assert_eq!(c.thread_status(), ThreadStatus::Working);
+
+    let s2 = &c.plan.steps[1];
+    let call = c
+        .agent
+        .call(
+            "veeria_propose",
+            json!({"stepId": s2.id, "file": s2.file, "content": c.texts[1], "changes": []}),
+        )
+        .await;
+    let told = c.agent.answer(&call).await;
+    assert!(told.contains("was not shown"), "{told}");
+    assert!(told.contains("REJECTED"), "{told}");
+    assert_eq!(c.status_of(1), StepStatus::Planned);
+    c.e.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancelling_drops_the_drafts_and_frees_the_agent() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ahead_case(d.path()).await;
+    let call = c.draft_second().await;
+    c.e.cancel(&c.thread.id).await.unwrap();
+    let told = c.agent.answer(&call).await;
+    assert!(told.contains("Cancelled by the person"), "{told}");
+    assert_eq!(c.status_of(0), StepStatus::Reviewing);
+    assert_eq!(c.status_of(1), StepStatus::Planned);
+    c.e.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_draft_survives_the_agents_turn_ending() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = ahead_case(d.path()).await;
+    // The agent stops instead of drafting: the thread still waits for the person.
+    c.e.turn_idle(&c.thread.id);
+    assert_eq!(c.thread_status(), ThreadStatus::AwaitingYou);
+    // It comes back and drafts.
+    c.draft_second().await;
+    c.accept(&c.hunks);
+    c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
+    assert!(!c.second_shown().await.is_empty());
+    c.e.shutdown().await;
+}
+
+#[tokio::test]
+async fn news_after_the_agents_turn_ended_starts_the_next_one() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ahead_case(d.path()).await;
+    c.e.turn_idle(&c.thread.id);
+    c.accept(&c.hunks);
+    c.e.step_apply(&c.plan.steps[0].id).await.unwrap();
+    // No model can answer here, so the new turn fails and the news is kept for the
+    // person's next message instead of getting lost.
+    for _ in 0..500 {
+        let note = c.e.0.st.lk().threads[&c.thread.id].note.clone();
+        if let Some(n) = note.filter(|n| n.contains("Carry on with the plan")) {
+            assert!(n.contains(&c.plan.steps[1].id), "{n}");
+            c.e.shutdown().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the agent never heard that step 1 was applied");
 }
