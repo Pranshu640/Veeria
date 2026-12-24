@@ -7,11 +7,13 @@ use std::process::Stdio;
 use std::time::Duration;
 use veeria_protocol::{CheckResult, LspDiagnostic, Severity};
 
-/// Syntax check with tree-sitter (first-class languages only).
+/// Syntax check with tree-sitter (JavaScript, TypeScript and Python). The Go, Rust and
+/// Java grammars trail their languages (Go's `new("x")` does not parse yet), so a syntax
+/// error there proves nothing; those projects rely on the check command.
 pub fn syntax(step_id: &str, file: &str, text: &str) -> Option<CheckResult> {
     let fs = graph::parse(file, text)?;
     let lang = graph::lang::Lang::from_path(file)?;
-    if !lang.is_first_class() {
+    if !lang.is_first_class() || lang.is_typed() {
         return None;
     }
     Some(CheckResult {
