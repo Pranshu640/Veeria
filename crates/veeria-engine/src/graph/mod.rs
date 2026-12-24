@@ -3,6 +3,7 @@
 
 pub mod lang;
 pub mod symbols;
+mod typed;
 pub mod walk;
 
 use lang::Lang;
@@ -226,6 +227,28 @@ impl ProjectIndex {
         }
         let mut m: HashMap<(&str, &str), (u32, bool)> = HashMap::new();
         for (f, fs) in self.files() {
+            let lang = Lang::from_path(f);
+            if lang.is_some_and(|l| l.is_typed()) {
+                for call in fs
+                    .symbols
+                    .iter()
+                    .flat_map(|s| s.calls.iter().map(move |c| (s.class.as_deref(), c)))
+                    .chain(fs.top_level_calls.iter().map(|c| (None, c)))
+                {
+                    let (class, call) = call;
+                    let Some(cands) = defs.get(&call.name) else {
+                        continue;
+                    };
+                    let (picked, certain) = narrow(lang, f, class, call, cands);
+                    let to: HashSet<&str> = picked.iter().map(|d| &*d.file).collect();
+                    for to in to.into_iter().filter(|to| *to != f.as_str()) {
+                        let e = m.entry((f.as_str(), to)).or_insert((0, false));
+                        e.0 += 1;
+                        e.1 |= certain;
+                    }
+                }
+                continue;
+            }
             let lang_ok = Lang::from_path(f).is_some_and(|l| l.is_first_class());
             let sites = fs
                 .symbols
@@ -298,7 +321,9 @@ impl ProjectIndex {
         class: Option<&str>,
         calls: &[symbols::Call],
     ) -> Vec<(&Def, bool)> {
-        let lang_ok = Lang::from_path(file).is_some_and(|l| l.is_first_class());
+        let lang = Lang::from_path(file);
+        let typed = lang.is_some_and(|l| l.is_typed());
+        let lang_ok = lang.is_some_and(|l| l.is_first_class());
         let defs = &self.lookup().defs;
         let mut out: Vec<(&Def, bool)> = vec![];
         let mut seen: HashSet<(&str, &str)> = HashSet::new();
@@ -306,6 +331,15 @@ impl ProjectIndex {
             let Some(cands) = defs.get(&c.name) else {
                 continue;
             };
+            if typed {
+                let (picked, certain) = narrow(lang, file, class, c, cands);
+                for d in picked {
+                    if seen.insert((&*d.file, d.qualified.as_str())) {
+                        out.push((d, certain));
+                    }
+                }
+                continue;
+            }
             let self_call = matches!(
                 c.receiver.as_deref(),
                 Some("this") | Some("self") | Some("cls")
@@ -332,6 +366,98 @@ impl ProjectIndex {
             }
         }
         out
+    }
+}
+
+/// More methods than this share the name: without types, none of them is worth showing.
+const MAX_GUESSES: usize = 4;
+
+/// The definitions a call in Go, Rust or Java may reach, and whether that is certain.
+/// Packages, modules and types say more here than in JavaScript or Python, so a call to
+/// `strings.Split` never points at the project's own `Split`.
+fn narrow<'a>(
+    lang: Option<Lang>,
+    file: &str,
+    class: Option<&str>,
+    call: &symbols::Call,
+    cands: &'a [Def],
+) -> (Vec<&'a Def>, bool) {
+    let dir = |f: &str| f.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let here = dir(file);
+    let pick = |keep: &dyn Fn(&Def) -> bool| -> Vec<&'a Def> {
+        cands.iter().filter(|d| keep(d)).collect()
+    };
+    let sure = |v: Vec<&'a Def>| {
+        let one = v.len() == 1;
+        (v, one)
+    };
+    match call.receiver.as_deref() {
+        Some("self") | Some("this") => {
+            let mine = pick(&|d| &*d.file == file && d.class.as_deref() == class);
+            if !mine.is_empty() {
+                return sure(mine);
+            }
+            // A type's methods may be spread over its package's files.
+            sure(pick(&|d| {
+                class.is_some() && d.class.as_deref() == class && dir(&d.file) == here
+            }))
+        }
+        None => {
+            // Inside a class, Java's bare calls reach its own methods first.
+            if lang == Some(Lang::Java) {
+                let mine = pick(&|d| &*d.file == file && d.class.as_deref() == class);
+                if !mine.is_empty() {
+                    return sure(mine);
+                }
+            }
+            let free = |d: &Def| lang == Some(Lang::Java) || d.class.is_none();
+            let same_file = pick(&|d| &*d.file == file && free(d));
+            if !same_file.is_empty() {
+                return sure(same_file);
+            }
+            let same_dir = pick(&|d| dir(&d.file) == here && free(d));
+            // Go: a bare name is this package's, or built in.
+            if !same_dir.is_empty() || lang == Some(Lang::Go) {
+                return sure(same_dir);
+            }
+            sure(pick(&free))
+        }
+        Some(on) => {
+            let scoped = on.ends_with("::");
+            let on = on.trim_end_matches("::");
+            let on_type = pick(&|d| d.class.as_deref() == Some(on));
+            if !on_type.is_empty() {
+                return sure(on_type);
+            }
+            let in_module = pick(&|d| {
+                let d_dir = dir(&d.file);
+                let name = d.file.rsplit('/').next().unwrap_or_default();
+                let stem = name.split('.').next().unwrap_or_default();
+                d.class.is_none()
+                    && match lang {
+                        Some(Lang::Go) => d_dir != here && d_dir.rsplit('/').next() == Some(on),
+                        Some(Lang::Rust) => {
+                            scoped && (stem == on || d_dir.rsplit('/').next() == Some(on))
+                        }
+                        _ => false,
+                    }
+            });
+            if !in_module.is_empty() {
+                return sure(in_module);
+            }
+            // A type or module from outside the project.
+            let outside = scoped
+                || (lang == Some(Lang::Java) && on.starts_with(|c: char| c.is_ascii_uppercase()));
+            let guesses = if outside {
+                vec![]
+            } else {
+                pick(&|d| d.class.is_some())
+            };
+            if guesses.len() > MAX_GUESSES {
+                return (vec![], false);
+            }
+            (guesses, false)
+        }
     }
 }
 
@@ -1152,5 +1278,109 @@ mod tests {
         let want: Vec<_> = want.into_iter().collect();
         assert!(want.len() > 5, "{want:?}");
         assert_eq!(idx.file_calls(), want);
+    }
+
+    fn index(files: &[(&str, &str)]) -> ProjectIndex {
+        let mut idx = ProjectIndex::new("/nowhere");
+        for (f, src) in files {
+            idx.set_file(f, src);
+        }
+        idx
+    }
+
+    fn calls_from(idx: &ProjectIndex, file: &str, sym: &str) -> Vec<(String, bool)> {
+        let s = idx.file(file).unwrap().symbols.iter();
+        let s = s.clone().find(|s| s.qualified == sym).unwrap();
+        idx.resolve_calls(file, s)
+    }
+
+    #[test]
+    fn go_calls_follow_packages_and_receivers() {
+        let idx = index(&[
+            (
+                "cmd/main.go",
+                "package main\nfunc main() { s := api.New(); s.Start(); strings.Split(a); run() }\n",
+            ),
+            ("cmd/run.go", "package main\nfunc run() {}\n"),
+            (
+                "api/server.go",
+                "package api\ntype Server struct{}\nfunc New() *Server { return nil }\nfunc (s *Server) Start() { s.routes() }\n",
+            ),
+            (
+                "api/routes.go",
+                "package api\nfunc (srv *Server) routes() { run() }\n",
+            ),
+            ("text/split.go", "package text\nfunc Split() {}\n"),
+        ]);
+        assert_eq!(
+            calls_from(&idx, "cmd/main.go", "main"),
+            vec![
+                ("api/server.go::New".into(), true),
+                ("api/server.go::Server.Start".into(), false),
+                ("cmd/run.go::run".into(), true),
+            ]
+        );
+        assert_eq!(
+            calls_from(&idx, "api/server.go", "Server.Start"),
+            vec![("api/routes.go::Server.routes".into(), true)]
+        );
+        // `run` belongs to another package.
+        assert_eq!(calls_from(&idx, "api/routes.go", "Server.routes"), vec![]);
+        // The code map and the callers agree with the call resolution.
+        let pairs: Vec<_> = idx.file_calls().into_iter().map(|(p, _)| p).collect();
+        assert!(pairs.contains(&("api/server.go".into(), "api/routes.go".into())));
+        assert!(!pairs.iter().any(|(_, to)| to == "text/split.go"));
+    }
+
+    #[test]
+    fn rust_and_java_calls_follow_types_and_modules() {
+        let idx = index(&[
+            (
+                "src/main.rs",
+                "fn main() { let c = Config::load(); config::check(&c); fs::read(p); String::new(); c.save(); }\n",
+            ),
+            (
+                "src/config.rs",
+                "pub struct Config;\nimpl Config { pub fn load() -> Self { Self::new() } fn new() -> Self { Config } fn save(&self) {} }\npub fn check(c: &Config) {}\n",
+            ),
+            ("src/disk.rs", "pub fn read() {}\n"),
+        ]);
+        assert_eq!(
+            calls_from(&idx, "src/main.rs", "main"),
+            vec![
+                ("src/config.rs::Config.load".into(), true),
+                ("src/config.rs::check".into(), true),
+                ("src/config.rs::Config.save".into(), false),
+            ]
+        );
+        assert_eq!(
+            calls_from(&idx, "src/config.rs", "Config.load"),
+            vec![("src/config.rs::Config.new".into(), true)]
+        );
+        let idx = index(&[
+            (
+                "shop/Cart.java",
+                "class Cart {\n  int total() { return sum() + Tax.of(1) + Math.max(1, 2) + new Rate().value(); }\n  int sum() { return 0; }\n}\n",
+            ),
+            (
+                "shop/Tax.java",
+                "class Tax {\n  static int of(int n) { return n; }\n  static int max(int a) { return a; }\n}\n",
+            ),
+            (
+                "shop/Rate.java",
+                "class Rate {\n  Rate() {}\n  int value() { return 1; }\n}\n",
+            ),
+        ]);
+        let mut got = calls_from(&idx, "shop/Cart.java", "Cart.total");
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("shop/Cart.java::Cart.sum".into(), true),
+                ("shop/Rate.java::Rate.Rate".into(), true),
+                ("shop/Rate.java::Rate.value".into(), false),
+                ("shop/Tax.java::Tax.of".into(), true),
+            ]
+        );
     }
 }
