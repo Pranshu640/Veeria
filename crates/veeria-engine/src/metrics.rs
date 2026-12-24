@@ -502,7 +502,7 @@ fn mean(v: &[u64]) -> Option<f64> {
 }
 
 fn share(n: u64, of: u64) -> Option<f64> {
-    (of > 0).then(|| n as f64 / of as f64)
+    (of > 0).then_some(n as f64 / of as f64)
 }
 
 fn finish(a: Acc) -> Row {
