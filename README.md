@@ -57,7 +57,7 @@ Routine changes go through on their own, and only the risky ones stop you. Switc
 2. **The agent plans first.** You get a short plan: which files, in what order, and why each step is needed. Each step is tagged by risk. You can edit or approve the plan before a line is written.
 3. **One file at a time.** The agent works through the plan step by step, never touching more than one file per step, so every change stays small enough to understand.
 4. **Review matches the risk.**
-   - **Mechanical** changes (formatting only, in JavaScript, TypeScript and Python) apply on their own when the parser proves the code is identical. Anything else, any always-risky path and anything the agent marks risky is always shown to you.
+   - **Mechanical** changes (formatting only, in JavaScript, TypeScript, Python, Go, Rust and Java) apply on their own when the parser proves the code is identical. Anything else, any always-risky path and anything the agent marks risky is always shown to you.
    - **Routine** changes need one confirm per function.
    - **Risky** changes (auth, data, payments, concurrency, public APIs) are reviewed hunk by hunk, inline in the editor, with the agent's reasoning next to each one.
 5. **Checks run after each step.** Type checks and diagnostics run automatically, so problems surface at the step that caused them, not at the end.
@@ -112,7 +112,7 @@ veeria has a calm, paper-like light theme and a neutral dark theme. A small pixe
 
 ## Status
 
-veeria is in early development. The core loop works end to end: agent mode, plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support; other languages open and edit fine with basic support. Pre-launch builds are out for macOS (signed and notarized), Windows and Linux. See [Download](#download).
+veeria is in early development. The core loop works end to end: agent mode, plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support. Go, Rust and Java get the parser-backed Flow view, code map and per-function review, without language server features yet; other languages open and edit fine with basic support. Pre-launch builds are out for macOS (signed and notarized), Windows and Linux. See [Download](#download).
 
 ## Run it from source
 
