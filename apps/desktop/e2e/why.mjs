@@ -55,7 +55,7 @@ check('closing goes back to catching up', await visible(page.getByRole('region',
 // A line outside any function says so.
 await store((f) => window.__store.getState().open(f), 'src/server.ts');
 await code.first().click();
-await page.keyboard.press('Control+k');
+await page.keyboard.press('ControlOrMeta+k');
 await page.keyboard.type('Why is this code');
 await page.keyboard.press('Enter');
 check('no function there', await visible(page.getByText('There is no function at line', { exact: false })));
