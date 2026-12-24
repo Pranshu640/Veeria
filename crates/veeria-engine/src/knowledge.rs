@@ -4,7 +4,8 @@
 //! text), so knowledge goes stale by itself: when the function changes, records about
 //! the old version stop counting, and when a rewind brings the old version back they
 //! count again. Records come from things the person did anyway: reviewing a hunk,
-//! writing code, following a walkthrough, answering a question, reading a brief.
+//! writing code, following a walkthrough, answering a question, reading a brief, and
+//! committing changes before or outside veeria.
 
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +38,8 @@ pub enum How {
     Reviewed,
     /// Read its brief or its walkthrough stop.
     Read,
+    /// Changed it in one of their own commits, outside veeria (see history.rs).
+    Committed,
     /// Its change landed without being opened.
     Skimmed,
     /// Answered a question about it wrong.
@@ -50,7 +53,7 @@ impl How {
         match self {
             How::Right | How::Known => OwnLevel::Understood,
             How::Wrote => OwnLevel::Wrote,
-            How::Reviewed | How::Read => OwnLevel::Reviewed,
+            How::Reviewed | How::Read | How::Committed => OwnLevel::Reviewed,
             How::Skimmed | How::Missed => OwnLevel::Skimmed,
             How::Later => OwnLevel::Unseen,
         }
@@ -123,7 +126,7 @@ pub fn fingerprint(file: &str, text: &str) -> String {
     format!("{h:016x}")
 }
 
-fn is_function(s: &Symbol) -> bool {
+pub(crate) fn is_function(s: &Symbol) -> bool {
     s.kind != NodeKind::Class && s.qualified != TOP_LEVEL
 }
 

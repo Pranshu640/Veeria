@@ -12,17 +12,17 @@ export function SinceView({ id }: { id: string }) {
   const cut = id.lastIndexOf('::');
   const file = id.slice(0, cut);
   const symbol = id.slice(cut + 2);
-  const [at, setAt] = useState<{ line: number; day: string } | null>(null);
+  const [at, setAt] = useState<{ line: number; day: string; commit: string } | null>(null);
   return (
     <TextDiff
       path={file}
       title={symbol}
-      note={at ? `what changed since you knew it on ${at.day}` : 'what changed since you knew it'}
+      note={`what changed since you knew it${at ? ` on ${at.day}${at.commit ? ` · ${at.commit}` : ''}` : ''}`}
       line={at?.line}
       load={async () => {
         const c = (await call('learn_since', { projectId: projectId(), file, symbol })) as KnownCode | null;
         if (!c) throw new Error('Nothing has changed since you last knew this function.');
-        setAt({ line: c.start, day: new Date(c.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) });
+        setAt({ line: c.start, day: new Date(c.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), commit: c.commit });
         return { before: c.known, now: c.now, start: c.start };
       }}
     />

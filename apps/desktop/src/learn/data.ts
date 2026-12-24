@@ -17,14 +17,31 @@ interface LearnData {
 
 export const useLearn = create<LearnData>(() => ({ own: null, graph: null, graphLoading: false, error: null }));
 
+/** One look at the commit history at a time, shared by whoever asks meanwhile. */
+const scans = new Map<string, Promise<number>>();
+function scanHistory(projectId: string) {
+  let scan = scans.get(projectId);
+  if (!scan) {
+    scan = (call('learn_history', { projectId }) as Promise<number>).catch(() => 0).finally(() => scans.delete(projectId));
+    scans.set(projectId, scan);
+  }
+  return scan;
+}
+
 let ownSeq = 0;
 export async function refreshOwnership() {
   const p = useStore.getState().project;
   if (!p) { useLearn.setState({ own: null }); return; }
   const n = ++ownSeq;
-  try {
+  const current = () => n === ownSeq && useStore.getState().project?.id === p.id;
+  const get = async () => {
     const own = (await call('ownership_get', { projectId: p.id })) as ProjectOwnership;
-    if (n === ownSeq && useStore.getState().project?.id === p.id) useLearn.setState({ own });
+    if (current()) useLearn.setState({ own });
+  };
+  try {
+    await get();
+    // The first look at a long history takes seconds, so the answer without it shows first.
+    if ((await scanHistory(p.id)) && current()) await get();
   } catch (err) {
     if (n === ownSeq) useLearn.setState({ error: String(err).replace(/^Error: /, '') });
   }

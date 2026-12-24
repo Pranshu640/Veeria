@@ -497,17 +497,21 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
         .unwrap();
     assert_eq!((again, asked.lk().len()), (b, 1));
     let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
-    let since = |symbol| e.learn_since(&pid, "src/tasks.js", symbol).unwrap();
-    assert_eq!(since("createTask"), None, "never known");
+    let since = || async {
+        e.learn_since(&pid, "src/tasks.js", "createTask")
+            .await
+            .unwrap()
+    };
+    assert_eq!(since().await, None, "never known");
     e.learn_mark(&pid, "src/tasks.js", "createTask", LearnMark::Read)
         .unwrap();
-    assert_eq!(since("createTask"), None, "known as it is");
+    assert_eq!(since().await, None, "known as it is");
     std::fs::write(
         root.join("src/tasks.js"),
         text.replace("A task needs a title", "Give the task a title"),
     )
     .unwrap();
-    let code = since("createTask").unwrap();
+    let code = since().await.unwrap();
     assert!(code.known.contains("A task needs a title"), "{code:?}");
     assert!(code.now.contains("Give the task a title"), "{code:?}");
     e.learn_brief(&pid, "src/tasks.js", "createTask")
@@ -572,4 +576,62 @@ async fn the_agent_hears_what_the_person_has_not_read() {
         .unwrap();
     assert!(e.learn_after(&plan).contains("one comprehension question"));
     assert_eq!(e.learn_before(&plan), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_you_committed_yourself_counts_as_known() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let pid = e.thread_project(&t.id).unwrap();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+    };
+    git(&["config", "user.name", "Ada"]);
+    git(&["config", "user.email", "ada@x.dev"]);
+    let commit = |author: &str, from: &str, to: &str| {
+        let p = root.join("src/tasks.js");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains(from));
+        std::fs::write(&p, text.replace(from, to)).unwrap();
+        git(&["commit", "-qam", "Reword the error", "--author", author]);
+    };
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-qm",
+        "Start",
+        "--allow-empty",
+        "--author",
+        "Dana <dana@x.dev>",
+    ]);
+    commit("Ada <ada@x.dev>", "A task needs a title", "Give it a title");
+    assert_eq!(e.learn_history(&pid).await.unwrap(), 1);
+    assert_eq!(
+        e.learn_history(&pid).await.unwrap(),
+        0,
+        "HEAD has not moved"
+    );
+    assert!(e.ownership_get(&pid).unwrap().catch_up.is_empty());
+
+    // A teammate changes it later: the list says so, and names the commit.
+    // Commit times have whole seconds.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    commit("Dana <dana@x.dev>", "Give it a title", "Title missing");
+    assert_eq!(e.learn_history(&pid).await.unwrap(), 0);
+    let own = e.ownership_get(&pid).unwrap();
+    assert_eq!(own.catch_up.len(), 1, "{:#?}", own.catch_up);
+    assert_eq!(own.catch_up[0].reason, CatchUpReason::Outside);
+    let code = e
+        .learn_since(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(code.known.contains("Give it a title"), "{code:?}");
+    assert_eq!(code.commit, "Reword the error, by Dana");
 }

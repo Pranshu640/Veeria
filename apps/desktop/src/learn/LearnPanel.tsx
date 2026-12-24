@@ -44,12 +44,12 @@ export function LearnPanel() {
         <div className="vx-learn-meter">
           <div className="vx-learn-meter-top"><span>How well you know this project</span><span className="mono">{avg}%</span></div>
           <span className="vx-own-bar big"><span style={{ width: `${avg}%` }} /></span>
-          <span className="muted">{rows.length} of {code} code files touched in veeria</span>
+          <span className="muted">{rows.length} of {code} code files you've worked on</span>
         </div>
         <button className="btn sm vx-learn-map" onClick={() => useStore.getState().open(LEARN_TAB)}><Icon name="flow" size={13} /> Open the code map</button>
 
         <div className="vx-learn-sec">Files</div>
-        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Files show up here once you review a change, edit one yourself or follow a walkthrough.</p>}
+        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Files show up here once you review a change, edit or commit one yourself, or follow a walkthrough.</p>}
         {rows.map((f) => {
           const p = f.file;
           const fi = fileIcon(p);

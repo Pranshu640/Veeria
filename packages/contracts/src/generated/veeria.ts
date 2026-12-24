@@ -487,7 +487,12 @@ start: number,
 /**
  * When they last knew it, ms since the epoch.
  */
-at: number, };
+at: number, 
+/**
+ * The newest commit that changed it since, "subject, by author"; empty when there
+ * is none, like for a change that is not committed yet.
+ */
+commit: string, };
 
 /**
  * The short version of a function, written from its code, its callers and the change
@@ -515,6 +520,12 @@ callers: Array<string>, check?: QuickCheck, };
  * The brief for one function: what it does, what changed, what to watch for.
  */
 export type LearnBriefGet = { projectId: string, file: string, symbol: string, };
+
+/**
+ * Counts functions you changed in your own commits as known. Answers with how many
+ * records are new; cheap when nothing was committed since.
+ */
+export type LearnHistoryScan = { projectId: string, };
 
 /**
  * What you did with a function: read its brief, said you know it, put it off until it

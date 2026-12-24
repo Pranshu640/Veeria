@@ -584,6 +584,9 @@ wire! {
         pub start: u32,
         /// When they last knew it, ms since the epoch.
         pub at: u64,
+        /// The newest commit that changed it since, "subject, by author"; empty when there
+        /// is none, like for a change that is not committed yet.
+        pub commit: String,
     }
 
     /// One file in the code map.
@@ -1281,6 +1284,9 @@ pub mod calls {
         pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
         /// A function next to the last version of it you knew.
         pub struct LearnSinceGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// Counts functions you changed in your own commits as known. Answers with how many
+        /// records are new; cheap when nothing was committed since.
+        pub struct LearnHistoryScan { pub project_id: Id }
         /// Records what you did with a function in its current form.
         pub struct LearnMarkSet { pub project_id: Id, pub file: String, pub symbol: String, pub mark: LearnMark }
         /// File-level code map from the call graph. `folder` limits it to one subtree.

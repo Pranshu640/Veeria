@@ -118,7 +118,7 @@ export const useCatchUpList = () => useLearn((s) => s.own?.catchUp ?? EMPTY);
 export const REASON: Record<CatchUpReason, string> = {
   unread: 'Landed without you opening it',
   changed: 'Changed since you knew it',
-  outside: 'Changed outside veeria since you read it',
+  outside: 'Changed outside veeria since you knew it',
   missed: 'You missed the question on this one',
 };
 

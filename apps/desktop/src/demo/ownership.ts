@@ -95,7 +95,7 @@ export function demoSince(file: string, symbol: string): KnownCode | null {
   const was = find(TASKLY_FILES[file] ?? '', symbol);
   const is = find(useStore.getState().files[file] ?? '', symbol);
   if (!was || !is || was.text === is.text) return null;
-  return { known: was.text, now: is.text, start: is.start, at: Date.now() - 864e5 };
+  return { known: was.text, now: is.text, start: is.start, at: Date.now() - 864e5, commit: '' };
 }
 
 function catchUp(): CatchUpItem[] {

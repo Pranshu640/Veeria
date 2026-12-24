@@ -57,6 +57,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-learn-brief`
 - `allow-learn-mark`
 - `allow-learn-since`
+- `allow-learn-history`
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`
@@ -920,6 +921,32 @@ Enables the learn_brief command without any pre-configured scope.
 <td>
 
 Denies the learn_brief command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-history`
+
+</td>
+<td>
+
+Enables the learn_history command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-history`
+
+</td>
+<td>
+
+Denies the learn_history command without any pre-configured scope.
 
 </td>
 </tr>

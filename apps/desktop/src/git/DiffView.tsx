@@ -80,8 +80,7 @@ export function TextDiff({ path, title, note, line, load }: { path: string; titl
     <div className="vx-diff">
       <div className="vx-crumbs">
         <span className="muted">{title}</span>
-        <span className="muted">· {note}</span>
-        <span style={{ flex: 1 }} />
+        <span className="muted vx-ellipsis" style={{ flex: '1 1 0' }} title={note}>· {note}</span>
         <div className="vx-seg">
           <button className={!inline ? 'on' : ''} onClick={() => { setInline(false); localStorage.setItem('veeria.diffInline', '0'); }}>Side by side</button>
           <button className={inline ? 'on' : ''} onClick={() => { setInline(true); localStorage.setItem('veeria.diffInline', '1'); }}>Inline</button>

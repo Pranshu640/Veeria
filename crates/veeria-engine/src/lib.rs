@@ -8,6 +8,7 @@ pub mod commands;
 pub mod engine;
 pub mod gate;
 pub mod graph;
+pub mod history;
 pub mod hunks;
 pub mod keys;
 pub mod knowledge;
