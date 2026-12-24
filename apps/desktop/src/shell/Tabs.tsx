@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useStore, FLOW_TAB, SETTINGS_TAB, isViewTab, groupView } from '../state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, REVIEW_TAB, isViewTab, groupView } from '../state/store';
 import { Icon } from './Icon';
 import { fileIcon } from './Explorer';
 import { DIFF_PREFIX } from '../git/SourceControl';
@@ -14,6 +14,7 @@ function label(t: string) {
   if (t === FLOW_TAB) return 'Flow view';
   if (t === SETTINGS_TAB) return 'Settings';
   if (t === SHORTCUTS_TAB) return 'Keyboard shortcuts';
+  if (t === REVIEW_TAB) return 'Task review';
   if (t === LEARN_TAB) return 'Code map';
   if (t.startsWith(DIFF_PREFIX)) return `${t.split('/').pop()} (diff)`;
   if (t.startsWith(SINCE_PREFIX)) return `${t.split('::').pop()} (what changed)`;

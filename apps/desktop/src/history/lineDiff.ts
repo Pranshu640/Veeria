@@ -1,42 +1,76 @@
-/** Lines added and removed going from `a` to `b` (LCS on lines; large files fall back to a set count). */
-export function lineDiff(a: string | undefined, b: string | undefined): { added: number; removed: number } {
-  const x = a ? a.split('\n') : [];
-  const y = b ? b.split('\n') : [];
-  if (x.length * y.length > 4_000_000) {
-    const ys = new Set(y);
-    const xs = new Set(x);
-    return { added: y.filter((l) => !xs.has(l)).length, removed: x.filter((l) => !ys.has(l)).length };
-  }
-  // One row of the LCS table at a time.
-  let prev = new Array<number>(y.length + 1).fill(0);
-  for (let i = 1; i <= x.length; i++) {
-    const cur = new Array<number>(y.length + 1).fill(0);
-    for (let j = 1; j <= y.length; j++) cur[j] = x[i - 1] === y[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
-    prev = cur;
-  }
-  const common = prev[y.length];
-  return { added: y.length - common, removed: x.length - common };
-}
-
 export type DiffLine = { kind: ' ' | '+' | '-'; text: string };
 
-/** Line-by-line diff from `a` to `b` for showing; null when the files are too large to compare here. */
+/** Past this many changed lines the two texts have little in common, and comparing them gets slow. */
+const MAX_EDITS = 4000;
+
+/** Line-by-line diff from `a` to `b` (Myers), removed lines before added ones; null when they differ too much to compare. */
 export function lineOps(a: string | undefined, b: string | undefined): DiffLine[] | null {
   const x = a ? a.split('\n') : [];
   const y = b ? b.split('\n') : [];
-  if (x.length * y.length > 1_000_000 || x.length + y.length > 20_000) return null;
-  // Full LCS table, walked from the start.
-  const w = y.length + 1;
-  const t = new Uint32Array((x.length + 1) * w);
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--)
-      t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-  const out: DiffLine[] = [];
-  let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { out.push({ kind: ' ', text: x[i] }); i++; j++; }
-    else if (j < y.length && (i >= x.length || t[i * w + j + 1] >= t[(i + 1) * w + j])) out.push({ kind: '+', text: y[j++] });
-    else out.push({ kind: '-', text: x[i++] });
+  // One side empty needs no comparing, however long the other is.
+  if (!x.length || !y.length) return [...x.map((text): DiffLine => ({ kind: '-', text })), ...y.map((text): DiffLine => ({ kind: '+', text }))];
+  let head = 0;
+  while (head < x.length && head < y.length && x[head] === y[head]) head++;
+  let tail = 0;
+  while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+  const same = (text: string): DiffLine => ({ kind: ' ', text });
+  const mid = middle(x.slice(head, x.length - tail), y.slice(head, y.length - tail));
+  return mid && [...x.slice(0, head).map(same), ...mid, ...x.slice(x.length - tail).map(same)];
+}
+
+function middle(x: string[], y: string[]): DiffLine[] | null {
+  const n = x.length, m = y.length;
+  if (!n || !m) return [...x.map((text): DiffLine => ({ kind: '-', text })), ...y.map((text): DiffLine => ({ kind: '+', text }))];
+  const max = Math.min(n + m, MAX_EDITS);
+  // v[k + off]: how far down `x` the best path on diagonal k has come. One copy per edit count, to walk back.
+  const off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace: Int32Array[] = [];
+  let found = -1;
+  for (let d = 0; d <= max && found < 0; d++) {
+    trace.push(v.slice(off - d - 1, off + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let i = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      while (i < n && i - k < m && x[i] === y[i - k]) i++;
+      v[off + k] = i;
+      if (i >= n && i - k >= m) { found = d; break; }
+    }
   }
-  return out;
+  if (found < 0) return null;
+  const back: DiffLine[] = [];
+  let i = n, j = m;
+  for (let d = found; d > 0; d--) {
+    // trace[d] starts at diagonal -d-1.
+    const at = (k: number) => trace[d][k + d + 1];
+    const k = i - j;
+    const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
+    const pi = at(down ? k + 1 : k - 1);
+    const pj = pi - (down ? k + 1 : k - 1);
+    while (i > pi && j > pj && x[i - 1] === y[j - 1] && !(down ? i === pi && j === pj + 1 : i === pi + 1 && j === pj)) { back.push({ kind: ' ', text: x[--i] }); j--; }
+    if (down) back.push({ kind: '+', text: y[--j] });
+    else back.push({ kind: '-', text: x[--i] });
+  }
+  while (i > 0) back.push({ kind: ' ', text: x[--i] });
+  return grouped(back.reverse());
+}
+
+/** Within a run of changes, everything removed comes before everything added. */
+function grouped(ops: DiffLine[]): DiffLine[] {
+  const out: DiffLine[] = [];
+  let plus: DiffLine[] = [];
+  for (const o of ops) {
+    if (o.kind === '+') { plus.push(o); continue; }
+    if (o.kind === ' ') { out.push(...plus); plus = []; }
+    out.push(o);
+  }
+  return [...out, ...plus];
+}
+
+/** Lines added and removed going from `a` to `b`; texts too different to compare fall back to a set count. */
+export function lineDiff(a: string | undefined, b: string | undefined): { added: number; removed: number } {
+  const ops = lineOps(a, b);
+  if (ops) return { added: ops.filter((o) => o.kind === '+').length, removed: ops.filter((o) => o.kind === '-').length };
+  const x = a!.split('\n'), y = b!.split('\n');
+  const xs = new Set(x), ys = new Set(y);
+  return { added: y.filter((l) => !xs.has(l)).length, removed: x.filter((l) => !ys.has(l)).length };
 }

@@ -188,7 +188,12 @@ pub struct Start {
     pub events: Events,
     /// The API key, for a native provider (never stored by the session's owner).
     pub key: Option<String>,
+    /// Asked when a native model ends its turn: what it still has to do, if anything.
+    pub owed: Option<Owed>,
 }
+
+/// Says what the agent left unfinished, in words for it.
+pub type Owed = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// One live CLI conversation for a thread.
 pub enum Session {
@@ -335,6 +340,7 @@ pub async fn ask_once(
             mcp_url,
             events: tx,
             key,
+            owed: None,
         },
     )
     .await?;

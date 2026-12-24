@@ -11,7 +11,7 @@ import { ago } from '../history/HistoryPanel';
 import { FlowView } from '../flow/FlowView';
 import { CodeEditor } from '../editor/CodeEditor';
 import { AgentPanel } from './AgentPanel';
-import { useBrief, askAbout, type BriefTab } from './brief';
+import { useBrief, askAbout, openReview, type BriefTab } from './brief';
 
 /**
  * Agent mode: your threads on the left, the conversation in the middle, and a live
@@ -345,6 +345,7 @@ function ReportTab() {
       </section>
       <div className="vx-brief-actions">
         <button className="btn sm" disabled={working} onClick={writeUp}>Write it up in chat</button>
+        {r.applied > 0 && <button className="btn sm" onClick={openReview}>Review all changes</button>}
         <button className="btn ghost sm" onClick={() => { usePrefs.getState().setPref('layout', 'editor'); useStore.getState().open(FLOW_TAB); }}>Full flow view</button>
       </div>
     </div>
