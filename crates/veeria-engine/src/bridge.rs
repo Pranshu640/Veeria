@@ -342,7 +342,7 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 6);
 
         // A call blocks until the engine resolves it.
         let pending = tokio::spawn(post(json!({"jsonrpc":"2.0","id":3,"method":"tools/call",

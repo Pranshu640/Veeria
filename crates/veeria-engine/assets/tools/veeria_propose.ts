@@ -43,7 +43,8 @@ export default tool({
     "Propose the edits for ONE plan step (one file). This is the only way to change files. Give either 'content' (the whole new file) " +
     "or 'edits' (exact search/replace pairs), plus one entry in 'changes' per function/method/component you touch, each with a review tier " +
     "and a one-line tier reason that follows the veeria risk guidelines. Blocks until the person has reviewed the step; returns what they " +
-    "accepted, rejected (with reasons) or rewrote, and check results.",
+    "accepted, rejected (with reasons) or rewrote, and check results. Or it returns at once and asks you to draft the " +
+    "next step while they review; do that right away.",
   args: {
     stepId: tool.schema.string().describe("The stepId from the approved plan"),
     file: tool.schema.string().describe("The step's file (must match the plan)"),

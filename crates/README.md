@@ -38,7 +38,7 @@ what was accepted, rejected (with reasons) or rewritten.
 ## Rules the engine enforces
 
 - Every plan step names exactly one file inside the project.
-- Steps run in order; a proposal for another step or another file is refused with an explanation the agent can act on.
+- Steps are reviewed in order; a proposal for another step or another file is refused with an explanation the agent can act on. The exception is a draft of the next step, see "Working ahead".
 - Changes become hunks grouped by function (a new file is split into one card per function).
 - Tiers: **mechanical** only when a tool proves it (whitespace/formatting, import order; Python indentation counts as code) and is applied automatically; **routine** and **risky** are the agent's call per `assets/risk-guidelines.md` (v1), plus raise-only checks: no annotation, risky path from settings, "review everything", removing a function other files call, and patterns for the guideline rules. Nothing lowers a tier. Raises are logged to the `tier_corrections` table in veeria.db to tune the guidelines.
 - Risky hunks cannot be confirmed as a group. `step_apply` refuses while anything is pending, and refuses (marks stale) if the file changed on disk meanwhile.
@@ -53,6 +53,51 @@ asks the file's language server (ty, or TypeScript 7) for errors in the text
 before and after the step. Only errors the step added fail it, matched by code
 and message. With no server, or no answer within 30 s, the check is skipped
 and the skip is noted in the Output panel.
+
+## The agent's project map
+
+`map.rs` turns the call graph into something the agent can start from. A session's first
+message carries a ranked outline (about 1,500 tokens): files that match the words, names and
+open file of the message, the files they call and are called by, and the code the rest of the
+project leans on. The `veeria_map` tool answers later questions at once: a file's outline, a
+function with its callers and callees, or the closest files for a few words. Edges known
+only by name are marked `?`, and left out when the name is a common one.
+
+Try it on a project: `cargo run -p veeria-engine --example map -- <folder> "<message>"`.
+
+## Trust per folder
+
+`folderTrust` in the project settings gives a folder a level; the longest matching folder
+wins and `.` is the whole project. It is a personal setting: veeria ignores it in a repo's
+`.veeria/settings.json`, which can only ask for more review.
+
+- **Careful**: every change in it is risky, so each needs its own decision.
+- **Balanced**: the rules above.
+- **Autopilot**: routine changes are accepted on their own, and a step with nothing else is
+  applied. They are marked `auto`, count as unread, and so land in Learn's catch-up list.
+
+Autopilot never covers a change any rule made risky, one that fails the checks before
+review, a second step for the same file in a plan (mostly a fix for a failed check), or a
+file that decides what runs: dotfiles, manifests, build config, scripts, agent rules.
+
+## Working ahead
+
+While the person reviews a step, the agent drafts the next ones (`ahead.rs`), so the next
+file is ready when they finish. `veeria_propose` then returns at once with the step to
+draft instead of blocking. The agent gets up to two steps ahead, then its call waits.
+
+- Drafts stay in the engine and the step shows as `proposed` ("drafted"). A draft becomes a
+  proposal, with the same checks before review, once the steps before it are applied, so
+  review stays one step at a time and in order.
+- A draft assumes the steps before it went through as proposed. When one is rejected,
+  edited, fails a check or no longer fits its file, later drafts are dropped and the agent
+  is told why before it proposes them again.
+- Only steps veeria writes, for a file no open step touches, can be drafted.
+- A new message, cancel, rewind or a new plan drops the drafts. They are not kept across
+  restarts.
+- If the agent's turn ends early, the outcome of the review starts its next one.
+
+`workAhead` in the project settings turns this off.
 
 ## Call graph
 

@@ -496,7 +496,7 @@ function PlanCard() {
                     </div>
                   ) : (
                     <span className="muted" style={{ fontSize: 11.5 }}>
-                      {st.mode === 'coach' ? 'you write' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status}
+                      {st.mode === 'coach' ? 'you write' : st.status === 'reviewing' ? `${decided} of ${hs.length} decided` : st.status === 'proposed' ? 'drafted' : st.status}
                     </span>
                   )}
                   <span className="mono muted vx-step-syms" title={st.plannedSymbols.join(', ')}>{st.plannedSymbols.join(', ')}</span>
@@ -539,6 +539,7 @@ function StepCard({ stepId }: { stepId: string }) {
   const auto = hs.filter((h) => h.tier === 'mechanical');
   const open = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending').length;
   const applied = step.status === 'applied';
+  const later = hs.filter((h) => h.auto && h.tier === 'routine').length;
   const pendingUnits = units.filter((u) => unitDecision(u.hunkIds.map((id) => hunks[id])) === 'pending');
   const routineOpen = pendingUnits.filter((u) => u.tier === 'routine').length;
   const riskyOpen = pendingUnits.length - routineOpen;
@@ -551,6 +552,7 @@ function StepCard({ stepId }: { stepId: string }) {
         <Icon name="check" size={14} stroke={2.2} color="var(--added)" />
         <span>Step {step.order} applied</span>
         <span className="mono muted vx-ellipsis">{step.file}</span>
+        {later > 0 && <span className="tag" title="Applied on its own: this folder is on Autopilot. It waits in Learn until you have read it.">read later</span>}
       </div>
     );
   }
