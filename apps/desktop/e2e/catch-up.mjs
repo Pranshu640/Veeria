@@ -86,6 +86,17 @@ check('the two versions open', await visible(page.locator('.vx-diff-host .modifi
 check('the tab is named after the function', await page.getByRole('tab', { name: 'postRegister (what changed)' }).count() === 1 || await page.getByText('postRegister (what changed)').count() > 0);
 await page.waitForTimeout(400);
 await shot('6-since');
+
+// Source control says it too, once the change is committed.
+await card.getByRole('button', { name: 'Stop catching up' }).click();
+await store(() => window.__store.getState().setPanel('changes'));
+await page.locator('.vx-scm-commit textarea').fill('Rename the cookie');
+await page.getByRole('button', { name: 'Commit all' }).click();
+const knew = page.getByRole('button', { name: '1 function you knew has changed' });
+check('source control lists code you knew that changed', await visible(knew));
+await shot('7-pull');
+await knew.click();
+check('and opens it in Learn', await visible(card.getByText('code you knew', { exact: false })));
 check('no page errors', errs.length === 0);
 if (errs.length) console.log(errs);
 await browser.close();

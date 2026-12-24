@@ -133,6 +133,19 @@ export function TaskCatchUp() {
   );
 }
 
+/** One line under pull: code you knew that others (or the agent) have changed since. `besides`
+ *  are the files about to be committed, which have their own line. */
+export function PullCatchUp({ besides }: { besides: string[] }) {
+  const on = usePrefs((p) => p.catchUpHints);
+  const mine = useCatchUpList().filter((i) => (i.reason === 'outside' || i.reason === 'changed') && !besides.includes(i.file));
+  if (!on || !mine.length) return null;
+  return (
+    <button className="btn ghost sm vx-scm-suggest" title="What changed in each one, and a short brief" onClick={() => startCatchUp(mine, 'code you knew')}>
+      <Icon name="learn" size={12} /> {functions(mine.length)} you knew {mine.length === 1 ? 'has' : 'have'} changed
+    </button>
+  );
+}
+
 /** One line above the commit button: what a reviewer could ask you about that you haven't read. */
 export function CommitCatchUp({ files }: { files: string[] }) {
   const on = usePrefs((p) => p.catchUpHints);

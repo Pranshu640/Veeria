@@ -69,7 +69,7 @@ export function ownOf(own: ProjectOwnership | null, file: string): { level: OwnL
 
 /**
  * Keeps ownership fresh: on project open, and a moment after anything that can change it
- * (a decided hunk, an applied step, graded questions, a file created or deleted).
+ * (a decided hunk, an applied step, graded questions, a file created or deleted), or when a panel that shows it opens.
  */
 export function wireLearn() {
   let prev = useStore.getState();
@@ -82,6 +82,8 @@ export function wireLearn() {
       useLearn.setState({ own: null, graph: null, graphLoading: false, error: null });
       if (s.project) void refreshOwnership();
     } else if (s.hunks !== prev.hunks || s.plan !== prev.plan || s.feed !== prev.feed || s.tree !== prev.tree) soon();
+    // A pull or a commit in a terminal changes none of those, so look again when it is about to be seen.
+    else if (s.panel !== prev.panel && (s.panel === 'learn' || s.panel === 'changes')) soon();
     prev = s;
   });
 }

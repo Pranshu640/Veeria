@@ -3,7 +3,7 @@ import { useStore, stepHunks, projectId, dirtyPaths } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
-import { CommitCatchUp } from '../learn/CatchUpCard';
+import { CommitCatchUp, PullCatchUp } from '../learn/CatchUpCard';
 import { showChord } from '../commands/registry';
 
 export const DIFF_PREFIX = 'diff://';
@@ -116,6 +116,7 @@ export function SourceControl() {
             {opErr && <span className="vx-scm-err">{opErr}</span>}
           </div>
           {status && <SyncBar status={status} onError={setOpErr} />}
+          <PullCatchUp besides={(staged.length ? staged : unstaged).map((f) => f.path)} />
           {staged.length > 0 && (
             <FileGroup title="Staged" files={staged} staged onAll={() => void op(() => git.unstage(staged.map((f) => f.path)))} onOne={(f) => void op(() => git.unstage([f.path]))} />
           )}
