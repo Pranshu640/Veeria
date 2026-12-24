@@ -989,13 +989,32 @@ mod tests {
         }
     }
 
+    /// Output that arrives just after the shell exits must not restart the wait for the
+    /// background process that still holds the pipe.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_process_is_not_waited_for() {
+        let d = tempfile::tempdir().unwrap();
+        let (chunks, _ignored) = tokio::sync::mpsc::unbounded_channel();
+        let (_keep_open, stop) = tokio::sync::oneshot::channel();
+        let limit = Duration::from_secs(60);
+        let f = crate::commands::run_for("sleep 20 & echo ok", d.path(), limit, chunks, stop)
+            .await
+            .unwrap();
+        assert!(
+            !f.timed_out && f.ms < 10_000,
+            "waited for sleep: {} ms",
+            f.ms
+        );
+        crate::commands::signal_group(f.pid.unwrap(), libc::SIGKILL);
+    }
+
     /// A passing check that leaves a process in the background holding its
     /// output used to wait for that process and report a timeout.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_background_process_does_not_time_out_a_passing_check() {
         let d = tempfile::tempdir().unwrap();
-        let started = std::time::Instant::now();
         let r = command(
             "s",
             d.path(),
@@ -1005,10 +1024,6 @@ mod tests {
         .await;
         assert!(r.passed, "{:?}", r.detail);
         assert!(r.detail.unwrap().contains("tests passed"));
-        assert!(
-            started.elapsed() < Duration::from_secs(8),
-            "waited for sleep"
-        );
         let pid = std::fs::read_to_string(d.path().join("pid")).unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         let alive = std::process::Command::new("kill")
