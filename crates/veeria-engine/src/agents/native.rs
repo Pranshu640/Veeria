@@ -788,6 +788,81 @@ fn mark_last_users(messages: &mut [Value], n: usize) {
     }
 }
 
+/// How long a reply may go without a byte (providers send keep-alives while a model thinks).
+const STREAM_SILENCE: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// A failed call that may well work in a moment.
+#[derive(Debug)]
+struct Hiccup {
+    text: String,
+    /// The provider said "too many requests".
+    limited: bool,
+    /// Seconds it asked to wait.
+    after: Option<f64>,
+}
+
+impl std::fmt::Display for Hiccup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Hiccup {}
+
+impl Hiccup {
+    fn new(text: String) -> Hiccup {
+        Hiccup {
+            text,
+            limited: false,
+            after: None,
+        }
+    }
+
+    /// How long to wait before the next try, after `tries` retries. None: give up. `seed`
+    /// spreads threads that failed together.
+    fn wait(&self, tries: u32, seed: &str) -> Option<std::time::Duration> {
+        const MOST: f64 = 30.0;
+        let most_tries = if self.limited && self.after.is_none() {
+            // It could be the daily limit; the free pool moves on from one of those.
+            1
+        } else {
+            3
+        };
+        if tries >= most_tries {
+            return None;
+        }
+        let secs = match self.after {
+            Some(s) if s > MOST => return None,
+            Some(s) => s.max(0.0) + 0.5,
+            None => 1.5 * 3f64.powi(tries as i32),
+        };
+        let spread = seed.bytes().map(u32::from).sum::<u32>() % 100;
+        Some(std::time::Duration::from_secs_f64(
+            secs * (1.0 + f64::from(spread) / 400.0),
+        ))
+    }
+}
+
+/// Whether a failed request can pass on its own soon.
+fn passes(status: u16, text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    let lasting = [
+        "quota",
+        "insufficient",
+        "billing",
+        "credit",
+        "per day",
+        "per-day",
+        "daily",
+        "free usage limit",
+    ];
+    matches!(
+        status,
+        408 | 425 | 429 | 500 | 502 | 503 | 504 | 520..=524 | 529
+    ) && !lasting.iter().any(|l| t.contains(l))
+        && !super::compact::is_context_error(text)
+}
+
 struct Turn {
     api: Api,
     key: String,
@@ -838,13 +913,13 @@ impl Turn {
         for _ in 0..MAX_STEPS {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
             self.compact(&budget, false);
-            let reply = match self.call_model(&message_id).await {
+            let reply = match self.call_with_retries(&message_id).await {
                 // Too large for the model after all: compact harder, try once more.
                 Err(e)
                     if super::compact::is_context_error(&e.to_string())
                         && self.compact(&budget, true) =>
                 {
-                    self.call_model(&message_id).await?
+                    self.call_with_retries(&message_id).await?
                 }
                 r => r?,
             };
@@ -946,6 +1021,32 @@ impl Turn {
         (c, text)
     }
 
+    /// `call_model`, tried again when the provider had a hiccup: a busy or failing
+    /// server, a lost connection, a short rate limit. Real errors (a bad key, no credit,
+    /// a daily limit) come back at once.
+    async fn call_with_retries(&self, message_id: &str) -> Result<Reply> {
+        let mut tries = 0;
+        loop {
+            let e = match self.call_model(message_id).await {
+                Ok(r) => return Ok(r),
+                Err(e) => e,
+            };
+            let Some(wait) = e
+                .downcast_ref::<Hiccup>()
+                .and_then(|h| h.wait(tries, message_id))
+            else {
+                return Err(e);
+            };
+            tries += 1;
+            self.send(AgentEvent::Note(format!(
+                "{}: {e}; trying again in {:.0} s",
+                self.api.name(),
+                wait.as_secs_f64().ceil()
+            )));
+            tokio::time::sleep(wait).await;
+        }
+    }
+
     async fn call_model(&self, message_id: &str) -> Result<Reply> {
         let style = self.api.style();
         let mut body = {
@@ -959,11 +1060,25 @@ impl Turn {
         let r = authed(self.api, http().post(url), &self.key)
             .json(&body)
             .send()
-            .await?;
+            .await
+            .map_err(|e| Hiccup::new(format!("could not reach it ({})", e.without_url())))?;
         let status = r.status();
         if !status.is_success() {
+            let after = r
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()?.trim().parse::<f64>().ok());
             let text = r.text().await.unwrap_or_default();
-            return Err(anyhow!("{}", error_text(status, &text)));
+            let text = error_text(status, &text);
+            if !passes(status.as_u16(), &text) {
+                return Err(anyhow!("{text}"));
+            }
+            return Err(Hiccup {
+                text,
+                limited: status.as_u16() == 429,
+                after,
+            }
+            .into());
         }
         let is_sse = r
             .headers()
@@ -988,8 +1103,28 @@ impl Turn {
         // Bytes until a whole line is in: a chunk can end inside a UTF-8 character.
         let mut buf: Vec<u8> = vec![];
         let mut finished = false;
-        while let Some(chunk) = stream.next().await {
-            buf.extend_from_slice(&chunk?);
+        // Text the person has seen already must not come twice, so a reply that breaks
+        // off after some is not asked for again.
+        let broke = |reply: &Reply, why: String| -> anyhow::Error {
+            if reply.text.is_empty() {
+                Hiccup::new(why).into()
+            } else {
+                anyhow!("{why}")
+            }
+        };
+        loop {
+            let chunk = match tokio::time::timeout(STREAM_SILENCE, stream.next()).await {
+                Ok(Some(Ok(c))) => c,
+                Ok(None) => break,
+                Ok(Some(Err(_))) => break,
+                Err(_) => {
+                    return Err(broke(
+                        &reply,
+                        format!("no answer for {} s", STREAM_SILENCE.as_secs()),
+                    ))
+                }
+            };
+            buf.extend_from_slice(&chunk);
             while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
                 let raw: Vec<u8> = buf.drain(..=nl).collect();
                 let line = String::from_utf8_lossy(&raw);
@@ -1023,8 +1158,9 @@ impl Turn {
             }
         }
         if !finished {
-            return Err(anyhow!(
-                "the connection closed before the reply was complete"
+            return Err(broke(
+                &reply,
+                "the connection closed before the reply was complete".into(),
             ));
         }
         Ok(reply)
@@ -1720,5 +1856,94 @@ mod tests {
         assert!(grep(d.path(), &json!({"pattern": "tw."}))
             .unwrap()
             .contains("a.py:2: two"));
+    }
+
+    #[test]
+    fn only_passing_failures_are_tried_again() {
+        assert!(passes(503, "overloaded (503)"));
+        assert!(passes(
+            429,
+            "Rate limit reached, 30 requests per minute (429)"
+        ));
+        assert!(!passes(429, "You exceeded your current quota (429)"));
+        assert!(!passes(401, "bad key (401)"));
+        assert!(!passes(402, "Insufficient credits (402)"));
+
+        let h = |limited, after| Hiccup {
+            text: String::new(),
+            limited,
+            after,
+        };
+        assert!(h(false, None).wait(2, "a").is_some());
+        assert!(h(false, None).wait(3, "a").is_none());
+        // A limit with no end in sight goes to the next free model soon.
+        assert!(h(true, None).wait(1, "a").is_none());
+        assert!(h(true, Some(7.0)).wait(2, "a").unwrap().as_secs() >= 7);
+        assert!(h(true, Some(3600.0)).wait(0, "a").is_none());
+    }
+
+    /// A provider that is busy, then drops the connection, then answers.
+    #[tokio::test]
+    async fn a_turn_survives_a_flaky_provider() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let sse = [("content-type", "text/event-stream")];
+                    match n {
+                        0 => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "0")], "busy")
+                            .into_response(),
+                        1 => (sse, ": keep-alive\n\n").into_response(),
+                        _ => (
+                            sse,
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // OpenAI's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_OPENAI", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::OpenAi,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+            },
+        )
+        .unwrap();
+        n.prompt("m", "hello", &[]).await.unwrap();
+        let (mut text, mut notes) = (String::new(), 0);
+        loop {
+            let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv())
+                .await
+                .expect("an event")
+                .unwrap();
+            match ev {
+                AgentEvent::Delta { text: t, .. } => text.push_str(&t),
+                AgentEvent::Note(_) => notes += 1,
+                AgentEvent::Error(e) => panic!("{e}"),
+                AgentEvent::Idle => break,
+                _ => {}
+            }
+        }
+        assert_eq!((text.as_str(), notes), ("Done.", 2));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 }
