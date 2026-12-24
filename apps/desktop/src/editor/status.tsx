@@ -73,7 +73,7 @@ export function trackEditor(ed: Editor, path: string) {
 
 /* ---------- Status bar items ---------- */
 
-const LANGS = ['typescript', 'javascript', 'python', 'json', 'markdown', 'css', 'html', 'yaml', 'rust', 'go', 'shell', 'sql', 'plaintext'];
+const LANGS = ['typescript', 'javascript', 'python', 'json', 'markdown', 'css', 'html', 'yaml', 'rust', 'go', 'java', 'shell', 'sql', 'plaintext'];
 
 function langName(id: string) {
   const l = monaco.languages.getLanguages().find((x) => x.id === id);
