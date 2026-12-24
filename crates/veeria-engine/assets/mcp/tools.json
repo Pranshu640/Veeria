@@ -50,7 +50,7 @@
   },
   {
     "name": "veeria_propose",
-    "description": "Propose the edits for ONE plan step (one file). This is the only way to change files. Give either 'content' (the whole new file) or 'edits' (exact search/replace pairs), plus one entry in 'changes' per function/method/component you touch, each with a review tier and a one-line tier reason that follows the veeria risk guidelines. Blocks until the person has reviewed the step; returns what they accepted, rejected (with reasons) or rewrote, and check results.",
+    "description": "Propose the edits for ONE plan step (one file). This is the only way to change files. Give either 'content' (the whole new file) or 'edits' (exact search/replace pairs), plus one entry in 'changes' per function/method/component you touch, each with a review tier and a one-line tier reason that follows the veeria risk guidelines. Blocks until the person has reviewed the step; returns what they accepted, rejected (with reasons) or rewrote, and check results. Or it returns at once and asks you to draft the next step while they review; do that right away.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -129,6 +129,16 @@
         "reason": { "type": "string", "description": "One short sentence: why you want to run it" }
       },
       "required": ["command", "reason"]
+    }
+  },
+  {
+    "name": "veeria_map",
+    "description": "Look things up in veeria's map of the code: who calls a function and what it calls, or a file's outline with line numbers. Give a file path, a function name (\"name\", \"Class.name\" or \"file::name\"), or a few words to find the closest files; leave it empty for the whole project. Use it before you change a function's behaviour or signature, and instead of searching for call sites. Read-only and answers at once.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "A file path, a function name, or a few words" }
+      }
     }
   }
 ]

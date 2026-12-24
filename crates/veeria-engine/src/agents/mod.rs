@@ -302,7 +302,7 @@ pub fn instructions(agent_md: &str) -> String {
             "Use read, grep, glob and list to understand",
             "Use your read and search tools to understand",
         )
-        + "\n\n# veeria's tools\n\nveeria's tools (veeria_clarify, veeria_plan, veeria_propose, veeria_questions,\nveeria_run) come from the MCP server named veeria. Their calls can take a long\ntime because they wait for the person: that is expected, keep waiting.\n"
+        + "\n\n# veeria's tools\n\nveeria's tools (veeria_clarify, veeria_plan, veeria_propose, veeria_questions,\nveeria_run, veeria_map) come from the MCP server named veeria. All but veeria_map\ncan take a long time because they wait for the person: that is expected, keep\nwaiting.\n"
 }
 
 /// What a one-question session is told (explanations, answers and grading).
