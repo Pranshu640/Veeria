@@ -507,3 +507,58 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
         .unwrap();
     assert_eq!(asked.lk().len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_hears_what_the_person_has_not_read() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let (s1, s2) = (plan.steps[0].clone(), plan.steps[1].clone());
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(
+        &agent,
+        &mut rx,
+        &s1,
+        &tasks_after(&original),
+        json!([{"symbol": "createTask", "tier": "risky"}, {"symbol": "listTasks", "tier": "routine"}, {"symbol": "clampLimit", "tier": "routine", "reason": "keeps lists small"}]),
+    )
+    .await;
+    e.hunk_viewed(&hunk(&hunks, "listTasks").id).unwrap();
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+
+    let plan = e
+        .gate_for_plan(&plan.id)
+        .unwrap()
+        .1
+        .lk()
+        .thread_plan(&t.id)
+        .unwrap()
+        .clone();
+    let ask = e.learn_after(&plan);
+    assert!(
+        ask.contains("- clampLimit in src/tasks.js, lines "),
+        "{ask}"
+    );
+    assert!(!ask.contains("listTasks"), "{ask}");
+    assert!(e.learn_before(&plan).contains("- clampLimit in"));
+
+    // A plan that stays out of that file says nothing about it.
+    let mut elsewhere = plan.clone();
+    elsewhere.steps = vec![s2];
+    assert_eq!(e.learn_before(&elsewhere), "");
+
+    // Once it is read, one question is enough.
+    let pid = e.thread_project(&t.id).unwrap();
+    e.learn_mark(&pid, "src/tasks.js", "clampLimit", LearnMark::Read)
+        .unwrap();
+    assert!(e.learn_after(&plan).contains("one comprehension question"));
+    assert_eq!(e.learn_before(&plan), "");
+}

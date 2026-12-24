@@ -9,6 +9,8 @@ use crate::knowledge::{self, Change, How, Known};
 const CODE_LINES: usize = 160;
 /// How much of the code around a call shows how a caller uses the function.
 const CALL_CONTEXT: usize = 3;
+/// Most functions named to the agent at once.
+const NAMED: usize = 5;
 
 impl Engine {
     fn save_known(&self, project_id: &str, rows: Vec<Known>) {
@@ -92,6 +94,44 @@ impl Engine {
             }
         }
         self.save_known(pid, rows);
+    }
+
+    /// What the agent hears when a plan is approved: functions in the plan's files that
+    /// changed without the person reading them. Empty when there are none.
+    pub(super) fn learn_before(&self, plan: &Plan) -> String {
+        let gaps = self.unread(plan, |i| plan.steps.iter().any(|s| s.file == i.file));
+        if gaps.is_empty() {
+            return String::new();
+        }
+        format!(
+            "The person has not read the current version of these functions:\n{}\nWhen a change edits or calls one, start its reason with what that function does today, in half a sentence. Do not mention that they have not read it.\n",
+            named(&gaps)
+        )
+    }
+
+    /// What the agent hears after a plan's last step: what to ask about.
+    pub(super) fn learn_after(&self, plan: &Plan) -> String {
+        let gaps = self.unread(plan, |i| i.plan_id.as_ref() == Some(&plan.id));
+        if gaps.is_empty() {
+            return "Now call veeria_questions with one comprehension question, about the change most likely to surprise someone later.".into();
+        }
+        format!(
+            "Now call veeria_questions with one to three comprehension questions. These changes landed without the person opening them, most important first:\n{}\nAsk about these, and set each question's file, startLine and endLine to the function it is about.",
+            named(&gaps)
+        )
+    }
+
+    fn unread(&self, plan: &Plan, wanted: impl Fn(&CatchUpItem) -> bool) -> Vec<CatchUpItem> {
+        let found = self
+            .thread_project(&plan.thread_id)
+            .and_then(|pid| self.ownership_get(&pid));
+        match found {
+            Ok(own) => own.catch_up.into_iter().filter(|i| wanted(i)).collect(),
+            Err(e) => {
+                tracing::warn!("reading what you know: {e}");
+                vec![]
+            }
+        }
     }
 
     /// Records what the person did with a function in its current form.
@@ -178,6 +218,20 @@ fn last_change(
         why.push_str(&format!(" {}", h.reason));
     }
     Some((before, why))
+}
+
+fn named(items: &[CatchUpItem]) -> String {
+    items
+        .iter()
+        .take(NAMED)
+        .map(|i| {
+            format!(
+                "- {} in {}, lines {}-{}",
+                i.symbol, i.file, i.lines.start, i.lines.end
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn cut(text: &str, lines: usize) -> String {

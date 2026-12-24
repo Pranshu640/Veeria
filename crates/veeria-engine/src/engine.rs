@@ -2699,8 +2699,9 @@ impl Engine {
         if let Some(call) = self.take_wait(&Wait::Plan(plan_id.into())) {
             let first = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
             self.0.bridge.resolve(&call, format!(
-                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}",
+                "The person approved the plan. Steps (propose them in this order, one at a time):\n{}\n{}{}",
                 describe_steps(&plan),
+                self.learn_before(&plan),
                 first.map(|s| format!("Now read {} and call veeria_propose for stepId {}.", s.file, s.id)).unwrap_or_default()
             ));
         }
@@ -3176,7 +3177,7 @@ impl Engine {
             let next = plan.steps.iter().find(|s| s.status == StepStatus::Planned);
             report.push_str(&match next {
                 Some(s) => format!("\n\nNext: read {} and call veeria_propose for step {} (stepId {}).", s.file, s.order, s.id),
-                None => "\n\nAll steps are applied. Now call veeria_questions with one to three comprehension questions, then write a short wrap-up through the call path.".into(),
+                None => format!("\n\nAll steps are applied. {} Then write a short wrap-up through the call path.", self.learn_after(&plan)),
             });
         }
         if let Some(call) = self.take_wait(&Wait::Step(step_id.into())) {
