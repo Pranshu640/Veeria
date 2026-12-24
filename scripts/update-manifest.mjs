@@ -19,7 +19,9 @@ if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
 }
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'desktop');
-const { version } = JSON.parse(readFileSync(join(desktop, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+const { version, plugins } = JSON.parse(readFileSync(join(desktop, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+// Both files are base64 of a comment line and a base64 line that holds the key's id in bytes 2 to 10.
+const keyId = (text) => Buffer.from(Buffer.from(text, 'base64').toString().split('\n')[1] ?? '', 'base64').subarray(2, 10).toString('hex');
 // The updater keys macOS as "darwin"; the file name keeps the name the app and the installers use.
 const target = system.replace(/^macos-/, 'darwin-');
 const platforms = {};
@@ -29,9 +31,16 @@ for (const f of files) {
   const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '' };
   // pnpm is a .cmd file on Windows, which needs a shell; run the CLI's own script instead.
   execFileSync(process.execPath, [join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'signer', 'sign', '--app-version', version, path], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+  const signature = readFileSync(`${path}.sig`, 'utf8').trim();
+  // Installed copies would refuse every file of this release.
+  if (keyId(signature) !== keyId(plugins.updater.pubkey)) {
+    rmSync(`${path}.sig`);
+    console.error('This key does not belong to plugins.updater.pubkey in tauri.conf.json.');
+    process.exit(1);
+  }
   platforms[`${target}-${kind}`] = {
     url: `https://github.com/Pranshu640/Veeria/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(basename(path))}`,
-    signature: readFileSync(`${path}.sig`, 'utf8').trim(),
+    signature,
   };
   // The signature travels in the JSON.
   rmSync(`${path}.sig`);
