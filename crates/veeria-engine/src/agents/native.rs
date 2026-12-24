@@ -320,6 +320,8 @@ fn is_chat_model(api: Api, id: &str, m: &Value) -> bool {
 
 /// Steps (model calls) one turn may take before veeria stops it.
 const MAX_STEPS: usize = 60;
+/// The same calls in a row before veeria stops a model that is stuck.
+const MAX_REPEATS: usize = 5;
 /// Most tool calls one model reply may make.
 const MAX_CALLS: usize = 64;
 /// Largest file the read tool opens.
@@ -685,8 +687,10 @@ pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec
                     .calls
                     .iter()
                     .map(|c| {
+                        // Some providers refuse a history with arguments that aren't JSON.
+                        let valid = serde_json::from_str::<Value>(&c.args).is_ok();
                         let mut v = json!({"id": c.id, "type": "function",
-                            "function": {"name": c.name, "arguments": if c.args.is_empty() { "{}" } else { &c.args }}});
+                            "function": {"name": c.name, "arguments": if valid { &c.args } else { "{}" }}});
                         if let Some(x) = &c.extra {
                             v["extra_content"] = x.clone();
                         }
@@ -910,6 +914,8 @@ impl Turn {
     async fn run(&self) -> Result<()> {
         let style = self.api.style();
         let budget = super::compact::Budget::from_env();
+        let mut last_calls: Vec<(String, String)> = vec![];
+        let mut repeats = 0;
         for _ in 0..MAX_STEPS {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
             self.compact(&budget, false);
@@ -937,6 +943,7 @@ impl Turn {
                 if c.id.is_empty() {
                     c.id = format!("call_{i}_{}", &message_id[4..]);
                 }
+                *c = familiar(std::mem::take(c));
             }
             let reply = Reply {
                 calls: calls.clone(),
@@ -946,7 +953,24 @@ impl Turn {
                 self.history.lk().extend(step_messages(style, &reply, &[]));
                 return Ok(());
             }
-            let results = self.run_calls(calls).await;
+            let same: Vec<(String, String)> = calls
+                .iter()
+                .map(|c| (c.name.clone(), c.args.clone()))
+                .collect();
+            repeats = if same == last_calls { repeats + 1 } else { 1 };
+            last_calls = same;
+            if repeats > MAX_REPEATS {
+                return Err(anyhow!(
+                    "stopped: {} asked for the same thing {repeats} times in a row",
+                    self.model
+                ));
+            }
+            let mut results = self.run_calls(calls).await;
+            if repeats >= 3 {
+                if let Some((_, text)) = results.last_mut() {
+                    text.push_str(&format!("\n[veeria] You have made this exact call {repeats} times in a row and the answer is the same. Do something else: use what you have, read other lines, or go on to the next step."));
+                }
+            }
             // A step goes into the history only once all its tools answered, so an
             // aborted turn never leaves a call without its result.
             self.history
@@ -1211,7 +1235,12 @@ fn local_tool(root: &Path, name: &str, args: &Value) -> Result<String> {
         "read" => read_file(root, args),
         "list" => list_dir(root, args),
         "grep" => grep(root, args),
-        n => Err(anyhow!("unknown tool {n}")),
+        "edit" | "write" | "write_file" | "edit_file" | "str_replace" | "apply_patch"
+        | "create_file" => Err(anyhow!("there is no {name} tool: files change only through veeria_propose, for a step of an approved plan")),
+        "bash" | "shell" | "run" | "execute" | "terminal" => {
+            Err(anyhow!("there is no {name} tool: ask with veeria_run"))
+        }
+        n => Err(anyhow!("there is no {n} tool. The file tools are read, list and grep; the rest start with veeria_")),
     }
 }
 
@@ -1222,7 +1251,110 @@ fn parse_args(c: &Call) -> Result<Value> {
     } else {
         &c.args
     };
-    serde_json::from_str(raw).map_err(|e| anyhow!("the arguments are not valid JSON ({e})"))
+    serde_json::from_str(raw).or_else(|e| {
+        mended(raw).ok_or_else(|| {
+            anyhow!("the arguments are not valid JSON ({e}). Send the call again. If it was cut off because it was long, make it smaller: use edits instead of the whole content")
+        })
+    })
+}
+
+/// Arguments with the slips weaker models make: a code fence around them, raw line breaks
+/// inside strings, a comma before a closing bracket, the whole object quoted once more.
+/// Nothing is guessed: a call that was cut off stays an error.
+fn mended(raw: &str) -> Option<Value> {
+    let t = raw.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .and_then(|t| t.strip_suffix("```"))
+        .unwrap_or(t)
+        .trim();
+    let mut out = String::with_capacity(t.len() + 16);
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in t.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                '\n' => {
+                    out.push_str("\\n");
+                    continue;
+                }
+                '\r' => {
+                    out.push_str("\\r");
+                    continue;
+                }
+                '\t' => {
+                    out.push_str("\\t");
+                    continue;
+                }
+                _ => {}
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else if c == ',' && t[i + 1..].trim_start().starts_with(['}', ']']) {
+            continue;
+        }
+        out.push(c);
+    }
+    match serde_json::from_str(&out).ok()? {
+        Value::String(inner) => serde_json::from_str(&inner).ok().filter(Value::is_object),
+        v @ Value::Object(_) => Some(v),
+        _ => None,
+    }
+}
+
+/// The call with the names this harness uses, for models that reach for the tools and
+/// argument names of other ones.
+fn familiar(mut c: Call) -> Call {
+    if !serde_json::from_str(&c.args).is_ok_and(|v: Value| v.is_object()) {
+        if let Some(v) = mended(&c.args) {
+            c.args = v.to_string();
+        }
+    }
+    let name = match c.name.as_str() {
+        "read_file" | "view" | "view_file" | "cat" | "open_file" | "Read" => "read",
+        "list_files" | "list_dir" | "list_directory" | "ls" | "LS" => "list",
+        "search" | "search_files" | "grep_search" | "ripgrep" | "rg" | "Grep" => "grep",
+        _ => return with_path(c),
+    };
+    c.name = name.into();
+    with_path(c)
+}
+
+fn with_path(mut c: Call) -> Call {
+    if !is_read_only(&c.name) {
+        return c;
+    }
+    let Ok(Value::Object(mut a)) = parse_args(&c) else {
+        return c;
+    };
+    let takes = |a: &mut serde_json::Map<String, Value>, to: &str, from: &[&str]| {
+        if a.contains_key(to) {
+            return false;
+        }
+        let v = from.iter().find_map(|k| a.remove(*k));
+        v.map(|v| a.insert(to.into(), v)).is_some()
+    };
+    let paths = [
+        "filePath",
+        "file_path",
+        "file",
+        "filename",
+        "dir",
+        "directory",
+        "target_file",
+    ];
+    let changed = if c.name == "grep" {
+        takes(&mut a, "pattern", &["query", "regex", "text"])
+    } else {
+        takes(&mut a, "path", &paths)
+    };
+    if changed {
+        c.args = Value::Object(a).to_string();
+    }
+    c
 }
 
 /// Whether a streamed event marks the end of the reply.
@@ -1945,5 +2077,35 @@ mod tests {
         }
         assert_eq!((text.as_str(), notes), ("Done.", 2));
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn slips_in_tool_calls_are_mended() {
+        let call = |name: &str, args: &str| {
+            familiar(Call {
+                name: name.into(),
+                args: args.into(),
+                ..Default::default()
+            })
+        };
+        let c = call("read_file", "{\"file_path\": \"a.ts\", \"limit\": 5,}");
+        assert_eq!(c.name, "read");
+        assert_eq!(parse_args(&c).unwrap(), json!({"path": "a.ts", "limit": 5}));
+        let c = call("Grep", "{\"query\": \"x\"}");
+        assert_eq!(parse_args(&c).unwrap(), json!({"pattern": "x"}));
+        // A raw line break in a string, inside a fence.
+        let c = call(
+            "veeria_propose",
+            "```json\n{\"content\": \"a, }\nb\\n\"}\n```",
+        );
+        assert_eq!(parse_args(&c).unwrap(), json!({"content": "a, }\nb\n"}));
+        let c = call("list", "\"{\\\"path\\\": \\\"src\\\"}\"");
+        assert_eq!(parse_args(&c).unwrap(), json!({"path": "src"}));
+        // Cut off: said so, never guessed.
+        let c = call("veeria_propose", "{\"content\": \"abc");
+        let e = parse_args(&c).unwrap_err().to_string();
+        assert!(e.contains("cut off"), "{e}");
+        let e = local_tool(Path::new("/"), "write_file", &json!({})).unwrap_err();
+        assert!(e.to_string().contains("veeria_propose"), "{e}");
     }
 }

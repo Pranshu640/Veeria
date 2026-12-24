@@ -890,3 +890,46 @@ async fn the_agent_can_ask_who_calls_a_function() {
     assert!(told.contains("src/report.js::weekly:2"), "{told}");
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn sloppy_edits_are_understood_or_explained() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, _) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let s1 = &plan.steps[0];
+    let miss = json!({"stepId": s1.id, "file": s1.file, "edits": [{"oldString": "no such line here", "newString": "x"}]});
+    let first = agent.call("veeria_propose", miss.clone()).await;
+    let told = agent.answer(&first).await;
+    assert!(
+        told.contains("was not found") && !told.contains("content instead"),
+        "{told}"
+    );
+    let second = agent.call("veeria_propose", miss).await;
+    let told = agent.answer(&second).await;
+    assert!(
+        told.contains("send the whole new file in content"),
+        "{told}"
+    );
+
+    // Edits as quoted JSON, other argument names, indentation lost.
+    let edits = json!([{"old_string": "if (!clean) throw new Error('A task needs a title');", "new_string": "if (!clean) throw new Error('Give the task a title');"}]);
+    agent
+        .call(
+            "veeria_propose",
+            json!({"step_id": s1.id, "file": s1.file, "edits": edits.to_string(), "changes": {"symbol": "createTask", "title": "Clearer message", "reason": "says what to do", "tier": "routine", "tierReason": "text only"}}),
+        )
+        .await;
+    let hunks = next(&mut rx, "step.proposed", |ev| match ev {
+        ServerEvent::StepProposed { hunks, .. } => Some(hunks),
+        _ => None,
+    })
+    .await;
+    assert_eq!(hunks.len(), 1);
+    assert_eq!(hunks[0].title, "Clearer message");
+    assert!(std::fs::read_to_string(root.join(&s1.file))
+        .unwrap()
+        .contains("needs a title"));
+    e.shutdown().await;
+}

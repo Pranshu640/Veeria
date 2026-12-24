@@ -38,15 +38,18 @@ pub struct PlanArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditArgs {
+    #[serde(alias = "old_string", alias = "search", alias = "oldText")]
     pub old_string: String,
+    #[serde(alias = "new_string", alias = "replace", alias = "newText")]
     pub new_string: String,
-    #[serde(default)]
+    #[serde(default, alias = "replace_all")]
     pub replace_all: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProposeArgs {
+    #[serde(alias = "step_id")]
     pub step_id: String,
     pub file: String,
     /// Whole new file content (for new files or rewrites).
