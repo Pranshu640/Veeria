@@ -484,6 +484,8 @@ impl Gate {
         }
         let before = self.read_file(&file);
         let after = match (&args.content, args.edits.is_empty()) {
+            // Agents see and write plain newlines; the file keeps its own.
+            (Some(c), _) if before.contains("\r\n") => hunks::crlf(c),
             (Some(c), _) => c.clone(),
             (None, false) => {
                 let e: Vec<(String, String, bool)> = args
@@ -501,7 +503,12 @@ impl Gate {
             && !after.ends_with('\n')
             && (before.ends_with('\n') || before.is_empty())
         {
-            format!("{after}\n")
+            let end = if before.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            format!("{after}{end}")
         } else {
             after
         };
