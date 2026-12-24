@@ -9,11 +9,11 @@ const names = (files: string[], max = 4) => {
 };
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** Before a project switch with unsaved files: save, discard or cancel (VEE-074). */
+/** Before a project switch or a restart with unsaved files: save, discard or cancel (VEE-074). */
 export function LeaveDialog() {
   const ask = useStore((s) => s.leaveAsk);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (ask) box.current?.querySelector<HTMLElement>('button.primary')?.focus(); }, [ask?.target]);
+  useEffect(() => { if (ask) box.current?.querySelector<HTMLElement>('button.primary')?.focus(); }, [ask?.go]);
   if (!ask) return null;
   const project = useStore.getState().project?.name ?? 'this project';
   const trap = (e: KeyboardEvent) => {
@@ -29,13 +29,13 @@ export function LeaveDialog() {
     <div className="vx-picker-scrim vx-fb-scrim" onMouseDown={(e) => e.target === e.currentTarget && void answerLeave('cancel')} onKeyDown={trap}>
       <div ref={box} className="vx-fb card vx-leave" role="alertdialog" aria-modal="true" aria-labelledby="vx-leave-title" data-testid="leave-dialog">
         <div className="vx-fb-head"><h2 id="vx-leave-title">Save changes in {project}?</h2></div>
-        <p className="muted vx-fb-lede">{plural(ask.files.length, 'file')} {ask.files.length === 1 ? 'has' : 'have'} unsaved edits: <span className="mono">{names(ask.files)}</span>. Switching projects closes them.</p>
+        <p className="muted vx-fb-lede">{plural(ask.files.length, 'file')} {ask.files.length === 1 ? 'has' : 'have'} unsaved edits: <span className="mono">{names(ask.files)}</span>. {ask.restart ? 'Restarting' : 'Switching projects'} closes them.</p>
         {ask.error && <p className="vx-fb-note vx-unsaved-err" role="alert">{ask.error}</p>}
         <div className="vx-fb-actions">
           <button className="btn sm ghost" disabled={ask.busy} onClick={() => void answerLeave('cancel')}>Cancel</button>
           <span style={{ flex: 1 }} />
-          <button className="btn sm" disabled={ask.busy} onClick={() => void answerLeave('discard')}>Discard and switch</button>
-          <button className="btn sm primary" disabled={ask.busy} onClick={() => void answerLeave('save')}>{ask.busy ? 'Saving…' : 'Save and switch'}</button>
+          <button className="btn sm" disabled={ask.busy} onClick={() => void answerLeave('discard')}>Discard and {ask.restart ? 'restart' : 'switch'}</button>
+          <button className="btn sm primary" disabled={ask.busy} onClick={() => void answerLeave('save')}>{ask.busy ? 'Saving…' : ask.restart ? 'Save and restart' : 'Save and switch'}</button>
         </div>
       </div>
     </div>

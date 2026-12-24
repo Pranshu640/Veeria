@@ -1,11 +1,29 @@
-//! Tells the person when a newer veeria is out. It reads the public list of releases on GitHub
-//! and nothing else: no file is downloaded and nothing about the person or project is sent.
+//! Tells the person when a newer veeria is out and, once they ask for it, installs it.
+//!
+//! The check reads the public list of releases on GitHub and sends nothing about the person or
+//! project. A download starts only from the person's click, and it is installed only if it was
+//! signed with veeria's update key for exactly the version that was offered.
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
+use tauri::ipc::Channel;
+use tauri::utils::{config::BundleType, platform::bundle_type};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_updater::UpdaterExt;
 
 const RELEASES: &str = "https://api.github.com/repos/Pranshu640/Veeria/releases?per_page=20";
 const PAGE: &str = "https://github.com/Pranshu640/Veeria/releases/";
+
+/// The list to read. A debug build can be pointed at a local one to try an update.
+fn releases_url() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("VEERIA_RELEASES_URL") {
+        return url;
+    }
+    RELEASES.to_string()
+}
 
 #[derive(Deserialize)]
 struct Release {
@@ -20,18 +38,30 @@ struct Release {
 #[derive(Deserialize)]
 struct Asset {
     name: String,
+    #[serde(default)]
+    browser_download_url: String,
 }
 
 #[derive(Serialize, PartialEq, Debug)]
 pub struct Update {
     version: String,
     url: String,
+    /// veeria can install it by itself; otherwise the person downloads it from the page.
+    installs: bool,
+    /// The signed description of this system's file, see scripts/update-manifest.mjs.
+    #[serde(skip)]
+    manifest: Option<String>,
 }
+
+/// A downloaded update waiting for the restart. The file is checked again before it is installed.
+#[derive(Default)]
+pub struct Downloaded(Mutex<Option<(tauri_plugin_updater::Update, PathBuf)>>);
 
 /// The newest release above `current` that has an installer for this system. A release is
 /// published before its files are built, so one without them doesn't count yet.
 fn newest(list: Vec<Release>, current: &str, os: &str, arch: &str) -> Option<Update> {
     let current = semver::Version::parse(current).ok()?;
+    let std_arch = arch;
     let arch: &[&str] = match arch {
         "aarch64" => &["arm64", "aarch64"],
         "x86_64" => &["x64", "x86_64", "amd64"],
@@ -48,23 +78,59 @@ fn newest(list: Vec<Release>, current: &str, os: &str, arch: &str) -> Option<Upd
             let v = semver::Version::parse(r.tag_name.trim_start_matches('v')).ok()?;
             // Someone on a finished version isn't asked to try an unfinished one.
             let wanted = v > current && (v.pre.is_empty() || !current.pre.is_empty());
-            wanted.then_some((v, r.html_url))
+            let name = format!("update-{os}-{std_arch}.json");
+            let manifest = r
+                .assets
+                .into_iter()
+                .find(|a| a.name == name)
+                .map(|a| a.browser_download_url)
+                .filter(|u| !u.is_empty());
+            wanted.then_some((v, r.html_url, manifest))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(v, url)| Update {
+        .map(|(v, url, manifest)| Update {
             version: v.to_string(),
             url,
+            installs: manifest.is_some(),
+            manifest,
         })
 }
 
+/// Whether this copy can replace itself. Packages from a Linux package manager belong to it, and
+/// a build without the public key could not tell a real update from a fake one.
+fn can_install(app: &AppHandle) -> bool {
+    let key = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|k| k.as_str())
+        .unwrap_or_default();
+    let own = match bundle_type() {
+        Some(BundleType::AppImage) => app.env().appimage.is_some(),
+        Some(BundleType::App | BundleType::Dmg | BundleType::Nsis | BundleType::Msi) => true,
+        _ => false,
+    };
+    !key.is_empty() && own
+}
+
 #[tauri::command]
-pub async fn update_check() -> Result<Option<Update>, String> {
+pub async fn update_check(app: AppHandle) -> Result<Option<Update>, String> {
+    let mut found = look(&app).await?;
+    if let Some(u) = found.as_mut() {
+        u.installs = u.manifest.is_some() && can_install(&app);
+    }
+    Ok(found)
+}
+
+async fn look(app: &AppHandle) -> Result<Option<Update>, String> {
     let get = async {
         let r = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .user_agent("veeria")
             .build()?
-            .get(RELEASES)
+            .get(releases_url())
             .header("Accept", "application/vnd.github+json")
             .send()
             .await?
@@ -77,10 +143,100 @@ pub async fn update_check() -> Result<Option<Update>, String> {
     })?;
     Ok(newest(
         list,
-        env!("CARGO_PKG_VERSION"),
+        &app.package_info().version.to_string(),
         std::env::consts::OS,
         std::env::consts::ARCH,
     ))
+}
+
+/// Downloads the newest version and checks its signature. Nothing is installed yet.
+#[tauri::command]
+pub async fn update_download(
+    app: AppHandle,
+    downloaded: State<'_, Downloaded>,
+    progress: Channel<u8>,
+) -> Result<(), String> {
+    if !can_install(&app) {
+        return Err("This copy of veeria can't update itself.".into());
+    }
+    let found = look(&app)
+        .await?
+        .ok_or("This is already the newest version.")?;
+    let manifest = found
+        .manifest
+        .ok_or("This version has no file veeria can install by itself.")?;
+    let manifest = tauri::Url::parse(&manifest).map_err(|e| e.to_string())?;
+    let engine_app = app.clone();
+    let update = app
+        .updater_builder()
+        .endpoints(vec![manifest])
+        .map_err(|e| e.to_string())?
+        // Windows can't replace files in use, so OpenCode stops before the installer starts.
+        .on_before_exit(move || {
+            if let Some(engine) = engine_app.try_state::<veeria_engine::Engine>() {
+                tauri::async_runtime::block_on(engine.shutdown());
+            }
+            engine_app.cleanup_before_exit();
+        })
+        .build()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("This is already the newest version.")?;
+
+    let (mut got, mut shown) = (0u64, 0u8);
+    let bytes = update
+        .download(
+            |chunk, total| {
+                got += chunk as u64;
+                let percent = total
+                    .filter(|t| *t > 0)
+                    .map_or(0, |t| (got * 100 / t).min(100) as u8);
+                if percent != shown {
+                    shown = percent;
+                    let _ = progress.send(percent);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // On disk, not in memory: the person may keep working for hours before restarting.
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let file = dir.join("update.bin");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::fs::write(&file, bytes)
+        .await
+        .map_err(|e| format!("Could not save the update: {e}"))?;
+    *downloaded.0.lock().unwrap() = Some((update, file));
+    Ok(())
+}
+
+/// Installs the downloaded version and starts it. On Windows the installer closes veeria itself.
+#[tauri::command]
+pub async fn update_restart(
+    app: AppHandle,
+    downloaded: State<'_, Downloaded>,
+) -> Result<(), String> {
+    let (update, file) = downloaded
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("Download the update first.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&file).map_err(|e| format!("Could not read the update: {e}"))?;
+        let _ = std::fs::remove_file(&file);
+        update.install(bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    app.request_restart();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -96,6 +252,7 @@ mod tests {
                 .iter()
                 .map(|a| Asset {
                     name: a.to_string(),
+                    browser_download_url: format!("{PAGE}download/{tag}/{a}"),
                 })
                 .collect(),
         }
@@ -129,8 +286,40 @@ mod tests {
             Some("0.11.0-beta.1")
         );
 
+        // Only a release with this system's signed manifest can be installed from inside veeria.
+        let signed = || {
+            vec![release(
+                "v0.2.0",
+                &[
+                    "veeria-0.2.0-linux-x86_64.AppImage",
+                    "veeria-0.2.0-macos-arm64.dmg",
+                    "update-macos-aarch64.json",
+                ],
+            )]
+        };
+        let mac = newest(signed(), "0.1.0", "macos", "aarch64").unwrap();
+        assert!(mac.installs);
+        assert_eq!(
+            mac.manifest.as_deref(),
+            Some("https://github.com/Pranshu640/Veeria/releases/download/v0.2.0/update-macos-aarch64.json")
+        );
+        assert!(
+            !newest(signed(), "0.1.0", "linux", "x86_64")
+                .unwrap()
+                .installs
+        );
+
         let mut other = release("v9.0.0", &["veeria-9.0.0-linux-amd64.deb"]);
         other.html_url = "https://example.com/veeria".into();
         assert_eq!(newest(vec![other], "0.1.0", "linux", "x86_64"), None);
+    }
+
+    /// Crash reports show one, updates compare the other: a release that raises only one of them
+    /// would offer itself again and again or never be offered.
+    #[test]
+    fn both_version_numbers_agree() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["version"], env!("CARGO_PKG_VERSION"));
     }
 }

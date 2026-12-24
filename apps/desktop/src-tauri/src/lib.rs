@@ -17,8 +17,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_veeria::init())
         .manage(pty::Ptys::default())
+        .manage(updates::Downloaded::default())
         .setup(|app| {
             use tauri::Manager;
             // Crash reports (VEE-067) go under the app's log folder.
@@ -53,7 +55,9 @@ pub fn run() {
             crash::crash_unseen,
             crash::crash_mark_seen,
             crash::diagnostics,
-            updates::update_check
+            updates::update_check,
+            updates::update_download,
+            updates::update_restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running veeria");

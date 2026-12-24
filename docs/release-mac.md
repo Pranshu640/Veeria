@@ -53,7 +53,31 @@ Prefer an App Store Connect API key? Export `APPLE_API_KEY` (key ID),
 `APPLE_API_ISSUER` (issuer ID) and `APPLE_API_KEY_PATH` (path to the
 `AuthKey_*.p8`, kept outside the repo) instead. The script uses those when set.
 
-### 3. Check
+### 3. Update key
+
+veeria installs a new version by itself only when the file is signed with its
+own update key. This is separate from Apple's certificate and is made once:
+
+```sh
+pnpm --filter @veeria/desktop tauri signer generate --ci -w ~/.tauri/veeria.key
+```
+
+- The public half (`~/.tauri/veeria.key.pub`) goes in `plugins.updater.pubkey`
+  in `apps/desktop/src-tauri/tauri.conf.json`. While that is empty, veeria only
+  says a new version is out and opens the download page.
+- The private half stays on the Mac and in the repository secret
+  `TAURI_SIGNING_PRIVATE_KEY`, which the release workflow uses for Windows and
+  Linux:
+
+  ```sh
+  gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/veeria.key
+  ```
+
+Keep a backup. Copies already installed trust only this key, so without it they
+can't be updated from inside the app any more. Anyone who has it can sign
+updates, so never commit it or paste it anywhere.
+
+### 4. Check
 
 ```sh
 bash scripts/release-mac.sh --check
@@ -61,10 +85,17 @@ bash scripts/release-mac.sh --check
 
 ## Making a release
 
+Raise the version first, in both `apps/desktop/src-tauri/tauri.conf.json` and
+`apps/desktop/src-tauri/Cargo.toml` (a test checks that they agree). An update is
+only offered to people on a lower version, so replacing the files of an existing
+release reaches nobody.
+
 ```sh
 pnpm install
 pnpm release:mac
 ```
+
+Set `RELEASE_TAG` when the release's tag is not `v<version>`.
 
 What it does:
 
@@ -79,6 +110,13 @@ What it does:
 5. Wraps it in a DMG (with an Applications shortcut), signs, notarizes and
    staples the DMG.
 6. Asks Gatekeeper (`spctl`) to assess both, then prints the SHA-256.
+7. Packs the stapled app again as `veeria-<version>-macos-<arch>.app.tar.gz`,
+   signs it with the update key and writes `update-macos-<arch>.json`. Upload
+   both to the release next to the DMG.
+
+The release workflow does the same for Windows and the Linux AppImage. The
+`.deb`, `.rpm` and Arch packages belong to the package manager, so those copies
+open the download page instead.
 
 Notarization usually takes 2 to 10 minutes per submission.
 

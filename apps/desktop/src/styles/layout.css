@@ -400,6 +400,7 @@
 .vx-status-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
 .vx-status-btn:hover { color: var(--text); }
 .vx-status-update { color: var(--accent-text); }
+.vx-status-update:disabled { color: inherit; cursor: default; }
 
 /* ---------- Settings ---------- */
 .vx-settings { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
@@ -826,7 +827,7 @@ button.vx-scm-branch:hover { background: var(--raised); color: var(--text); }
 .vx-trust-facts dd { margin: 0; word-break: break-all; }
 .vx-trust-err { color: var(--removed); font-size: 12.5px; margin: 0; }
 .vx-trust-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.vx-set-build { display: inline-flex; align-items: center; gap: 8px; }
+.vx-set-build, .vx-set-update { display: inline-flex; align-items: center; gap: 8px; }
 /* VEE-082 agent could not start */
 .vx-agent-down { display: flex; align-items: flex-start; gap: 10px; margin: 10px 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--chrome); font-size: 12.5px; }
 .vx-agent-down > div { flex: 1; min-width: 0; }

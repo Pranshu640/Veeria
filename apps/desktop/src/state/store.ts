@@ -305,7 +305,8 @@ export function dirtyPaths(s: Pick<State, 'files' | 'saved'>) {
 export type SaveResult = { ok: true } | { ok: false; path: string; reason: 'conflict' | 'error' | 'moved'; message: string };
 export type SendResult = 'sent' | 'queued' | 'asked' | 'failed' | 'empty';
 export interface SendAsk { text: string; queued?: Queued; files: string[]; conflicted: string[]; error?: string; busy?: boolean }
-export interface LeaveAsk { target: string; files: string[]; error?: string; busy?: boolean }
+/** What the unsaved files stand in the way of: `go` runs once they are saved or given up. */
+export interface LeaveAsk { files: string[]; go: () => Promise<void>; restart?: boolean; error?: string; busy?: boolean }
 
 /** The open project's id, for file calls (every fs_* call names its project, VEE-074). */
 export function projectId() {
