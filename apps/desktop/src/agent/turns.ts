@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ServerEvent, ThreadStatus } from '@veeria/contracts';
 import { call, onEvent } from '../core/bridge';
 import { useQueue, type Queued } from '../state/queue';
-import { dirtyPaths, messageText, useStore } from '../state/store';
+import { dirtyPaths, messageText, openCard, useStore } from '../state/store';
 
 /** The running turn of a thread: when it started, and when the agent was last heard from. */
 interface Turn { since: number; heard: number | null }
@@ -92,4 +92,17 @@ export async function sendNow(threadId: string, id: string) {
     clearTimeout(timers[threadId]);
   }
   if (useStore.getState().threadId === threadId) await deliver(threadId, m);
+}
+
+/** Sends a message written outside the message box. It waits its turn if veeria is working or asking
+ *  something, and what is in the box stays there. A message that can't go out stays in the queue. */
+export async function sendOrQueue(text: string): Promise<'sent' | 'queued'> {
+  const s = useStore.getState();
+  const threadId = s.threadId;
+  if (!threadId) throw new Error('Open a thread first.');
+  const m: Queued = { id: `q${Date.now()}-r`, text, attachments: [], context: null, mode: s.thread.mode };
+  useQueue.getState().add(threadId, m);
+  if (s.thread.status === 'working' || openCard(s)) return 'queued';
+  await deliver(threadId, m);
+  return useQueue.getState().threads[threadId]?.some((x) => x.id === m.id) ? 'queued' : 'sent';
 }

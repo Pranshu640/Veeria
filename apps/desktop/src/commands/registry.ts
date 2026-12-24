@@ -1,6 +1,6 @@
 import { useParallel } from '../state/parallel';
 import { useSyncExternalStore } from 'react';
-import { useStore, FLOW_TAB, SETTINGS_TAB, stepHunks, isViewTab } from '../state/store';
+import { useStore, FLOW_TAB, SETTINGS_TAB, REVIEW_TAB, stepHunks, isViewTab } from '../state/store';
 import { toggleTheme, usePrefs } from '../state/prefs';
 import { openFolder } from '../state/workspace';
 import { useFeedback } from '../feedback/report';
@@ -11,6 +11,7 @@ import { MD_PREFIX, isMarkdown } from '../preview/kinds';
 import { monaco } from '../editor/monaco';
 import { startCatchUp } from '../learn/catchup';
 import { useLearn } from '../learn/data';
+import { openReview } from '../agent/brief';
 import { cycleThread, focusComposer } from '../agent/threadNav';
 
 /** Runs a Monaco action in the editor showing the active file. */
@@ -57,6 +58,8 @@ const zoom = (d: number) => {
   p.setPref('editorFontSize', Math.min(24, Math.max(10, p.editorFontSize + d)));
 };
 const canApply = () => {
+  // In a box where the same keys save what is being written, they only do that.
+  if (document.activeElement?.closest('[data-own-enter]')) return false;
   const s = st();
   if (s.plan?.status === 'draft') return true;
   const sid = s.currentStepId;
@@ -109,6 +112,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.search', title: 'Search', category: 'View', icon: 'search', menu: 'view', when: hasProject, run: () => st().setPanel('search') },
   { id: 'view.scm', title: 'Source control', category: 'Git', keys: ['ctrl+shift+g'], icon: 'branch', hint: 'commit, branches', menu: 'view', when: hasProject, run: () => st().setPanel('changes') },
   { id: 'view.flow', title: 'Flow view', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open(FLOW_TAB) },
+  { id: 'view.taskReview', title: 'Review all changes in this thread', category: 'View', keys: ['mod+alt+r'], icon: 'changes', hint: 'comment on lines', menu: 'view', when: hasProject, run: openReview },
   { id: 'view.history', title: 'Thread history', category: 'View', keys: ['mod+shift+y'], icon: 'history', hint: 'past threads', menu: 'view', when: hasProject, run: () => st().setPanel('history') },
   { id: 'view.learn', title: 'Learn', category: 'View', icon: 'learn', menu: 'view', when: hasProject, run: () => st().setPanel('learn') },
   { id: 'view.codeMap', title: 'Code map', category: 'View', icon: 'flow', menu: 'view', when: hasProject, run: () => st().open('veeria://learn') },

@@ -75,6 +75,7 @@ Routine changes go through on their own, and only the risky ones stop you. Switc
 - Risk-tiered review: mechanical, routine and risky, decided by the agent from a written set of guidelines.
 - Inline hunk cards in the editor. Accept, reject, ask a question, or mark a hunk as more risky than the agent thought.
 - Reject a change and veeria shows every later change that depends on it, so nothing is left half applied.
+- Review everything a task changed in one view, comment on any line, and send all the comments to the agent together.
 - A full history with checkpoints. Rewind a project to any step and preview it first.
 
 **Understand what you ship**
