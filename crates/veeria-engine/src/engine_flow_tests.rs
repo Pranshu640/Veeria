@@ -94,7 +94,9 @@ async fn taskly(d: &Path) -> (Engine, PathBuf, Thread) {
     for rel in ["package.json", "src/tasks.js", "src/users.js", "src/db.js"] {
         let to = root.join(rel);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(src.join(rel), &to).unwrap();
+        // Plain newlines everywhere: a Windows checkout has CRLF, which splits hunks differently.
+        let text = std::fs::read_to_string(src.join(rel)).unwrap();
+        std::fs::write(&to, text.replace("\r\n", "\n")).unwrap();
     }
     let e = engine_without_agent(d).await;
     let pid = e
