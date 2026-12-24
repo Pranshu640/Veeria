@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { isDemo } from '../core/bridge';
 import { useStore } from '../state/store';
 import { TASKLY_FILES } from '../demo/taskly';
-import type { PrInfo, PrLookup, OpenPr } from './pullRequest';
+import type { PrInfo, PrLookup, OpenPr } from './prDraft';
 
 export type GitFile = { path: string; index: string; worktree: string; from?: string };
 export type GitStatus = { branch: string; upstream: string | null; ahead: number; behind: number; remotes: string[]; files: GitFile[] };

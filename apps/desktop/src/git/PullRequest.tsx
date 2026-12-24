@@ -8,7 +8,7 @@ import { openExternal } from '../core/external';
 import { Icon } from '../shell/Icon';
 import { showChord } from '../commands/registry';
 import { git, useGit, type GitStatus } from './git';
-import { branchName, draftPr, prFormUrl, prNoun, type OpenPr, type PrInfo, type PrLookup } from './pullRequest';
+import { branchName, draftPr, prFormUrl, prNoun, type OpenPr, type PrInfo, type PrLookup } from './prDraft';
 
 type Form = { title: string; body: string; base: string; draft: boolean; newBranch: string };
 
