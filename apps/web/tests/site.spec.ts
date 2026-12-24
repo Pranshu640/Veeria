@@ -37,6 +37,13 @@ test("the inline Taskly IDE keeps the real plan when expanded and shows review",
     });
     await panes.getByRole("button", { name: "Files" }).click();
     await expect.poll(position).toBe(0);
+    // A resize, like a phone's address bar sliding away, keeps the picked pane.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ ...size, width: size.width - 8 });
+    await page.waitForTimeout(100);
+    expect(await position()).toBe(0);
+    await page.setViewportSize(size);
+    await expect.poll(position).toBe(0);
     await panes.getByRole("button", { name: "Agent" }).click();
     await expect.poll(position).toBeGreaterThan(0);
   }

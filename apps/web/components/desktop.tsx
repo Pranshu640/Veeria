@@ -133,6 +133,8 @@ function Workspace({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  // The pane picked with the buttons. It holds through resizes, until the demo moves on.
+  const picked = useRef<Pane | null>(null);
   const viewportId = useId();
   const [ready, setReady] = useState(false);
   const [timeout, setTimeoutState] = useState(false);
@@ -148,7 +150,10 @@ function Workspace({
       )
         return;
       if (e.data === "taskly-answer") setStep(0);
-      if (e.data === "taskly-step") showPane(viewport.current, "Editor");
+      if (e.data === "taskly-step") {
+        picked.current = null;
+        showPane(viewport.current, "Editor");
+      }
       if (e.data === "taskly-plan") setStep(1);
       if (e.data === "taskly-review") setStep(2);
       if (e.data === "taskly-ready" || e.data === "taskly-mounted") {
@@ -165,8 +170,13 @@ function Workspace({
   useLayoutEffect(() => {
     if (!ready || !viewport.current) return;
     const el = viewport.current;
+    picked.current = null;
     const position = () =>
-      showPane(el, scene === "walk" || step === 2 ? "Editor" : "Agent");
+      showPane(
+        el,
+        picked.current ??
+          (scene === "walk" || step === 2 ? "Editor" : "Agent"),
+      );
     position();
     const resize = new ResizeObserver(position);
     resize.observe(el);
@@ -221,7 +231,10 @@ function Workspace({
             type="button"
             disabled={!ready}
             aria-controls={viewportId}
-            onClick={() => showPane(viewport.current, pane)}
+            onClick={() => {
+              picked.current = pane;
+              showPane(viewport.current, pane);
+            }}
           >
             {pane}
           </button>
