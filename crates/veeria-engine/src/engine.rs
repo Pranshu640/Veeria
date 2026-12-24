@@ -188,6 +188,8 @@ struct State {
     /// Models (or "provider/*") known to be limited, until a time (ms).
     limited: HashMap<String, u64>,
     commands: HashMap<Id, CmdRt>,
+    /// Per step, how often the agent's edits did not match the file.
+    edit_misses: HashMap<Id, u32>,
     /// Threads whose agent drafts later steps while the person reviews one.
     ahead: HashMap<Id, ahead::Ahead>,
 }
@@ -5410,7 +5412,8 @@ impl Engine {
 
     // ---------------------------------------------------------------- tool calls from OpenCode
 
-    async fn handle_call(&self, call: ToolCall) {
+    async fn handle_call(&self, mut call: ToolCall) {
+        unquote_lists(&mut call.args);
         let thread_id = self.0.st.lk().session_thread.get(&call.session_id).cloned();
         let Some(thread_id) = thread_id else {
             self.0.bridge.resolve(&call.id, "This OpenCode session is not a veeria thread; veeria tools only work inside veeria.".into());
@@ -5428,11 +5431,20 @@ impl Engine {
         match out {
             Ok(Some(text)) => self.0.bridge.resolve(&call.id, text),
             Ok(None) => {} // waiting for the person
-            Err(e) => {
+            Err(mut e) => {
                 if call.tool == "veeria_propose" {
                     self.0
                         .metrics
                         .refused(&self.0.store, &thread_id, &format!("{e:#}"));
+                    if e.to_string().contains("oldString") {
+                        let step = call.args["stepId"].as_str().unwrap_or("").to_string();
+                        let mut st = self.0.st.lk();
+                        let misses = st.edit_misses.entry(step).or_default();
+                        *misses += 1;
+                        if *misses >= 2 {
+                            e = anyhow!("{e}. That is {misses} edits for this step that found no place; if the file is not long, read it once more and send the whole new file in content instead");
+                        }
+                    }
                 }
                 self.0
                     .bridge
@@ -6800,6 +6812,19 @@ fn describe_steps(plan: &Plan) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Lists a model sent as quoted JSON, or as the one item they hold, become lists.
+fn unquote_lists(args: &mut Value) {
+    for key in ["edits", "changes", "steps", "questions"] {
+        let Some(v) = args.get_mut(key) else { continue };
+        if let Some(inner) = v.as_str().and_then(|s| serde_json::from_str(s).ok()) {
+            *v = inner;
+        }
+        if v.is_object() {
+            *v = Value::Array(vec![v.take()]);
+        }
+    }
 }
 
 pub(crate) fn tool_label(tool: &str, input: &Value) -> String {

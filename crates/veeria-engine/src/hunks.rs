@@ -299,28 +299,237 @@ pub fn apply(before: &str, hunks: &[Decided]) -> String {
 }
 
 /// Applies search/replace edits (OpenCode-style) to text. Each old string must match
-/// exactly once unless replace_all is set.
+/// exactly once unless replace_all is set. When it doesn't match as written, a match that
+/// differs only in white space, line endings or copied line numbers counts too, as long as
+/// there is exactly one. Anything further off is refused, with the text that is there.
 pub fn apply_edits(text: &str, edits: &[(String, String, bool)]) -> Result<String, String> {
     let mut s = text.to_string();
     for (n, (old, new, all)) in edits.iter().enumerate() {
+        let n = n + 1;
         if old.is_empty() {
             if s.is_empty() {
                 s = new.clone();
                 continue;
             }
-            return Err(format!(
-                "edit {}: oldString is empty but the file is not; use content for a whole new file",
-                n + 1
-            ));
+            return Err(format!("edit {n}: oldString is empty but the file is not; use content for a whole new file"));
         }
-        let count = s.matches(old.as_str()).count();
-        match (count, all) {
-            (0, _) => return Err(format!("edit {}: oldString was not found in the file; re-read the file and copy it exactly", n + 1)),
-            (1, _) | (_, true) => s = s.replace(old.as_str(), new),
-            _ => return Err(format!("edit {}: oldString matches {count} places; include more surrounding lines", n + 1)),
+        let (old, new) = if s.contains("\r\n") {
+            (crlf(old), crlf(new))
+        } else {
+            (old.clone(), new.clone())
+        };
+        match (s.matches(old.as_str()).count(), all) {
+            (0, _) => {
+                s = match near_match(&s, &old, &new) {
+                    Near::One(applied) => applied,
+                    Near::Many(lines) => {
+                        return Err(format!("edit {n}: oldString was not found exactly, and differs only in white space from the text at lines {}; include more surrounding lines", list(&lines)))
+                    }
+                    Near::None => {
+                        return Err(format!(
+                            "edit {n}: oldString was not found in the file{}",
+                            closest(&s, &old)
+                        ))
+                    }
+                }
+            }
+            (1, _) | (_, true) => s = s.replace(old.as_str(), &new),
+            (count, _) => {
+                let lines: Vec<usize> = s
+                    .match_indices(old.as_str())
+                    .map(|(at, _)| line_at(&s, at))
+                    .collect();
+                return Err(format!("edit {n}: oldString matches {count} places (lines {}); include more surrounding lines, or set replaceAll", list(&lines)));
+            }
         }
     }
     Ok(s)
+}
+
+/// The same text with Windows line endings.
+pub fn crlf(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+fn line_at(s: &str, byte: usize) -> usize {
+    s[..byte].matches('\n').count() + 1
+}
+
+fn list(lines: &[usize]) -> String {
+    let mut out: Vec<String> = lines.iter().take(8).map(|l| l.to_string()).collect();
+    if lines.len() > 8 {
+        out.push("…".into());
+    }
+    out.join(", ")
+}
+
+enum Near {
+    One(String),
+    Many(Vec<usize>),
+    None,
+}
+
+fn indent(l: &str) -> &str {
+    &l[..l.len() - l.trim_start().len()]
+}
+
+/// Lines without the numbers a read tool puts in front ("   12  code", "12: code",
+/// "12| code"), when every line has one and they count up.
+fn unnumbered(text: &str) -> Option<String> {
+    let mut last = None;
+    let mut out = vec![];
+    for l in text.lines() {
+        let t = l.trim_start();
+        let digits = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let n: u64 = t[..digits].parse().ok()?;
+        if last.is_some_and(|p| n != p + 1) {
+            return None;
+        }
+        last = Some(n);
+        let rest = &t[digits..];
+        let code = ["  ", "\t", ": ", "| ", ":", "|"]
+            .iter()
+            .find_map(|sep| rest.strip_prefix(sep))
+            .or_else(|| rest.is_empty().then_some(""))?;
+        out.push(code);
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// Finds `old` by whole lines, ignoring white space at line ends, then indentation. The
+/// new text takes over the indentation of the place it goes to.
+fn near_match(s: &str, old: &str, new: &str) -> Near {
+    let bare = unnumbered(old);
+    let new_bare = bare.as_ref().and_then(|_| unnumbered(new));
+    let old = bare.as_deref().unwrap_or(old);
+    let new = new_bare.as_deref().unwrap_or(new);
+    let blank = |l: &&str| l.trim().is_empty();
+    let old_all: Vec<&str> = old.lines().collect();
+    let skip = old_all.iter().take_while(|l| blank(l)).count();
+    let tail = old_all.iter().rev().take_while(|l| blank(l)).count();
+    if skip + tail >= old_all.len() {
+        return Near::None;
+    }
+    let want = &old_all[skip..old_all.len() - tail];
+    // Too little to go on without an exact match.
+    if want.iter().map(|l| l.trim().len()).sum::<usize>() < 6 {
+        return Near::None;
+    }
+    let have: Vec<&str> = s.split_inclusive('\n').collect();
+    let find = |same: &dyn Fn(&str, &str) -> bool| -> Vec<usize> {
+        if want.len() > have.len() {
+            return vec![];
+        }
+        (0..=have.len() - want.len())
+            .filter(|&i| want.iter().zip(&have[i..]).all(|(w, h)| same(w, h)))
+            .collect()
+    };
+    let mut at = find(&|w, h| w.trim_end() == h.trim_end());
+    let mut shifted = false;
+    if at.is_empty() {
+        at = find(&|w, h| w.trim() == h.trim());
+        shifted = true;
+    }
+    let &[i] = at.as_slice() else {
+        return if at.is_empty() {
+            Near::None
+        } else {
+            Near::Many(at.iter().map(|i| i + 1).collect())
+        };
+    };
+    let new_all: Vec<&str> = new.lines().collect();
+    let new_skip = new_all.iter().take(skip).take_while(|l| blank(l)).count();
+    let new_tail = new_all[new_skip..]
+        .iter()
+        .rev()
+        .take(tail)
+        .take_while(|l| blank(l))
+        .count();
+    let new_lines = &new_all[new_skip..new_all.len() - new_tail];
+    let lines: Vec<String> = if shifted {
+        let (from, to) = (indent(want[0]), indent(have[i]));
+        match reindent(new_lines, want, &have[i..i + want.len()], from, to) {
+            Some(l) => l,
+            // The model's indentation is uneven compared to the file's.
+            None => return Near::None,
+        }
+    } else {
+        new_lines.iter().map(|l| l.to_string()).collect()
+    };
+    let last = have[i + want.len() - 1];
+    let end = if last.ends_with("\r\n") {
+        "\r\n"
+    } else if last.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let sep = if s.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out: String = have[..i].concat();
+    if !lines.is_empty() {
+        out.push_str(&lines.join(sep));
+        out.push_str(end);
+    }
+    out.push_str(&have[i + want.len()..].concat());
+    Near::One(out)
+}
+
+/// `new` moved from the indentation the model used to the file's. Only when every line of
+/// the old text is off by the same amount: where it isn't, indentation may carry meaning.
+fn reindent(
+    new: &[&str],
+    want: &[&str],
+    have: &[&str],
+    from: &str,
+    to: &str,
+) -> Option<Vec<String>> {
+    let shift = |l: &str| -> Option<String> {
+        if l.trim().is_empty() {
+            return Some(String::new());
+        }
+        if let Some(rest) = l.strip_prefix(from) {
+            return Some(format!("{to}{rest}"));
+        }
+        None
+    };
+    for (w, h) in want.iter().zip(have) {
+        if !w.trim().is_empty() && shift(w)?.trim_end() != h.trim_end() {
+            return None;
+        }
+    }
+    new.iter().map(|l| shift(l)).collect()
+}
+
+/// The part of the file most like `old`, so the agent can correct its edit without
+/// reading the file again.
+fn closest(s: &str, old: &str) -> String {
+    const SHOW: usize = 30;
+    let again = "; re-read the file and copy it exactly";
+    let want: Vec<&str> = old.lines().map(str::trim).filter(|l| l.len() > 3).collect();
+    let have: Vec<&str> = s.lines().collect();
+    if want.is_empty() || have.is_empty() {
+        return again.into();
+    }
+    let words: std::collections::HashSet<&str> = want.iter().copied().collect();
+    let hit: Vec<bool> = have.iter().map(|l| words.contains(l.trim())).collect();
+    let span = old.lines().count().clamp(1, SHOW);
+    let mut n = hit.iter().take(span).filter(|h| **h).count();
+    let (mut best, mut at) = (n, 0);
+    for i in 1..have.len().saturating_sub(span) + 1 {
+        n = n + usize::from(hit[i + span - 1]) - usize::from(hit[i - 1]);
+        if n > best {
+            (best, at) = (n, i);
+        }
+    }
+    if best == 0 {
+        return again.into();
+    }
+    format!(
+        ". The closest text is at lines {}-{}:\n{}\nCopy it exactly, without line numbers",
+        at + 1,
+        at + span,
+        have[at..at + span].join("\n")
+    )
 }
 
 #[cfg(test)]
@@ -933,5 +1142,71 @@ mod dep_tests {
         assert_eq!(d[1], vec![("a".to_string(), vec!["fp".to_string()])]);
         assert!(defined_names("import a, b as c\n").contains("c"));
         assert!(defined_names("from m import (x, y as z)\n").contains("z"));
+    }
+
+    fn edit(text: &str, old: &str, new: &str) -> Result<String, String> {
+        apply_edits(text, &[(old.into(), new.into(), false)])
+    }
+
+    #[test]
+    fn edits_find_their_place_despite_white_space() {
+        let file = "class A:\n    def f(self):\n        x = 1\n        return x\n\n    def g(self):\n        return 2\n";
+        // Indentation lost on the way: the new text gets it back.
+        assert_eq!(
+            edit(file, "def f(self):\n    x = 1\n    return x", "def f(self):\n    x = 1\n    if x:\n        x = 3\n    return x").unwrap(),
+            "class A:\n    def f(self):\n        x = 1\n        if x:\n            x = 3\n        return x\n\n    def g(self):\n        return 2\n"
+        );
+        // Spaces at line ends, and line numbers copied from a read.
+        assert_eq!(
+            edit("a = 1;  \nb = 2;\n", "a = 1;\nb = 2;", "a = 1;\nb = 3;").unwrap(),
+            "a = 1;\nb = 3;\n"
+        );
+        assert_eq!(
+            edit(
+                file,
+                "    6      def g(self):\n    7          return 2",
+                "    6      def g(self):\n    7          return 5"
+            )
+            .unwrap(),
+            file.replace("return 2", "return 5")
+        );
+        // Uneven indentation is not a white-space slip.
+        assert!(edit(file, "def f(self):\nx = 1\nreturn x", "pass").is_err());
+        // Deleting whole lines leaves no empty one behind.
+        assert_eq!(
+            edit("one();\n  two();\nthree();\n", "two();  ", "").unwrap(),
+            "one();\nthree();\n"
+        );
+    }
+
+    #[test]
+    fn edits_keep_windows_line_endings() {
+        let file = "let a = 1;\r\nlet b = 2;\r\nlet c = 3;\r\n";
+        assert_eq!(
+            edit(
+                file,
+                "let a = 1;\nlet b = 2;",
+                "let a = 1;\nlet x = 0;\nlet b = 2;"
+            )
+            .unwrap(),
+            "let a = 1;\r\nlet x = 0;\r\nlet b = 2;\r\nlet c = 3;\r\n"
+        );
+    }
+
+    #[test]
+    fn a_missed_edit_says_what_is_there() {
+        let file = "fn a() {\n    one();\n    two();\n}\nfn b() {\n    one();\n}\n";
+        let e = edit(file, "    one();\n    three();", "x").unwrap_err();
+        assert!(e.contains("closest text is at lines"), "{e}");
+        assert!(e.contains("    one();"), "{e}");
+        let e = edit(file, "    one();", "x").unwrap_err();
+        assert!(e.contains("lines 2, 6"), "{e}");
+        let e = edit(file, "\tone();", "x").unwrap_err();
+        assert!(
+            e.contains("only in white space from the text at lines 2, 6"),
+            "{e}"
+        );
+        let e = edit(file, "nothing like it", "x").unwrap_err();
+        assert!(e.contains("re-read the file"), "{e}");
     }
 }
