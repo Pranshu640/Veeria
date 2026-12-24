@@ -232,6 +232,22 @@ fn kill_on_close_job() -> std::io::Result<isize> {
     .map_err(std::io::Error::from_raw_os_error)
 }
 
+/// Writes a script that can be started right away. Writing it here instead would leave a
+/// moment where a process another test starts holds the file open for writing, and running
+/// it then fails with "text file busy".
+#[cfg(all(test, unix))]
+pub(crate) fn write_program(path: &std::path::Path, text: impl AsRef<[u8]>) {
+    use std::io::Write;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(text.as_ref()).unwrap();
+    assert!(sh.wait().unwrap().success());
+}
+
 #[cfg(test)]
 mod tests {
     #[tokio::test]

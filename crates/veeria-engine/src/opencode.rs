@@ -993,14 +993,11 @@ mod tests {
         assert!(check_version(&d.path().join("missing")).await.is_err());
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let fake = d.path().join("opencode");
-            std::fs::write(&fake, "#!/bin/sh\necho 1.19.6\n").unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::proc::write_program(&fake, "#!/bin/sh\necho 1.19.6\n");
             assert_eq!(check_version(&fake).await.unwrap(), "1.19.6");
             let bad = d.path().join("bad");
-            std::fs::write(&bad, "#!/bin/sh\nexit 3\n").unwrap();
-            std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::proc::write_program(&bad, "#!/bin/sh\nexit 3\n");
             assert!(check_version(&bad).await.is_err());
         }
     }
@@ -1010,14 +1007,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sweep_stops_sidecars_left_by_a_dead_veeria() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let bin = d.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         // Stands in for `opencode serve`: same command line, sleeps.
         let fake = bin.join("opencode");
-        std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&fake, "#!/bin/sh\nsleep 30\n");
         let mut sidecar = std::process::Command::new(&fake)
             .arg("serve")
             .spawn()

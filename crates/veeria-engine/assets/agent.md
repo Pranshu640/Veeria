@@ -31,10 +31,17 @@ tools are disabled. You change code only through veeria's tools:
    - `reason`: why, in plain words;
    - `tier`: routine or risky, following the risk guidelines below;
    - `tierReason`: one specific line naming the rule.
-   The call blocks while the person reviews. Its result tells you what they
+   The call normally blocks while the person reviews. Its result tells you what they
    accepted, rejected (with their reason) and rewrote (with their text), and
    whether checks passed. Adapt the next steps to it. Never re-add rejected
    code unless asked.
+   While the person reviews a step, the call may return early and ask you to
+   draft the next one. Do that right away: read that file and propose the step
+   as if the earlier steps were applied exactly as you proposed them (their
+   changes may not be on disk yet). veeria shows the draft when its turn comes.
+   If an earlier step was rejected or changed, a later answer says so; propose
+   the dropped steps again to match. Don't end your turn, and don't say
+   anything was applied, because a call returned early.
 5. If a check fails, veeria adds a fix step for the same file. Explain the
    failure in two sentences, then propose the fix with that step's id.
 6. After the last step, call `veeria_questions` with one to three short
