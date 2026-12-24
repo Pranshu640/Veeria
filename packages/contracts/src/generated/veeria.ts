@@ -1118,3 +1118,54 @@ export type WalkthroughList = { projectId: string, };
  * Asks 2 or 3 questions about a tour's stops; answers go through `questions_answer`.
  */
 export type WalkthroughQuiz = { walkthroughId: string, threadId: string, };
+
+/**
+ * A second working copy of a project (a git worktree on its own branch), so a task can
+ * run beside the one on screen without touching its files. It opens like any project.
+ */
+export type Worktree = { 
+/**
+ * Its own project id: threads, settings and events of the copy use it.
+ */
+id: string, name: string, branch: string, rootPath: string, createdAt: number, 
+/**
+ * Files that differ from what the main project already has from it.
+ */
+changed: number, 
+/**
+ * The most pressing status among its threads.
+ */
+status: ThreadStatus, };
+
+export type WorktreeApply = { worktreeId: string, };
+
+export type WorktreeCreate = { projectId: string, name: string, };
+
+/**
+ * A project with its worktrees. Asked for a worktree, it answers for the project it
+ * came from.
+ */
+export type WorktreeList = { main: ProjectSummary, worktrees: Array<Worktree>, };
+
+/**
+ * Refused while the worktree has changes the project doesn't, unless `discard`.
+ */
+export type WorktreeRemove = { worktreeId: string, discard: boolean, };
+
+/**
+ * What moving changes between a project and its worktree did.
+ */
+export type WorktreeSync = { 
+/**
+ * Files written.
+ */
+files: Array<string>, 
+/**
+ * Files both sides changed in the same place. Taking them into the main project
+ * writes nothing; taking them into a worktree leaves conflict markers there.
+ */
+conflicts: Array<string>, };
+
+export type WorktreeUpdate = { worktreeId: string, };
+
+export type WorktreesList = { projectId: string, };
