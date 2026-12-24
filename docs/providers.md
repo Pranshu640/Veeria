@@ -32,6 +32,14 @@ veeria calls these providers itself. OpenCode never sees their keys:
   reply, gives the model read-only `read`, `list` and `grep` tools scoped to the
   project, and sends veeria's own tools (plan, propose, run, questions) to the
   bridge, so every change still goes through review.
+- A busy or failing server, a dropped connection or a short rate limit is tried
+  again after a moment (up to three times, or as long as the provider asks, at most
+  30 seconds). A bad key, missing credit or a daily limit comes back at once.
+- Tool calls with small slips are understood: other tools' argument names, raw line
+  breaks in JSON, a list sent as text. A call that was cut off is never guessed.
+  Edits that differ from the file only in white space or line endings are placed
+  if there is one such place; otherwise the agent gets the closest text.
+- A model that makes the same call five times in a row is told, then stopped.
 - On a free model, a rate limit moves the thread to the next model of the free
   pool, with its history handed over. A paid model never switches on its own.
 
