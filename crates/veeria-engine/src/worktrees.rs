@@ -128,13 +128,36 @@ impl Tree {
         if real.exists() {
             std::fs::copy(&real, &tree.index)?;
         }
-        git(&tree.top, &["add", "-A", "."], Some(&tree.index)).await?;
+        // A person's `core.safecrlf` would refuse files with mixed line endings.
+        let add = ["-c", "core.safecrlf=false", "add", "-A", "."];
+        git(&tree.top, &add, Some(&tree.index)).await?;
         tree.id = git(&tree.top, &["write-tree"], Some(&tree.index)).await?;
         Ok(tree)
     }
 
     async fn differs(&self, from: &str) -> Result<Vec<String>> {
         diff(&self.top, from, &self.id).await
+    }
+
+    /// Changed files that still hold conflict markers nobody settled.
+    async fn unsettled(&self, from: &str) -> Result<Vec<String>> {
+        let args = ["diff-tree", "-r", "-p", "--check", from, &self.id];
+        // Its exit code also counts stray whitespace.
+        let (_, out, _) = run(&self.top, &args, None).await?;
+        let mut files: Vec<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| l.strip_suffix(": leftover conflict marker"))
+            .filter_map(|at| at.rsplit_once(':').map(|(file, _)| file.to_string()))
+            .collect();
+        files.dedup();
+        // Git also takes a heading underlined with "=======" for a marker.
+        files.retain(|f| {
+            std::fs::read(self.top.join(f)).is_ok_and(|b| {
+                b.split(|c| *c == b'\n')
+                    .any(|line| line.starts_with(b"<<<<<<< "))
+            })
+        });
+        Ok(files)
     }
 
     async fn commit(&self, parent: Option<&str>) -> Result<String> {
@@ -458,6 +481,15 @@ impl Engine {
             bail!("finish the git merge in {} first", to.display());
         }
         let theirs = Tree::of(from).await?;
+        if !markers {
+            let unsettled = theirs.unsettled(&copy.base()).await?;
+            if !unsettled.is_empty() {
+                bail!(
+                    "settle the conflict markers in {} first",
+                    unsettled.join(", ")
+                );
+            }
+        }
         let ours = Tree::of(to).await?;
         let (merged, conflicts) = merge(&copy.base(), &ours, &theirs).await?;
         if !conflicts.is_empty() && !markers {
@@ -641,6 +673,14 @@ mod tests {
         let r = e.worktree_update(&w.id).await.unwrap();
         assert_eq!(r.conflicts, ["a.txt"]);
         assert!(read(&copy, "a.txt").contains("<<<<<<<"));
+        // Markers nobody settled stay in the copy; a heading is not one.
+        std::fs::write(copy.join("notes.md"), "Notes\n=======\n").unwrap();
+        let err = e.worktree_apply(&w.id).await.unwrap_err();
+        assert!(
+            err.to_string().contains("conflict markers in a.txt first"),
+            "{err}"
+        );
+        assert_eq!(read(&main, "a.txt"), mine);
         let settled = TEN.replace("5", "both");
         std::fs::write(copy.join("a.txt"), &settled).unwrap();
         let r = e.worktree_apply(&w.id).await.unwrap();
