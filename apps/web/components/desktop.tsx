@@ -1,5 +1,6 @@
 "use client";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -134,6 +135,12 @@ function Workspace({
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const viewportId = useId();
+  // The pane in view, so that a resize keeps it instead of jumping away.
+  const pane = useRef<Pane>("Agent");
+  const jump = useCallback((to: Pane) => {
+    pane.current = to;
+    showPane(viewport.current, to);
+  }, []);
   const [ready, setReady] = useState(false);
   const [timeout, setTimeoutState] = useState(false);
   const embedded = expanded !== undefined;
@@ -148,7 +155,7 @@ function Workspace({
       )
         return;
       if (e.data === "taskly-answer") setStep(0);
-      if (e.data === "taskly-step") showPane(viewport.current, "Editor");
+      if (e.data === "taskly-step") jump("Editor");
       if (e.data === "taskly-plan") setStep(1);
       if (e.data === "taskly-review") setStep(2);
       if (e.data === "taskly-ready" || e.data === "taskly-mounted") {
@@ -161,17 +168,15 @@ function Workspace({
       clearTimeout(id);
       window.removeEventListener("message", receive);
     };
-  }, [run]);
+  }, [run, jump]);
   useLayoutEffect(() => {
     if (!ready || !viewport.current) return;
     const el = viewport.current;
-    const position = () =>
-      showPane(el, scene === "walk" || step === 2 ? "Editor" : "Agent");
-    position();
-    const resize = new ResizeObserver(position);
+    jump(scene === "walk" || step === 2 ? "Editor" : "Agent");
+    const resize = new ResizeObserver(() => showPane(el, pane.current));
     resize.observe(el);
     return () => resize.disconnect();
-  }, [ready, scene, step]);
+  }, [ready, scene, step, jump]);
   return (
     <>
       <div className="demo-bar">
@@ -215,15 +220,15 @@ function Workspace({
         </button>
       </div>
       <div className="demo-panes" role="group" aria-label="Jump to an IDE pane">
-        {panes.map((pane) => (
+        {panes.map((name) => (
           <button
-            key={pane}
+            key={name}
             type="button"
             disabled={!ready}
             aria-controls={viewportId}
-            onClick={() => showPane(viewport.current, pane)}
+            onClick={() => jump(name)}
           >
-            {pane}
+            {name}
           </button>
         ))}
       </div>
