@@ -1,5 +1,5 @@
-//! Languages veeria understands. JavaScript, TypeScript (and JSX/TSX) and Python
-//! are first-class through tree-sitter. Everything else gets basic support from
+//! Languages veeria understands. JavaScript, TypeScript (and JSX/TSX), Python, Go,
+//! Rust and Java are first-class through tree-sitter. Everything else gets basic support from
 //! a line-based scanner, so the Flow view still works, with every edge marked
 //! "maybe".
 
@@ -11,6 +11,9 @@ pub enum Lang {
     TypeScript,
     Tsx,
     Python,
+    Go,
+    Rust,
+    Java,
     /// Basic support: line-based scanner, uncertain edges.
     Other,
 }
@@ -23,8 +26,11 @@ impl Lang {
             "ts" | "mts" | "cts" => Lang::TypeScript,
             "tsx" => Lang::Tsx,
             "py" | "pyi" => Lang::Python,
-            "rs" | "go" | "java" | "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs"
-            | "rb" | "php" | "scala" | "dart" | "lua" | "ex" | "exs" | "zig" => Lang::Other,
+            "go" => Lang::Go,
+            "rs" => Lang::Rust,
+            "java" => Lang::Java,
+            "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "rb" | "php" | "scala"
+            | "dart" | "lua" | "ex" | "exs" | "zig" => Lang::Other,
             _ => return None,
         })
     }
@@ -34,6 +40,9 @@ impl Lang {
             Lang::JavaScript => "javascript",
             Lang::TypeScript | Lang::Tsx => "typescript",
             Lang::Python => "python",
+            Lang::Go => "go",
+            Lang::Rust => "rust",
+            Lang::Java => "java",
             Lang::Other => "other",
         }
     }
@@ -44,8 +53,16 @@ impl Lang {
             Lang::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::Python => tree_sitter_python::LANGUAGE.into(),
+            Lang::Go => tree_sitter_go::LANGUAGE.into(),
+            Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Lang::Java => tree_sitter_java::LANGUAGE.into(),
             Lang::Other => return None,
         })
+    }
+
+    /// Languages where a call's package, module or type narrows down what it reaches.
+    pub fn is_typed(&self) -> bool {
+        matches!(self, Lang::Go | Lang::Rust | Lang::Java)
     }
 
     pub fn is_first_class(&self) -> bool {

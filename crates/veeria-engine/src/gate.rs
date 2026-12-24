@@ -539,7 +539,8 @@ impl Gate {
         let raw = hunks::compute(&before, &after);
         let before_syms = graph::parse(&file, &before).unwrap_or_default();
         let after_syms = graph::parse(&file, &after).unwrap_or_default();
-        let raw = split_by_symbol(raw, &after_syms);
+        let typed = graph::lang::Lang::from_path(&file).is_some_and(|l| l.is_typed());
+        let raw = split_by_symbol(raw, &after_syms, typed);
         // Removed functions that other files still call.
         let removed_called: Vec<String> = graph::diff_symbols(&before_syms, &after_syms)
             .into_iter()
@@ -1275,8 +1276,13 @@ fn truncate(s: &str, n: usize) -> String {
 }
 
 /// Splits hunks that span several top-level symbols of the new file, so each card
-/// belongs to one function. Pieces after the first become insertions.
-fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Vec<RawHunk> {
+/// belongs to one function. Pieces after the first become insertions. With `methods`, a type's
+/// methods are split too: in Go, Rust and Java nearly every function is one.
+fn split_by_symbol(
+    raw: Vec<RawHunk>,
+    after: &graph::symbols::FileSymbols,
+    methods: bool,
+) -> Vec<RawHunk> {
     let mut out = vec![];
     for h in raw {
         if h.new_len < 2 {
@@ -1288,7 +1294,8 @@ fn split_by_symbol(raw: Vec<RawHunk>, after: &graph::symbols::FileSymbols) -> Ve
         let mut cuts: Vec<u32> = after
             .symbols
             .iter()
-            .filter(|s| s.class.is_none() && s.start_line > h.new_start && s.start_line <= new_end)
+            .filter(|s| s.class.is_none() || (methods && s.kind == NodeKind::Method))
+            .filter(|s| s.start_line > h.new_start && s.start_line <= new_end)
             .map(|s| s.start_line)
             .collect();
         // Include leading comments/decorators/blank lines with the symbol that follows.
@@ -1455,6 +1462,11 @@ fn symbol_for(
 }
 
 fn match_annotation<'a>(anns: &'a [Annotation], symbol: &str) -> Option<&'a Annotation> {
+    // `Cart.total(int)`, a Java overload, is "Cart.total" to the agent.
+    let symbol = match symbol.split_once('(') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => symbol,
+    };
     let short = symbol.rsplit('.').next().unwrap_or(symbol);
     let norm = |s: &str| s.trim().trim_end_matches("()").to_string();
     anns.iter()
@@ -1543,6 +1555,22 @@ mod tests {
             )
             .unwrap();
         g.approve_plan(&plan.id).unwrap()
+    }
+
+    #[test]
+    fn neighbouring_methods_get_their_own_cards() {
+        let before = "class A {\n  int a() { return 1; }\n  int b() { return 1; }\n}\n";
+        let after = "class A {\n  int a() { return 2; }\n  int b() { return 2; }\n}\n";
+        let syms = graph::parse("A.java", after).unwrap();
+        let old = graph::parse("A.java", before).unwrap();
+        let names = |methods| {
+            split_by_symbol(hunks::compute(before, after), &syms, methods)
+                .iter()
+                .map(|h| symbol_for(h, &old, &syms))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(true), ["A.a", "A.b"]);
+        assert_eq!(names(false), ["A.a"]);
     }
 
     #[test]
