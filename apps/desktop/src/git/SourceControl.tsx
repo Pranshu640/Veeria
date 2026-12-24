@@ -4,6 +4,7 @@ import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { git, useGit, isStaged, isUnstaged, label, planMessage, type GitFile, type GitStatus, type SyncOp } from './git';
 import { PullRequest } from './PullRequest';
+import { CommitCatchUp } from '../learn/CatchUpCard';
 import { showChord } from '../commands/registry';
 
 export const DIFF_PREFIX = 'diff://';
@@ -108,6 +109,7 @@ export function SourceControl() {
                 <Icon name="edit" size={12} /> Use veeria's plan as the message
               </button>
             )}
+            <CommitCatchUp files={(staged.length ? staged : unstaged).map((f) => f.path)} />
             <button className="btn primary sm" disabled={!msg.trim() || busy || files.length === 0} onClick={() => void commit()}>
               {busy ? 'Committing…' : staged.length ? 'Commit staged' : 'Commit all'} <kbd>{showChord('mod+enter')}</kbd>
             </button>

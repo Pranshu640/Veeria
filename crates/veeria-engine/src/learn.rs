@@ -1,28 +1,21 @@
 //! Learn (VEE-028): how well you know your code, and a file-level code map.
 //!
-//! Ownership is scored from what veeria.db already keeps: every decided hunk
-//! (reviewed, or skimmed when it applied on its own), every applied Coach step
-//! (you wrote it) and every cleared question set (answered). Nothing extra is
-//! recorded, so the score survives restarts and works for old projects too.
+//! Ownership is scored from what veeria.db keeps: decided hunks (reviewed, or skimmed
+//! when they landed without being opened), applied Coach steps (you wrote it) and
+//! cleared question sets. Where knowledge.rs has a record of a function, that record
+//! wins: it knows which version of the code you read, so a function that changed since
+//! no longer counts as known.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use veeria_protocol::*;
 
 use crate::graph::{self, symbols::TOP_LEVEL, ProjectIndex};
+use crate::knowledge::{self, rank, How, Standing};
 use crate::store::LearningRows;
 
 /// The most files the code map shows.
 pub const MAX_MODULES: usize = 400;
-
-fn rank(l: OwnLevel) -> u32 {
-    match l {
-        OwnLevel::Wrote => 3,
-        OwnLevel::Reviewed => 2,
-        OwnLevel::Skimmed => 1,
-        OwnLevel::Unseen => 0,
-    }
-}
 
 #[derive(Default)]
 struct Acc {
@@ -37,7 +30,7 @@ struct Acc {
 impl Acc {
     fn bump(&mut self, level: OwnLevel, symbol: Option<&str>, at: u64) {
         match level {
-            OwnLevel::Wrote => self.wrote += 1,
+            OwnLevel::Wrote | OwnLevel::Understood => self.wrote += 1,
             OwnLevel::Reviewed => self.reviewed += 1,
             OwnLevel::Skimmed => self.skimmed += 1,
             OwnLevel::Unseen => {}
@@ -95,6 +88,12 @@ fn score(a: &Acc, functions: &[String]) -> u32 {
 }
 
 fn level(a: &Acc) -> OwnLevel {
+    // The best-known function speaks for the file; the counts cover code with no name.
+    if let Some(l) = a.symbols.values().copied().max_by_key(|l| rank(*l)) {
+        if l != OwnLevel::Unseen {
+            return l;
+        }
+    }
     if a.wrote > 0 {
         OwnLevel::Wrote
     } else if a.reviewed > 0 {
@@ -106,8 +105,14 @@ fn level(a: &Acc) -> OwnLevel {
     }
 }
 
-/// Scores every file you touched in veeria. `index` should be fresh.
-pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) -> ProjectOwnership {
+/// Scores every file you touched in veeria and lists what is worth catching up on.
+/// `index` should be fresh.
+pub fn ownership(
+    project_id: &str,
+    rows: &LearningRows,
+    index: &ProjectIndex,
+    now: u64,
+) -> ProjectOwnership {
     let mut files: BTreeMap<String, Acc> = BTreeMap::new();
     let plan_at: HashMap<&str, u64> = rows
         .plans
@@ -124,10 +129,10 @@ pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) ->
             if h.decision == HunkDecision::Pending || coach {
                 continue;
             }
-            let lvl = if h.auto == Some(true) {
-                OwnLevel::Skimmed
-            } else {
+            let lvl = if knowledge::opened(h) {
                 OwnLevel::Reviewed
+            } else {
+                OwnLevel::Skimmed
             };
             let sym = (h.decision != HunkDecision::Rejected).then_some(h.symbol.as_str());
             files
@@ -165,6 +170,21 @@ pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) ->
                     files.entry(f.clone()).or_default().answered += 1;
                 }
             }
+        }
+    }
+
+    // What is known about the code as it is now replaces what past reviews say.
+    let standings: HashMap<(String, String), Standing> =
+        knowledge::standings(&rows.known, index, now);
+    for ((file, symbol), st) in &standings {
+        let acc = files.entry(file.clone()).or_default();
+        acc.symbols.insert(symbol.clone(), st.level);
+        acc.at = acc.at.max(st.at);
+    }
+    for k in &rows.known {
+        // Your own edits have no step, so they are counted here.
+        if k.how == How::Wrote && k.step_id.is_none() {
+            files.entry(k.file.clone()).or_default().wrote += 1;
         }
     }
 
@@ -211,6 +231,7 @@ pub fn ownership(project_id: &str, rows: &LearningRows, index: &ProjectIndex) ->
         },
         code_files,
         files: out,
+        catch_up: knowledge::catch_up(&rows.known, &standings, &rows.proposals, index),
     }
 }
 
@@ -342,6 +363,7 @@ mod tests {
         .unwrap();
         h.decision = decision;
         h.auto = Some(auto);
+        h.viewed_at = Some(1);
         h
     }
 
@@ -388,8 +410,9 @@ mod tests {
                 ],
             }],
             question_sets: vec![(set, true)],
+            known: vec![],
         };
-        let own = ownership("p", &rows, &idx);
+        let own = ownership("p", &rows, &idx, 0);
         let cart = own.files.iter().find(|f| f.file == "app/cart.py").unwrap();
         assert_eq!((cart.reviewed, cart.answered), (2, 1));
         assert_eq!(cart.level, OwnLevel::Reviewed);
@@ -447,8 +470,9 @@ mod tests {
             plans: vec![],
             proposals: vec![],
             question_sets: vec![],
+            known: vec![],
         };
-        let own = ownership("p", &rows, &idx);
+        let own = ownership("p", &rows, &idx, 0);
         assert!(own.files.is_empty());
         assert_eq!((own.score, own.code_files), (0, 3));
     }
@@ -472,10 +496,11 @@ mod tests {
                 (set("notes.md"), true),
                 (set("gone.py"), true),
             ],
+            known: vec![],
         };
         std::fs::remove_file(d.path().join("app/prices.py")).unwrap();
         idx.refresh();
-        let own = ownership("p", &rows, &idx);
+        let own = ownership("p", &rows, &idx, 0);
         let files: Vec<&str> = own.files.iter().map(|f| f.file.as_str()).collect();
         assert_eq!(files, vec!["app/cart.py", "notes.md"]);
     }

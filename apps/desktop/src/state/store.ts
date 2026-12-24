@@ -198,6 +198,8 @@ export interface State {
   /** Stops the thread's running turn and releases any card waiting on the person. */
   stop(): void;
   focusHunk(id: string | null): void;
+  /** Remembers that these changes were looked at before they were decided. */
+  viewHunks(ids: string[]): void;
 
   /** Sends a message. With unsaved files it first asks (sendAsk) unless `save` says what to do;
    *  files with a disk conflict are never saved. A failed save stops the send and keeps the draft. */
@@ -861,8 +863,14 @@ export const useStore = create<State>((set, get) => ({
   },
   focusHunk(id) {
     set({ focusedHunk: id });
-    const h = id ? get().hunks[id] : undefined;
-    if (h && !h.viewedAt && get().core) void safeCall('hunk_viewed', { hunkId: h.id });
+    if (id) get().viewHunks([id]);
+  },
+  viewHunks(ids) {
+    const fresh = ids.map((id) => get().hunks[id]).filter((h) => h && !h.viewedAt);
+    if (!fresh.length) return;
+    const at = Date.now();
+    set((s) => ({ hunks: { ...s.hunks, ...Object.fromEntries(fresh.map((h) => [h.id, { ...s.hunks[h.id], viewedAt: at }])) } }));
+    for (const h of fresh) void safeCall('hunk_viewed', { hunkId: h.id });
   },
 
   attach(label, text) {
@@ -1207,6 +1215,8 @@ export const useStore = create<State>((set, get) => ({
     void safeCall('coach_handoff', { stepId: c.stepId });
   },
   confirmSymbol(stepId, symbol) {
+    // Confirming one function from its card means it was looked at; accepting a whole step does not.
+    get().viewHunks(Object.values(get().hunks).filter((h) => h.stepId === stepId && h.symbol === symbol).map((h) => h.id));
     set((s) => {
       const hunks = { ...s.hunks };
       for (const h of Object.values(hunks)) if (h.stepId === stepId && h.symbol === symbol && h.tier === 'routine' && h.decision === 'pending') hunks[h.id] = { ...h, decision: 'accepted' };

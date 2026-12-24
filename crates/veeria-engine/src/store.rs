@@ -5,6 +5,7 @@
 //! checkpoints, comprehension questions, usage, and the event log. OpenCode is
 //! run as inference only and keeps nothing between runs (see opencode::Isolation).
 
+use crate::knowledge::{How, Known};
 use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -81,6 +82,17 @@ CREATE TABLE agent_metrics (
     step_id TEXT, model TEXT NOT NULL, harness TEXT NOT NULL, kind TEXT NOT NULL,
     detail TEXT);
 CREATE INDEX agent_metrics_thread ON agent_metrics(thread_id, seq);
+"#,
+    // v7: what you know per function and the exact code you knew (see knowledge.rs), and
+    // the briefs written for it. `hash` is of the function's text without whitespace.
+    r#"
+CREATE TABLE knowledge (
+    project_id TEXT NOT NULL, file TEXT NOT NULL, symbol TEXT NOT NULL, hash TEXT NOT NULL,
+    how TEXT NOT NULL, at INTEGER NOT NULL, step_id TEXT,
+    PRIMARY KEY (project_id, file, symbol, hash, how));
+CREATE TABLE briefs (
+    project_id TEXT NOT NULL, node TEXT NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL,
+    at INTEGER NOT NULL, PRIMARY KEY (project_id, node));
 "#,
 ];
 
@@ -457,7 +469,91 @@ impl Store {
             plans,
             proposals,
             question_sets: sets,
+            known: self.knowledge(project_id)?,
         })
+    }
+
+    /// Everything recorded about what the person knows in a project, oldest first.
+    pub fn knowledge(&self, project_id: &str) -> Result<Vec<Known>> {
+        self.with(|db| {
+            let mut st = db.prepare(
+                "SELECT file, symbol, hash, how, at, step_id FROM knowledge WHERE project_id = ?1 ORDER BY at, rowid",
+            )?;
+            let rows = st.query_map(params![project_id], |r| {
+                Ok((
+                    r.get::<_, String>(3)?,
+                    Known {
+                        file: r.get(0)?,
+                        symbol: r.get(1)?,
+                        hash: r.get(2)?,
+                        how: How::Later,
+                        at: r.get::<_, i64>(4)? as u64,
+                        step_id: r.get(5)?,
+                    },
+                ))
+            })?;
+            Ok(rows
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                // A `how` this version does not know is left out, not guessed.
+                .filter_map(|(how, k)| Some(Known { how: enum_parse(&how)?, ..k }))
+                .collect())
+        })
+    }
+
+    pub fn save_knowledge(&self, project_id: &str, rows: &[Known]) -> Result<()> {
+        self.with(|db| {
+            let tx = db.unchecked_transaction()?;
+            for k in rows {
+                tx.execute(
+                    "INSERT INTO knowledge(project_id, file, symbol, hash, how, at, step_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(project_id, file, symbol, hash, how)
+                     DO UPDATE SET at = MAX(at, ?6), step_id = COALESCE(?7, step_id)",
+                    params![
+                        project_id,
+                        k.file,
+                        k.symbol,
+                        k.hash,
+                        enum_str(&k.how),
+                        k.at as i64,
+                        k.step_id
+                    ],
+                )?;
+            }
+            tx.commit()
+        })
+    }
+
+    /// The saved brief for a function, if it was written for exactly this code.
+    pub fn brief(&self, project_id: &str, node: &str, hash: &str) -> Result<Option<LearnBrief>> {
+        let b: Option<String> = self.with(|db| {
+            db.query_row(
+                "SELECT body FROM briefs WHERE project_id = ?1 AND node = ?2 AND hash = ?3",
+                params![project_id, node, hash],
+                |r| r.get(0),
+            )
+            .optional()
+        })?;
+        Ok(b.and_then(|b| uj(&b)))
+    }
+
+    /// Keeps one brief per function: a new version replaces the old one.
+    pub fn save_brief(
+        &self,
+        project_id: &str,
+        node: &str,
+        hash: &str,
+        b: &LearnBrief,
+        at: u64,
+    ) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "INSERT OR REPLACE INTO briefs(project_id, node, hash, body, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![project_id, node, hash, j(b), at as i64],
+            )
+        })?;
+        Ok(())
     }
 
     pub fn save_proposal(&self, plan_id: &str, p: &StoredProposal, at: u64) -> Result<()> {
@@ -877,6 +973,7 @@ pub struct LearningRows {
     pub plans: Vec<(Plan, u64)>,
     pub proposals: Vec<StoredProposal>,
     pub question_sets: Vec<(QuestionSet, bool)>,
+    pub known: Vec<Known>,
 }
 
 /// What the gate keeps per step, in a form that survives restarts.
