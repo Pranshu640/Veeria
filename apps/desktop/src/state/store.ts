@@ -56,6 +56,8 @@ export interface OpenProject {
   id: string;
   name: string;
   rootPath: string;
+  /** For a parallel copy: the project it was made from. */
+  worktreeOf?: string;
 }
 
 export interface State {
@@ -143,7 +145,8 @@ export interface State {
   termOpen: boolean;
   termHeight: number;
 
-  openProject(rootPath: string): Promise<void>;
+  /** `resume` goes back to the project's last thread instead of a new one. */
+  openProject(rootPath: string, resume?: boolean): Promise<void>;
   loadTree(): Promise<void>;
   /** Lists an ignored folder that the index left closed, when the person opens it. */
   loadDir(path: string): Promise<void>;
@@ -351,12 +354,15 @@ export type Attachment = { id: string; label: string; text: string; path?: strin
 /** Sequence of live coach checks; only the newest result is used. */
 let liveSeq = 0;
 
+/** What went wrong, in the core's words. The Output panel's log names the call. */
+const reason = (err: unknown) => String(err).replace(/^Error: /, '');
+
 /** Calls the core; a failure is said in the chat. `undo` first puts back what the caller showed ahead of the answer. */
 function safeCall<K extends Parameters<typeof call>[0]>(name: K, args: Parameters<typeof call<K>>[1], undo?: () => void) {
   return call(name, args).catch((err: unknown) => {
     undo?.();
     const s = useStore.getState();
-    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (${name}): ${String(err)}`, done: true }] });
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not work: ${reason(err)}`, done: true }] });
     return undefined;
   });
 }
@@ -386,7 +392,7 @@ async function readText(path: string) {
       return;
     }
     const s = useStore.getState();
-    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `That did not go through (fs_read): ${String(err)}`, done: true }] });
+    useStore.setState({ feed: [...s.feed, { kind: 'agent', id: nid('err'), text: `Couldn't open ${path}: ${reason(err)}`, done: true }] });
   }
 }
 
@@ -463,7 +469,7 @@ export const useStore = create<State>((set, get) => ({
   bottom: 'terminal',
   termHeight: Number(localStorage.getItem('veeria.termHeight')) || 260,
 
-  async openProject(rootPath) {
+  async openProject(rootPath, resume) {
     set({ opening: true, openError: null });
     threadSeq++;
     try {
@@ -475,24 +481,28 @@ export const useStore = create<State>((set, get) => ({
       // attachments, the thread) survives into this one (VEE-074).
       fsPending = [];
       clearTimeout(fsTimer);
-      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath }, settings: opened.settings, agentError: opened.agentError ?? down ?? null, models: [], modelsState: 'idle' });
+      set({ ...freshProject(get().defaultMode), loadingThread: false, project: { id: p.id, name: p.name, rootPath: p.rootPath, worktreeOf: p.worktreeOf }, settings: opened.settings, agentError: opened.agentError ?? down ?? null, models: [], modelsState: 'idle' });
       // Reuse the last thread if nobody wrote in it, so reopening a project does not pile up empty threads.
       let reuse: string | null = null;
+      let resumed: string | null = null;
       try {
         const list = (await call('threads_list', { projectId: p.id })) as ThreadSummary[];
         const last = list[0];
+        // Coming back to a parallel copy or its project goes on where it was.
+        if (resume) resumed = list.find((t) => t.messageCount > 0)?.id ?? null;
         if (last && last.status === 'idle' && (last.messageCount === 0 || (last.title === 'New thread' && last.updatedAt <= last.createdAt))) reuse = last.id;
       } catch { /* an older core: make a new one */ }
       const mode = get().defaultMode;
       // A thread that cannot be made now does not stop the project opening: the editor works,
       // and the first message tries again (send).
-      let threadId = reuse;
-      if (!threadId) {
+      let threadId = resumed ? null : reuse;
+      if (!threadId && !resumed) {
         try { threadId = ((await call('thread_create', { projectId: p.id, title: null, mode })) as { id: string }).id; } catch { /* send retries */ }
       }
       set({ threadId, threadOrigin: 'new', tour: null, thread: { title: 'New thread', status: 'idle', mood: 'sleep', line: 'resting', mode } });
       localStorage.setItem('veeria.lastProject', rootPath);
       void get().loadModels();
+      if (resumed) await get().loadThread(resumed);
       await get().loadTree();
       window.dispatchEvent(new Event('veeria:project-opened'));
     } catch (err) {
@@ -1350,10 +1360,27 @@ function settleTools(feed: FeedItem[]): FeedItem[] {
   return feed.map((f) => (f.kind === 'tools' && f.items.some((t) => t.state === 'run') ? { ...f, items: f.items.map((t) => (t.state === 'run' ? { ...t, state: 'done' as const } : t)) } : f));
 }
 
+/** Events about a step name no thread. One from a plan that isn't on screen belongs to a
+ *  thread working in the background: opening that thread shows it. */
+function stepElsewhere(ev: ServerEvent, s: State): boolean {
+  switch (ev.type) {
+    case 'step.proposed': return ev.step.planId !== s.plan?.id;
+    case 'step.applied':
+    case 'coach.hints':
+    case 'coach.cases': return !s.plan?.steps.some((x) => x.id === ev.stepId);
+    case 'coach.feedback': return !s.plan?.steps.some((x) => x.id === ev.feedback.stepId);
+    case 'check.result': return !s.plan?.steps.some((x) => x.id === ev.result.stepId);
+    case 'hunk.updated': return !(ev.hunk.id in s.hunks);
+    case 'hunk.answered': return !(ev.hunkId in s.hunks);
+    default: return false;
+  }
+}
+
 function reduce(ev: ServerEvent) {
   const s0 = useStore.getState();
   const tid = eventThread(ev);
   if (s0.core && tid && s0.threadId && tid !== s0.threadId) return;
+  if (!replaying && stepElsewhere(ev, s0)) return;
   if (ev.type === 'plan.proposed' || ev.type === 'step.proposed' || ev.type === 'coach.hints' || (ev.type === 'agent.status' && ev.status !== 'working')) {
     useStore.setState({ feed: settleTools(s0.feed) });
   }

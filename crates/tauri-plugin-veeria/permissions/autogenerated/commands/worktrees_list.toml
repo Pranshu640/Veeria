@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-worktrees-list"
+description = "Enables the worktrees_list command without any pre-configured scope."
+commands.allow = ["worktrees_list"]
+
+[[permission]]
+identifier = "deny-worktrees-list"
+description = "Denies the worktrees_list command without any pre-configured scope."
+commands.deny = ["worktrees_list"]

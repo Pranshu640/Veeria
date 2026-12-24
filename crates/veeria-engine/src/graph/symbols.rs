@@ -288,6 +288,25 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
+            "assignment_expression" => {
+                if let Some((class, name, value)) = self.js_assigned(node, ctx) {
+                    let k = match &class {
+                        Some(_) => NodeKind::Method,
+                        None => Self::js_fn_kind(&name, value),
+                    };
+                    let span = node
+                        .parent()
+                        .filter(|p| p.kind() == "expression_statement")
+                        .unwrap_or(node);
+                    let named = Ctx {
+                        class: class.clone(),
+                        ..ctx.clone()
+                    };
+                    let i = self.push(span, Self::qualify(&named, &name), name, k, class.clone());
+                    next.owner = Some(i);
+                    next.class = class;
+                }
+            }
             "call_expression" | "new_expression" => {
                 let f = node
                     .child_by_field_name("function")
@@ -328,6 +347,51 @@ impl<'a> Walker<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The class, name and function of an assignment that defines a function:
+    /// `exports.parse = function () {}`, `User.prototype.save = ...`, `app.listen = ...`
+    /// or `module.exports = function parse() {}`.
+    fn js_assigned<'t>(
+        &self,
+        node: Node<'t>,
+        ctx: &Ctx,
+    ) -> Option<(Option<String>, String, Node<'t>)> {
+        let left = node.child_by_field_name("left")?;
+        let value = node.child_by_field_name("right")?;
+        if !matches!(
+            value.kind(),
+            "arrow_function" | "function_expression" | "generator_function"
+        ) {
+            return None;
+        }
+        let own_name = || value.child_by_field_name("name").map(|n| self.text(n));
+        if left.kind() == "identifier" {
+            let name = self.text(left);
+            return match name.as_str() {
+                "exports" => Some((None, own_name()?, value)),
+                _ => Some((ctx.class.clone(), name, value)),
+            };
+        }
+        if left.kind() != "member_expression" {
+            return None;
+        }
+        let object = left.child_by_field_name("object")?;
+        let name = self.text(left.child_by_field_name("property")?);
+        let on = self.text(object);
+        match on.as_str() {
+            "module" if name == "exports" => Some((None, own_name()?, value)),
+            "exports" | "module.exports" => Some((None, name, value)),
+            "this" => ctx.class.clone().map(|c| (Some(c), name, value)),
+            _ => {
+                let class = on.strip_suffix(".prototype").unwrap_or(&on);
+                let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+                class
+                    .chars()
+                    .all(plain)
+                    .then(|| (Some(class.to_string()), name, value))
+            }
         }
     }
 
@@ -614,6 +678,47 @@ app.post("/login", (req, res) => login(req, res));
             .unwrap();
         assert!(route.calls.iter().any(|c| c.name == "login"));
         assert!(fs.syntax_errors.is_empty());
+    }
+
+    #[test]
+    fn js_functions_assigned_to_exports_and_objects() {
+        let src = r#"
+exports.normalizeType = function(type) {
+  return acceptParams(type);
+};
+module.exports.etag = (body) => hash(body);
+module.exports = function createApplication() { return mixin(app); };
+View.prototype.lookup = function lookup(name) { return this.resolve(name); };
+View.prototype.resolve = function (name) { return tryStat(name); };
+app.use = function use(fn) {
+  var self = this;
+  fns.forEach(function (fn) { self.lazyrouter(fn); });
+  return this;
+};
+exports.version = 3;
+a.b.c = function () {};
+handlers[name] = function () {};
+"#;
+        let fs = extract(Lang::JavaScript, src);
+        let names: Vec<_> = fs
+            .symbols
+            .iter()
+            .map(|s| (s.qualified.as_str(), s.kind, s.start_line, s.end_line))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("normalizeType", NodeKind::Function, 2, 4),
+                ("etag", NodeKind::Function, 5, 5),
+                ("createApplication", NodeKind::Function, 6, 6),
+                ("View.lookup", NodeKind::Method, 7, 7),
+                ("View.resolve", NodeKind::Method, 8, 8),
+                ("app.use", NodeKind::Method, 9, 13),
+            ]
+        );
+        assert_eq!(fs.enclosing(3).unwrap().qualified, "normalizeType");
+        let called: Vec<_> = fs.symbols[5].calls.iter().map(|c| &c.name[..]).collect();
+        assert_eq!(called, vec!["forEach", "lazyrouter"]);
     }
 
     #[test]

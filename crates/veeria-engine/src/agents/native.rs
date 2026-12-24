@@ -165,7 +165,11 @@ fn authed(api: Api, rb: reqwest::RequestBuilder, key: &str) -> reqwest::RequestB
 
 /// The error text in a failed response's body.
 fn error_text(status: reqwest::StatusCode, body: &str) -> String {
-    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    // Google wraps its errors in a list.
+    if let Some(first) = v.get_mut(0) {
+        v = first.take();
+    }
     let msg = v["error"]["message"]
         .as_str()
         .or_else(|| v["error"].as_str())
@@ -173,7 +177,12 @@ fn error_text(status: reqwest::StatusCode, body: &str) -> String {
         .or_else(|| v["detail"].as_str())
         .map(String::from)
         .unwrap_or_else(|| body.chars().take(300).collect());
-    format!("{} ({})", msg.trim(), status.as_u16())
+    let msg = msg.trim().trim_end_matches('.');
+    // "User not found" is how one provider says that a key has expired.
+    if status.as_u16() == 401 || msg.to_ascii_lowercase().contains("api key not valid") {
+        return format!("your API key was not accepted ({msg}). Add a new one in Models");
+    }
+    format!("{msg} ({})", status.as_u16())
 }
 
 // ---------------------------------------------------------------- listing models
@@ -320,6 +329,8 @@ fn is_chat_model(api: Api, id: &str, m: &Value) -> bool {
 
 /// Steps (model calls) one turn may take before veeria stops it.
 const MAX_STEPS: usize = 60;
+/// The same calls in a row before veeria stops a model that is stuck.
+const MAX_REPEATS: usize = 5;
 /// Most tool calls one model reply may make.
 const MAX_CALLS: usize = 64;
 /// Largest file the read tool opens.
@@ -372,6 +383,7 @@ impl Native {
     pub async fn prompt(&self, model: &str, text: &str, files: &[FilePart]) -> Result<()> {
         self.abort().await;
         let turn = Turn {
+            role: Role::Agent,
             api: self.api,
             key: self.key.clone(),
             model: model.to_string(),
@@ -381,6 +393,7 @@ impl Native {
             mcp_url: self.start.mcp_url.clone(),
             events: self.start.events.clone(),
             history: self.history.clone(),
+            owed: self.start.owed.clone(),
         };
         self.history
             .lk()
@@ -494,6 +507,13 @@ fn local_tools() -> Vec<(String, String, Value)> {
                 "glob": {"type": "string", "description": "Only files matching this glob, e.g. *.ts"}
             }, "required": ["pattern"]}),
         ),
+        (
+            EXPLORE.into(),
+            "Send a read-only helper to look into one question about the code. It searches and reads in its own context and comes back with a short answer that names files and lines, so your own context stays small. Use it when the answer takes reading many files (how a feature works end to end, every place that must change). Ask for several at once when the questions don't depend on each other. For one or two known files, read them yourself.".into(),
+            json!({"type": "object", "properties": {
+                "question": {"type": "string", "description": "What to find out, with everything the helper needs to know: it does not see this conversation"}
+            }, "required": ["question"]}),
+        ),
     ]
 }
 
@@ -516,6 +536,13 @@ pub struct Reply {
     pub thinking: Vec<Value>,
     /// Tokens the call used, when the provider said.
     pub usage: crate::metrics::Tokens,
+    /// The model hit its output limit, so the reply stops midway.
+    pub cut: bool,
+}
+
+/// Whether the reason a provider gives for ending a reply is its output limit.
+fn hit_limit(reason: &Value) -> bool {
+    matches!(reason.as_str(), Some("length" | "max_tokens"))
 }
 
 /// Reads a provider's token counts into `t`. OpenAI-style `prompt_tokens`
@@ -570,6 +597,7 @@ pub fn fold(
                     read_usage(style, u, &mut r.usage);
                 }
             }
+            r.cut |= hit_limit(&ev["choices"][0]["finish_reason"]);
             let d = &ev["choices"][0]["delta"];
             if d.is_null() {
                 return Ok(None);
@@ -623,6 +651,7 @@ pub fn fold(
             }
             "message_delta" => {
                 read_usage(style, &ev["usage"], &mut r.usage);
+                r.cut |= hit_limit(&ev["delta"]["stop_reason"]);
                 Ok(None)
             }
             "content_block_start" => {
@@ -685,8 +714,10 @@ pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec
                     .calls
                     .iter()
                     .map(|c| {
+                        // Some providers refuse a history with arguments that aren't JSON.
+                        let valid = serde_json::from_str::<Value>(&c.args).is_ok();
                         let mut v = json!({"id": c.id, "type": "function",
-                            "function": {"name": c.name, "arguments": if c.args.is_empty() { "{}" } else { &c.args }}});
+                            "function": {"name": c.name, "arguments": if valid { &c.args } else { "{}" }}});
                         if let Some(x) = &c.extra {
                             v["extra_content"] = x.clone();
                         }
@@ -729,7 +760,13 @@ pub fn step_messages(style: Style, r: &Reply, results: &[(Call, String)]) -> Vec
 /// covers the tools ahead of them) and on the last two user messages, so each
 /// call reads what the call before it wrote. Claude models behind OpenRouter
 /// take the same markers in the OpenAI format.
-pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Value]) -> Value {
+pub fn request_body(
+    style: Style,
+    model: &str,
+    instructions: &str,
+    tools: Vec<Value>,
+    history: &[Value],
+) -> Value {
     let eph = json!({"type": "ephemeral"});
     match style {
         Style::OpenAi => {
@@ -744,7 +781,7 @@ pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Va
             if claude {
                 mark_last_users(&mut messages, 2);
             }
-            json!({"model": model, "messages": messages, "tools": tool_defs(style), "stream": true})
+            json!({"model": model, "messages": messages, "tools": tools, "stream": true})
         }
         Style::Anthropic => {
             let mut messages: Vec<Value> = history.to_vec();
@@ -754,7 +791,7 @@ pub fn request_body(style: Style, model: &str, instructions: &str, history: &[Va
                 "max_tokens": 16000,
                 "system": [{"type": "text", "text": instructions, "cache_control": eph}],
                 "messages": messages,
-                "tools": tool_defs(style),
+                "tools": tools,
                 "stream": true,
             })
         }
@@ -788,7 +825,104 @@ fn mark_last_users(messages: &mut [Value], n: usize) {
     }
 }
 
+/// How long a reply may go without a byte (providers send keep-alives while a model thinks).
+const STREAM_SILENCE: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// A failed call that may well work in a moment.
+#[derive(Debug)]
+struct Hiccup {
+    text: String,
+    /// The provider said "too many requests".
+    limited: bool,
+    /// Seconds it asked to wait.
+    after: Option<f64>,
+}
+
+impl std::fmt::Display for Hiccup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Hiccup {}
+
+impl Hiccup {
+    fn new(text: String) -> Hiccup {
+        Hiccup {
+            text,
+            limited: false,
+            after: None,
+        }
+    }
+
+    /// How long to wait before the next try, after `tries` retries. None: give up. `seed`
+    /// spreads threads that failed together.
+    fn wait(&self, tries: u32, seed: &str) -> Option<std::time::Duration> {
+        const MOST: f64 = 30.0;
+        let most_tries = if self.limited && self.after.is_none() {
+            // It could be the daily limit; the free pool moves on from one of those.
+            1
+        } else {
+            3
+        };
+        if tries >= most_tries {
+            return None;
+        }
+        let secs = match self.after {
+            Some(s) if s > MOST => return None,
+            Some(s) => s.max(0.0) + 0.5,
+            None => 1.5 * 3f64.powi(tries as i32),
+        };
+        let spread = seed.bytes().map(u32::from).sum::<u32>() % 100;
+        Some(std::time::Duration::from_secs_f64(
+            secs * (1.0 + f64::from(spread) / 400.0),
+        ))
+    }
+}
+
+/// Whether a failed request can pass on its own soon.
+fn passes(status: u16, text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    let lasting = [
+        "quota",
+        "insufficient",
+        "billing",
+        "credit",
+        "per day",
+        "per-day",
+        "daily",
+        "free usage limit",
+    ];
+    matches!(
+        status,
+        408 | 425 | 429 | 500 | 502 | 503 | 504 | 520..=524 | 529
+    ) && !lasting.iter().any(|l| t.contains(l))
+        && !super::compact::is_context_error(text)
+}
+
+/// Replies in a row that may stop short (empty, or cut at the output limit) before the
+/// turn is given up.
+const MAX_SHORT: usize = 3;
+
+/// The tool that starts an explorer.
+const EXPLORE: &str = "explore";
+/// Model calls one explorer may make.
+const EXPLORE_STEPS: usize = 16;
+/// Explorers of one turn that run at the same time.
+const EXPLORERS: usize = 3;
+const EXPLORE_INSTRUCTIONS: &str = "You explore a code base for another agent and answer its question. You can only look: read, list, grep and veeria_map (who calls what, file outlines). Start with veeria_map or grep, read only the parts that matter, and make independent calls together. Stop as soon as you can answer.\n\nYour last message is the whole answer the other agent gets, and it has not seen any file. Answer the question first, then the evidence: the files, functions and line numbers that matter, with the few lines of code it will need to copy or change, and how they connect. Say what you did not find or did not check. No plan, no advice beyond the question, at most 60 lines.";
+
+/// What a loop is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// The thread's agent.
+    Agent,
+    /// A helper with its own history that can only read.
+    Explorer,
+}
+
 struct Turn {
+    role: Role,
     api: Api,
     key: String,
     model: String,
@@ -798,10 +932,72 @@ struct Turn {
     mcp_url: String,
     events: super::Events,
     history: Arc<Mutex<Vec<Value>>>,
+    owed: Option<super::Owed>,
 }
 
 impl Turn {
+    fn tools(&self) -> Vec<Value> {
+        let mut tools = tool_defs(self.api.style());
+        if self.role == Role::Explorer {
+            tools.retain(|t| {
+                let name = t["name"]
+                    .as_str()
+                    .or_else(|| t["function"]["name"].as_str());
+                name.is_some_and(explorer_may)
+            });
+        }
+        tools
+    }
+
+    /// Looks into a question in a history of its own and returns the answer.
+    // Boxed: this is the loop inside its own tool call.
+    fn explore<'a>(
+        &'a self,
+        args: &'a Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.role == Role::Explorer {
+                return Err(anyhow!("a helper can't send another helper: look yourself"));
+            }
+            let question = args["question"].as_str().unwrap_or("").trim();
+            if question.is_empty() {
+                return Err(anyhow!("explore needs a question"));
+            }
+            let helper = Turn {
+                role: Role::Explorer,
+                api: self.api,
+                key: self.key.clone(),
+                model: self.model.clone(),
+                session: self.session.clone(),
+                root: self.root.clone(),
+                instructions: EXPLORE_INSTRUCTIONS.into(),
+                mcp_url: self.mcp_url.clone(),
+                events: self.events.clone(),
+                history: Arc::new(Mutex::new(vec![user_message(
+                    self.api.style(),
+                    question,
+                    &[],
+                )])),
+                owed: None,
+            };
+            let answer = helper.run().await?;
+            if answer.trim().is_empty() {
+                return Err(anyhow!("the helper came back without an answer"));
+            }
+            Ok(cap(answer))
+        })
+    }
+
     fn send(&self, ev: AgentEvent) {
+        // An explorer's words are for the agent; the person sees what it looks at.
+        if self.role == Role::Explorer
+            && matches!(
+                ev,
+                AgentEvent::Delta { .. } | AgentEvent::MessageDone { .. }
+            )
+        {
+            return;
+        }
         let _ = self.events.send((self.session.clone(), ev));
     }
 
@@ -832,19 +1028,30 @@ impl Turn {
         true
     }
 
-    async fn run(&self) -> Result<()> {
+    /// Runs until the model answers without a tool call. Returns that last message.
+    async fn run(&self) -> Result<String> {
         let style = self.api.style();
         let budget = super::compact::Budget::from_env();
-        for _ in 0..MAX_STEPS {
+        let mut last_calls: Vec<(String, String)> = vec![];
+        let mut repeats = 0;
+        // Replies in a row that stopped short, and whether the plan was brought up.
+        let mut short = 0;
+        let mut reminded = false;
+        let mut acted = false;
+        let steps = match self.role {
+            Role::Agent => MAX_STEPS,
+            Role::Explorer => EXPLORE_STEPS,
+        };
+        for step in 1..=steps {
             let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
             self.compact(&budget, false);
-            let reply = match self.call_model(&message_id).await {
+            let reply = match self.call_with_retries(&message_id).await {
                 // Too large for the model after all: compact harder, try once more.
                 Err(e)
                     if super::compact::is_context_error(&e.to_string())
                         && self.compact(&budget, true) =>
                 {
-                    self.call_model(&message_id).await?
+                    self.call_with_retries(&message_id).await?
                 }
                 r => r?,
             };
@@ -862,34 +1069,92 @@ impl Turn {
                 if c.id.is_empty() {
                     c.id = format!("call_{i}_{}", &message_id[4..]);
                 }
+                *c = familiar(std::mem::take(c));
             }
             let reply = Reply {
                 calls: calls.clone(),
                 ..reply
             };
             if calls.is_empty() {
-                self.history.lk().extend(step_messages(style, &reply, &[]));
-                return Ok(());
+                let empty = reply.text.trim().is_empty();
+                let note = if reply.cut || empty {
+                    short += 1;
+                    if short > MAX_SHORT {
+                        return Err(anyhow!(
+                            "{} {}",
+                            self.model,
+                            if empty {
+                                "answered with nothing. Send the message again, or pick another model"
+                            } else {
+                                "keeps hitting its output limit. Ask for less at once, or pick another model"
+                            }
+                        ));
+                    }
+                    Some(match (reply.cut, empty) {
+                        (true, true) => "Your whole reply went into thinking and hit the output limit. Think less and act: make the next tool call or answer now.",
+                        (true, false) => "Your reply hit the output limit and stopped midway. Go on from exactly where it stopped, without repeating any of it.",
+                        _ => "Your reply was empty. Make the next tool call or answer now.",
+                    }.to_string())
+                } else if acted && !reminded && !reply.text.trim_end().ends_with('?') {
+                    // Weaker models announce the next step and stop there.
+                    reminded = true;
+                    self.owed.as_ref().and_then(|owed| owed())
+                } else {
+                    None
+                };
+                let mut h = self.history.lk();
+                if !empty {
+                    h.extend(step_messages(style, &reply, &[]));
+                }
+                let Some(note) = note else {
+                    return Ok(reply.text);
+                };
+                h.push(user_message(style, &format!("[veeria] {note}"), &[]));
+                continue;
             }
-            let results = self.run_calls(calls).await;
+            short = 0;
+            acted |= calls.iter().any(|c| c.name.starts_with("veeria_"));
+            let same: Vec<(String, String)> = calls
+                .iter()
+                .map(|c| (c.name.clone(), c.args.clone()))
+                .collect();
+            repeats = if same == last_calls { repeats + 1 } else { 1 };
+            last_calls = same;
+            if repeats > MAX_REPEATS {
+                return Err(anyhow!(
+                    "stopped: {} asked for the same thing {repeats} times in a row",
+                    self.model
+                ));
+            }
+            let mut results = self.run_calls(calls).await;
+            if repeats >= 3 {
+                if let Some((_, text)) = results.last_mut() {
+                    text.push_str(&format!("\n[veeria] You have made this exact call {repeats} times in a row and the answer is the same. Do something else: use what you have, read other lines, or go on to the next step."));
+                }
+            }
+            if self.role == Role::Explorer && step + 1 == steps {
+                if let Some((_, text)) = results.last_mut() {
+                    text.push_str("\n[veeria] Your next message is the last one: answer now with what you found, without another tool call.");
+                }
+            }
             // A step goes into the history only once all its tools answered, so an
             // aborted turn never leaves a call without its result.
             self.history
                 .lk()
                 .extend(step_messages(style, &reply, &results));
         }
-        Err(anyhow!("stopped after {MAX_STEPS} steps without finishing"))
+        Err(anyhow!("stopped after {steps} steps without finishing"))
     }
 
     /// Runs one reply's tool calls, results in call order. Runs of read-only
-    /// calls go in parallel; veeria's tools, which wait for the person, run one
+    /// calls, explorers included, go in parallel; veeria's tools, which wait for the person, run one
     /// at a time in the order the model asked.
     async fn run_calls(&self, calls: Vec<Call>) -> Vec<(Call, String)> {
         let mut results = Vec::with_capacity(calls.len());
         let mut i = 0;
         while i < calls.len() {
             let end = (i..calls.len())
-                .find(|&k| !is_read_only(&calls[k].name))
+                .find(|&k| !side_by_side(&calls[k].name))
                 .unwrap_or(calls.len());
             if end == i {
                 let c = calls[i].clone();
@@ -912,16 +1177,26 @@ impl Turn {
             for (c, l) in batch.iter().zip(&labels) {
                 self.tool_state(c, l, ToolState::Run);
             }
+            let free = tokio::sync::Semaphore::new(EXPLORERS);
             let runs = batch.iter().map(|c| {
-                let (root, name, args) = (self.root.clone(), c.name.clone(), parse_args(c));
-                tokio::task::spawn_blocking(move || match args {
-                    Err(e) => Err(anyhow!("{e}")),
-                    Ok(a) => local_tool(&root, &name, &a),
-                })
+                let free = &free;
+                async move {
+                    let args = parse_args(c)?;
+                    if c.name == EXPLORE {
+                        let _turn = free.acquire().await?;
+                        return self.explore(&args).await;
+                    }
+                    if !is_read_only(&c.name) {
+                        return self.tool(&c.name, &args).await;
+                    }
+                    let (root, name) = (self.root.clone(), c.name.clone());
+                    tokio::task::spawn_blocking(move || local_tool(&root, &name, &args))
+                        .await
+                        .unwrap_or_else(|e| Err(anyhow!("the tool stopped: {e}")))
+                }
             });
             let outs = futures_util::future::join_all(runs).await;
             for ((c, l), out) in batch.into_iter().zip(&labels).zip(outs) {
-                let out = out.unwrap_or_else(|e| Err(anyhow!("the tool stopped: {e}")));
                 results.push(self.finish_call(c, l, out));
             }
             i = end;
@@ -946,11 +1221,37 @@ impl Turn {
         (c, text)
     }
 
+    /// `call_model`, tried again when the provider had a hiccup: a busy or failing
+    /// server, a lost connection, a short rate limit. Real errors (a bad key, no credit,
+    /// a daily limit) come back at once.
+    async fn call_with_retries(&self, message_id: &str) -> Result<Reply> {
+        let mut tries = 0;
+        loop {
+            let e = match self.call_model(message_id).await {
+                Ok(r) => return Ok(r),
+                Err(e) => e,
+            };
+            let Some(wait) = e
+                .downcast_ref::<Hiccup>()
+                .and_then(|h| h.wait(tries, message_id))
+            else {
+                return Err(e);
+            };
+            tries += 1;
+            self.send(AgentEvent::Note(format!(
+                "{}: {e}; trying again in {:.0} s",
+                self.api.name(),
+                wait.as_secs_f64().ceil()
+            )));
+            tokio::time::sleep(wait).await;
+        }
+    }
+
     async fn call_model(&self, message_id: &str) -> Result<Reply> {
         let style = self.api.style();
         let mut body = {
             let h = self.history.lk();
-            request_body(style, &self.model, &self.instructions, &h)
+            request_body(style, &self.model, &self.instructions, self.tools(), &h)
         };
         if self.api.streams_usage() {
             body["stream_options"] = json!({"include_usage": true});
@@ -959,11 +1260,25 @@ impl Turn {
         let r = authed(self.api, http().post(url), &self.key)
             .json(&body)
             .send()
-            .await?;
+            .await
+            .map_err(|e| Hiccup::new(format!("could not reach it ({})", e.without_url())))?;
         let status = r.status();
         if !status.is_success() {
+            let after = r
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()?.trim().parse::<f64>().ok());
             let text = r.text().await.unwrap_or_default();
-            return Err(anyhow!("{}", error_text(status, &text)));
+            let text = error_text(status, &text);
+            if !passes(status.as_u16(), &text) {
+                return Err(anyhow!("{text}"));
+            }
+            return Err(Hiccup {
+                text,
+                limited: status.as_u16() == 429,
+                after,
+            }
+            .into());
         }
         let is_sse = r
             .headers()
@@ -988,8 +1303,28 @@ impl Turn {
         // Bytes until a whole line is in: a chunk can end inside a UTF-8 character.
         let mut buf: Vec<u8> = vec![];
         let mut finished = false;
-        while let Some(chunk) = stream.next().await {
-            buf.extend_from_slice(&chunk?);
+        // Text the person has seen already must not come twice, so a reply that breaks
+        // off after some is not asked for again.
+        let broke = |reply: &Reply, why: String| -> anyhow::Error {
+            if reply.text.is_empty() {
+                Hiccup::new(why).into()
+            } else {
+                anyhow!("{why}")
+            }
+        };
+        loop {
+            let chunk = match tokio::time::timeout(STREAM_SILENCE, stream.next()).await {
+                Ok(Some(Ok(c))) => c,
+                Ok(None) => break,
+                Ok(Some(Err(_))) => break,
+                Err(_) => {
+                    return Err(broke(
+                        &reply,
+                        format!("no answer for {} s", STREAM_SILENCE.as_secs()),
+                    ))
+                }
+            };
+            buf.extend_from_slice(&chunk);
             while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
                 let raw: Vec<u8> = buf.drain(..=nl).collect();
                 let line = String::from_utf8_lossy(&raw);
@@ -1023,14 +1358,20 @@ impl Turn {
             }
         }
         if !finished {
-            return Err(anyhow!(
-                "the connection closed before the reply was complete"
+            return Err(broke(
+                &reply,
+                "the connection closed before the reply was complete".into(),
             ));
         }
         Ok(reply)
     }
 
     async fn tool(&self, name: &str, args: &Value) -> Result<String> {
+        if self.role == Role::Explorer && !explorer_may(name) {
+            return Err(anyhow!(
+                "a helper can only look: read, list, grep and veeria_map"
+            ));
+        }
         match name {
             n if n.starts_with("veeria_") => self.veeria_tool(n, args).await,
             n => local_tool(&self.root, n, args),
@@ -1070,12 +1411,26 @@ pub fn is_read_only(name: &str) -> bool {
     matches!(name, "read" | "list" | "grep")
 }
 
+/// Calls that wait for nobody and change nothing, so one reply's can run together.
+fn side_by_side(name: &str) -> bool {
+    is_read_only(name) || matches!(name, EXPLORE | "veeria_map")
+}
+
+fn explorer_may(name: &str) -> bool {
+    is_read_only(name) || name == "veeria_map"
+}
+
 fn local_tool(root: &Path, name: &str, args: &Value) -> Result<String> {
     match name {
         "read" => read_file(root, args),
         "list" => list_dir(root, args),
         "grep" => grep(root, args),
-        n => Err(anyhow!("unknown tool {n}")),
+        "edit" | "write" | "write_file" | "edit_file" | "str_replace" | "apply_patch"
+        | "create_file" => Err(anyhow!("there is no {name} tool: files change only through veeria_propose, for a step of an approved plan")),
+        "bash" | "shell" | "run" | "execute" | "terminal" => {
+            Err(anyhow!("there is no {name} tool: ask with veeria_run"))
+        }
+        n => Err(anyhow!("there is no {n} tool. The file tools are read, list and grep; the rest start with veeria_")),
     }
 }
 
@@ -1086,7 +1441,110 @@ fn parse_args(c: &Call) -> Result<Value> {
     } else {
         &c.args
     };
-    serde_json::from_str(raw).map_err(|e| anyhow!("the arguments are not valid JSON ({e})"))
+    serde_json::from_str(raw).or_else(|e| {
+        mended(raw).ok_or_else(|| {
+            anyhow!("the arguments are not valid JSON ({e}). Send the call again. If it was cut off because it was long, make it smaller: use edits instead of the whole content")
+        })
+    })
+}
+
+/// Arguments with the slips weaker models make: a code fence around them, raw line breaks
+/// inside strings, a comma before a closing bracket, the whole object quoted once more.
+/// Nothing is guessed: a call that was cut off stays an error.
+fn mended(raw: &str) -> Option<Value> {
+    let t = raw.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .and_then(|t| t.strip_suffix("```"))
+        .unwrap_or(t)
+        .trim();
+    let mut out = String::with_capacity(t.len() + 16);
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in t.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                '\n' => {
+                    out.push_str("\\n");
+                    continue;
+                }
+                '\r' => {
+                    out.push_str("\\r");
+                    continue;
+                }
+                '\t' => {
+                    out.push_str("\\t");
+                    continue;
+                }
+                _ => {}
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else if c == ',' && t[i + 1..].trim_start().starts_with(['}', ']']) {
+            continue;
+        }
+        out.push(c);
+    }
+    match serde_json::from_str(&out).ok()? {
+        Value::String(inner) => serde_json::from_str(&inner).ok().filter(Value::is_object),
+        v @ Value::Object(_) => Some(v),
+        _ => None,
+    }
+}
+
+/// The call with the names this harness uses, for models that reach for the tools and
+/// argument names of other ones.
+fn familiar(mut c: Call) -> Call {
+    if !serde_json::from_str(&c.args).is_ok_and(|v: Value| v.is_object()) {
+        if let Some(v) = mended(&c.args) {
+            c.args = v.to_string();
+        }
+    }
+    let name = match c.name.as_str() {
+        "read_file" | "view" | "view_file" | "cat" | "open_file" | "Read" => "read",
+        "list_files" | "list_dir" | "list_directory" | "ls" | "LS" => "list",
+        "search" | "search_files" | "grep_search" | "ripgrep" | "rg" | "Grep" => "grep",
+        _ => return with_path(c),
+    };
+    c.name = name.into();
+    with_path(c)
+}
+
+fn with_path(mut c: Call) -> Call {
+    if !is_read_only(&c.name) {
+        return c;
+    }
+    let Ok(Value::Object(mut a)) = parse_args(&c) else {
+        return c;
+    };
+    let takes = |a: &mut serde_json::Map<String, Value>, to: &str, from: &[&str]| {
+        if a.contains_key(to) {
+            return false;
+        }
+        let v = from.iter().find_map(|k| a.remove(*k));
+        v.map(|v| a.insert(to.into(), v)).is_some()
+    };
+    let paths = [
+        "filePath",
+        "file_path",
+        "file",
+        "filename",
+        "dir",
+        "directory",
+        "target_file",
+    ];
+    let changed = if c.name == "grep" {
+        takes(&mut a, "pattern", &["query", "regex", "text"])
+    } else {
+        takes(&mut a, "path", &paths)
+    };
+    if changed {
+        c.args = Value::Object(a).to_string();
+    }
+    c
 }
 
 /// Whether a streamed event marks the end of the reply.
@@ -1110,6 +1568,7 @@ fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
     read_usage(style, &v["usage"], &mut r.usage);
     match style {
         Style::OpenAi => {
+            r.cut = hit_limit(&v["choices"][0]["finish_reason"]);
             let m = &v["choices"][0]["message"];
             r.text = m["content"].as_str().unwrap_or("").to_string();
             for c in m["tool_calls"].as_array().cloned().unwrap_or_default() {
@@ -1125,6 +1584,7 @@ fn fold_whole(style: Style, r: &mut Reply, v: &Value) -> Result<()> {
             }
         }
         Style::Anthropic => {
+            r.cut = hit_limit(&v["stop_reason"]);
             for b in v["content"].as_array().cloned().unwrap_or_default() {
                 match b["type"].as_str() {
                     Some("text") => r.text.push_str(b["text"].as_str().unwrap_or("")),
@@ -1156,6 +1616,12 @@ fn label(name: &str, args: &Value) -> String {
             }
         ),
         "grep" => format!("searched for {}", s("pattern")),
+        EXPLORE => {
+            let q = s("question");
+            let short: String = q.chars().take(80).collect();
+            let dots = if short.len() < q.len() { "…" } else { "" };
+            format!("looked into: {short}{dots}")
+        }
         n => super::claude::veeria_tool_label(n),
     }
 }
@@ -1287,7 +1753,30 @@ mod tests {
             assert_eq!(Api::from_id(a.id()), Some(a));
         }
         assert_eq!(Api::from_id("opencode"), None);
-        assert_eq!(Api::Gmi.base_url(), "https://api.gmi-serving.com/v1");
+        // A provider whose address no test overrides.
+        assert_eq!(Api::OpenRouter.base_url(), "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
+    fn a_refused_key_says_what_to_do() {
+        let says =
+            |code: u16, body: &str| error_text(reqwest::StatusCode::from_u16(code).unwrap(), body);
+        let expired = says(
+            401,
+            r#"{"error": {"message": "User not found.", "code": 401}}"#,
+        );
+        assert_eq!(
+            expired,
+            "your API key was not accepted (User not found). Add a new one in Models"
+        );
+        // It is no limit, so a free model is not blamed for it.
+        assert!(!crate::opencode::is_limit_error(&expired));
+        let google = says(
+            400,
+            r#"[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}]"#,
+        );
+        assert!(google.contains("Add a new one in Models"), "{google}");
+        assert_eq!(says(402, r#"{"error": "No credit"}"#), "No credit (402)");
     }
 
     #[test]
@@ -1382,7 +1871,13 @@ mod tests {
         );
         assert_eq!(msgs[0]["content"][1]["input"]["summary"], "x");
         assert_eq!(msgs[1]["content"][0]["tool_use_id"], "tu1");
-        let body = request_body(Style::Anthropic, "claude-x", "be careful", &msgs);
+        let body = request_body(
+            Style::Anthropic,
+            "claude-x",
+            "be careful",
+            tool_defs(Style::Anthropic),
+            &msgs,
+        );
         assert_eq!(body["system"][0]["text"], "be careful");
         assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
         assert!(body["tools"]
@@ -1501,7 +1996,13 @@ mod tests {
                 &[],
             ));
             for step in 0..3 {
-                let body = request_body(Style::Anthropic, "claude-x", &instructions, &history);
+                let body = request_body(
+                    Style::Anthropic,
+                    "claude-x",
+                    &instructions,
+                    tool_defs(Style::Anthropic),
+                    &history,
+                );
                 let (i, c) = sim.request(&body);
                 if turn >= 3 {
                     input += i;
@@ -1540,7 +2041,13 @@ mod tests {
         let mut history = vec![user_message(Style::OpenAi, "hi", &[])];
         let mut last: Option<Vec<String>> = None;
         for step in 0..5 {
-            let body = request_body(Style::OpenAi, "gpt-x", "rules", &history);
+            let body = request_body(
+                Style::OpenAi,
+                "gpt-x",
+                "rules",
+                tool_defs(Style::OpenAi),
+                &history,
+            );
             let msgs: Vec<String> = body["messages"]
                 .as_array()
                 .unwrap()
@@ -1569,8 +2076,22 @@ mod tests {
                 &[(r.calls[0].clone(), "a.py".into())],
             ));
         }
-        let a = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
-        let b = request_body(Style::OpenAi, "gpt-x", "rules", &history).to_string();
+        let a = request_body(
+            Style::OpenAi,
+            "gpt-x",
+            "rules",
+            tool_defs(Style::OpenAi),
+            &history,
+        )
+        .to_string();
+        let b = request_body(
+            Style::OpenAi,
+            "gpt-x",
+            "rules",
+            tool_defs(Style::OpenAi),
+            &history,
+        )
+        .to_string();
         assert_eq!(a, b);
     }
 
@@ -1636,6 +2157,7 @@ mod tests {
                 mcp_url: String::new(),
                 events: tx,
                 key: Some("k".into()),
+                owed: None,
             },
         )
         .unwrap();
@@ -1720,5 +2242,311 @@ mod tests {
         assert!(grep(d.path(), &json!({"pattern": "tw."}))
             .unwrap()
             .contains("a.py:2: two"));
+    }
+
+    #[test]
+    fn only_passing_failures_are_tried_again() {
+        assert!(passes(503, "overloaded (503)"));
+        assert!(passes(
+            429,
+            "Rate limit reached, 30 requests per minute (429)"
+        ));
+        assert!(!passes(429, "You exceeded your current quota (429)"));
+        assert!(!passes(401, "bad key (401)"));
+        assert!(!passes(402, "Insufficient credits (402)"));
+
+        let h = |limited, after| Hiccup {
+            text: String::new(),
+            limited,
+            after,
+        };
+        assert!(h(false, None).wait(2, "a").is_some());
+        assert!(h(false, None).wait(3, "a").is_none());
+        // A limit with no end in sight goes to the next free model soon.
+        assert!(h(true, None).wait(1, "a").is_none());
+        assert!(h(true, Some(7.0)).wait(2, "a").unwrap().as_secs() >= 7);
+        assert!(h(true, Some(3600.0)).wait(0, "a").is_none());
+    }
+
+    /// A provider that is busy, then drops the connection, then answers.
+    #[tokio::test]
+    async fn a_turn_survives_a_flaky_provider() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let sse = [("content-type", "text/event-stream")];
+                    match n {
+                        0 => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "0")], "busy")
+                            .into_response(),
+                        1 => (sse, ": keep-alive\n\n").into_response(),
+                        _ => (
+                            sse,
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // OpenAI's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_OPENAI", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::OpenAi,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+                owed: None,
+            },
+        )
+        .unwrap();
+        n.prompt("m", "hello", &[]).await.unwrap();
+        let (mut text, mut notes) = (String::new(), 0);
+        loop {
+            let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv())
+                .await
+                .expect("an event")
+                .unwrap();
+            match ev {
+                AgentEvent::Delta { text: t, .. } => text.push_str(&t),
+                AgentEvent::Note(_) => notes += 1,
+                AgentEvent::Error(e) => panic!("{e}"),
+                AgentEvent::Idle => break,
+                _ => {}
+            }
+        }
+        assert_eq!((text.as_str(), notes), ("Done.", 2));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn slips_in_tool_calls_are_mended() {
+        let call = |name: &str, args: &str| {
+            familiar(Call {
+                name: name.into(),
+                args: args.into(),
+                ..Default::default()
+            })
+        };
+        let c = call("read_file", "{\"file_path\": \"a.ts\", \"limit\": 5,}");
+        assert_eq!(c.name, "read");
+        assert_eq!(parse_args(&c).unwrap(), json!({"path": "a.ts", "limit": 5}));
+        let c = call("Grep", "{\"query\": \"x\"}");
+        assert_eq!(parse_args(&c).unwrap(), json!({"pattern": "x"}));
+        // A raw line break in a string, inside a fence.
+        let c = call(
+            "veeria_propose",
+            "```json\n{\"content\": \"a, }\nb\\n\"}\n```",
+        );
+        assert_eq!(parse_args(&c).unwrap(), json!({"content": "a, }\nb\n"}));
+        let c = call("list", "\"{\\\"path\\\": \\\"src\\\"}\"");
+        assert_eq!(parse_args(&c).unwrap(), json!({"path": "src"}));
+        // Cut off: said so, never guessed.
+        let c = call("veeria_propose", "{\"content\": \"abc");
+        let e = parse_args(&c).unwrap_err().to_string();
+        assert!(e.contains("cut off"), "{e}");
+        let e = local_tool(Path::new("/"), "write_file", &json!({})).unwrap_err();
+        assert!(e.to_string().contains("veeria_propose"), "{e}");
+    }
+
+    /// The agent sends two explorers; each reads in its own history and only their
+    /// answers come back.
+    #[tokio::test]
+    async fn explorers_read_in_their_own_context() {
+        use axum::{routing::post, Json, Router};
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+                let tools: Vec<String> = body["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                    .collect();
+                let helper = msgs[0]["content"].as_str().unwrap_or("").starts_with("You explore");
+                let last = msgs.last().cloned().unwrap_or_default();
+                let call = |id: &str, name: &str, args: Value| {
+                    json!({"id": id, "type": "function",
+                        "function": {"name": name, "arguments": args.to_string()}})
+                };
+                let reply = match (helper, last["role"] == "tool") {
+                    (false, false) => json!({"tool_calls": [
+                        call("e1", "explore", json!({"question": "what is in a.txt?"})),
+                        call("e2", "explore", json!({"question": "what is in b.txt?"})),
+                    ]}),
+                    (false, true) => {
+                        let got: Vec<&str> = msgs
+                            .iter()
+                            .filter(|m| m["role"] == "tool")
+                            .filter_map(|m| m["content"].as_str())
+                            .collect();
+                        json!({"content": format!("{} | {} messages", got.join(" + "), msgs.len())})
+                    }
+                    (true, false) => {
+                        assert_eq!(tools, ["read", "list", "grep", "veeria_map"]);
+                        let file = if last["content"].as_str().unwrap().contains("a.txt") { "a.txt" } else { "b.txt" };
+                        json!({"tool_calls": [
+                            call("r", "read", json!({"path": file})),
+                            call("w", "veeria_run", json!({"command": "ls"})),
+                        ]})
+                    }
+                    (true, true) => {
+                        assert!(last["content"].as_str().unwrap().contains("can only look"));
+                        let read = msgs[msgs.len() - 2]["content"].as_str().unwrap();
+                        json!({"content": format!("found {}", read.split_whitespace().last().unwrap())})
+                    }
+                };
+                Json(json!({"choices": [{"message": reply, "finish_reason": "stop"}]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Google's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_GOOGLE", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.txt"), "alpha\n").unwrap();
+        std::fs::write(d.path().join("b.txt"), "beta\n").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::Google,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+                owed: None,
+            },
+        )
+        .unwrap();
+        n.prompt("m", "compare them", &[]).await.unwrap();
+        let (mut text, mut labels) = (String::new(), vec![]);
+        loop {
+            let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+                .await
+                .expect("an event")
+                .unwrap();
+            match ev {
+                AgentEvent::Delta { text: t, .. } => text.push_str(&t),
+                AgentEvent::Tool { label, .. } => labels.push(label),
+                AgentEvent::Error(e) => panic!("{e}"),
+                AgentEvent::Idle => break,
+                _ => {}
+            }
+        }
+        // Only the answers reached the agent, in the order it asked: 5 messages in all.
+        assert_eq!(text, "found alpha + found beta | 5 messages");
+        assert!(
+            labels.contains(&"looked into: what is in a.txt?".into()),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"read a.txt".into()), "{labels:?}");
+    }
+
+    /// A reply cut at the output limit goes on, an empty one is asked for again, and a
+    /// model that stops with the plan unfinished is told what is next, once.
+    #[tokio::test]
+    async fn a_turn_does_not_end_halfway() {
+        use axum::{routing::post, Json, Router};
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/chat/",
+            post(move |Json(body): Json<Value>| {
+                let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+                let n = {
+                    let mut l = log.lk();
+                    l.push(last["content"].as_str().unwrap_or("").to_string());
+                    l.len()
+                };
+                async move {
+                    let say = |text: &str, why: &str| {
+                        json!({"choices": [{"message": {"content": text}, "finish_reason": why}]})
+                    };
+                    Json(match n {
+                        1 => say("First half, ", "length"),
+                        2 => say("second half.", "stop"),
+                        3 => say("", "stop"),
+                        4 => json!({"choices": [{"message": {"tool_calls": [{"id": "c", "type": "function",
+                            "function": {"name": "veeria_map", "arguments": "{}"}}]}, "finish_reason": "tool_calls"}]}),
+                        5 => say("Next I will change b.ts.", "stop"),
+                        6 => say("All done.", "stop"),
+                        _ => say("", "length"),
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Free.ai's base URL is only overridden by this test.
+        std::env::set_var("VEERIA_API_BASE_FREEAI", format!("http://{addr}"));
+        let d = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Native::new(
+            Api::FreeAi,
+            Start {
+                session: "s".into(),
+                cwd: d.path().to_path_buf(),
+                model: "m".into(),
+                instructions: "rules".into(),
+                mcp_url: String::new(),
+                events: tx,
+                key: Some("k".into()),
+                owed: Some(Arc::new(|| Some("step 2 is next".into()))),
+            },
+        )
+        .unwrap();
+        let mut turn = async |text: &str| {
+            n.prompt("m", text, &[]).await.unwrap();
+            let (mut said, mut error) = (String::new(), None);
+            loop {
+                let (_, ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+                    .await
+                    .expect("an event")
+                    .unwrap();
+                match ev {
+                    AgentEvent::Delta { text, .. } => said.push_str(&text),
+                    AgentEvent::Error(e) => error = Some(e),
+                    AgentEvent::Idle => return (said, error),
+                    _ => {}
+                }
+            }
+        };
+        let (said, error) = turn("explain").await;
+        assert_eq!((said.as_str(), error), ("First half, second half.", None));
+        let (said, error) = turn("go").await;
+        assert_eq!(
+            (said.as_str(), error),
+            ("Next I will change b.ts.All done.", None)
+        );
+        let (said, error) = turn("more").await;
+        assert_eq!(said, "");
+        assert!(error.unwrap().contains("answered with nothing"));
+        let seen = seen.lk();
+        assert!(seen[1].contains("stopped midway"), "{}", seen[1]);
+        assert!(seen[3].contains("was empty"), "{}", seen[3]);
+        assert_eq!(seen[5], "[veeria] step 2 is next");
+        assert!(seen[7].contains("went into thinking"), "{}", seen[7]);
+        assert_eq!(seen.len(), 10);
     }
 }

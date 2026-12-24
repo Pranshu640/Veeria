@@ -102,6 +102,38 @@ async fn projects_forget(engine: State<'_, Engine>, project_id: String) -> Res<(
 }
 
 #[tauri::command]
+async fn worktree_create(
+    engine: State<'_, Engine>,
+    project_id: String,
+    name: String,
+) -> Res<Worktree> {
+    engine.worktree_create(&project_id, &name).await.map_err(e)
+}
+
+#[tauri::command]
+async fn worktrees_list(engine: State<'_, Engine>, project_id: String) -> Res<WorktreeList> {
+    engine.worktrees_list(&project_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn worktree_apply(engine: State<'_, Engine>, worktree_id: String) -> Res<WorktreeSync> {
+    engine.worktree_apply(&worktree_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn worktree_update(engine: State<'_, Engine>, worktree_id: String) -> Res<WorktreeSync> {
+    engine.worktree_update(&worktree_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn worktree_remove(engine: State<'_, Engine>, worktree_id: String, discard: bool) -> Res<()> {
+    engine
+        .worktree_remove(&worktree_id, discard)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn clarify_answer(
     engine: State<'_, Engine>,
     thread_id: String,
@@ -741,6 +773,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             thread_rename,
             thread_delete,
             projects_forget,
+            worktree_create,
+            worktrees_list,
+            worktree_apply,
+            worktree_update,
+            worktree_remove,
             clarify_answer,
             plan_update,
             plan_approve,

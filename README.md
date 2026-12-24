@@ -49,6 +49,8 @@ It runs on free models out of the box, so you need no account and no API key to 
 
 Routine changes go through on their own, and only the risky ones stop you. Switch modes from the title bar or with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd>.
 
+**Parallel tasks** run beside the one you are in. "New parallel task" gives a task its own copy of the project (a git worktree on its own branch, made from your last commit), so the agent never touches the files you have open. When it is done, bring its changes into your project as uncommitted edits. If both sides changed the same lines nothing is written: get your project's changes into the copy, settle them there, then bring them back. Installed packages such as `node_modules` are not part of a commit, so a copy may need its own install.
+
 **Editor mode** is a full IDE with the agent beside it, for when you want to be in the code. Every pane in both modes resizes with the mouse, remembers its size, and resets on double-click.
 
 ## How it works

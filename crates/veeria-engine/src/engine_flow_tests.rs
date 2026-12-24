@@ -94,7 +94,9 @@ async fn taskly(d: &Path) -> (Engine, PathBuf, Thread) {
     for rel in ["package.json", "src/tasks.js", "src/users.js", "src/db.js"] {
         let to = root.join(rel);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(src.join(rel), &to).unwrap();
+        // Plain newlines everywhere: a Windows checkout has CRLF, which splits hunks differently.
+        let text = std::fs::read_to_string(src.join(rel)).unwrap();
+        std::fs::write(&to, text.replace("\r\n", "\n")).unwrap();
     }
     let e = engine_without_agent(d).await;
     let pid = e
@@ -752,6 +754,30 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stops_early_is_told_the_next_step() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let owed = e.owed_by(&t.id);
+    assert_eq!(owed(), None, "no plan");
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let (s1, s2) = (plan.steps[0].clone(), plan.steps[1].clone());
+    assert!(owed().unwrap().contains(&format!("step 1 ({})", s1.file)));
+    let original = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    let (call, hunks) = propose(&agent, &mut rx, &s1, &tasks_after(&original), json!([])).await;
+    assert_eq!(owed(), None, "the step is with the person");
+    for h in &hunks {
+        if e.hunk_confirm_symbol(&s1.id, &h.symbol).unwrap().is_empty() {
+            let _ = e.hunk_decide(&h.id, HunkDecision::Accepted, None, None);
+        }
+    }
+    e.step_apply(&s1.id).await.unwrap();
+    agent.answer(&call).await;
+    assert!(owed().unwrap().contains(&format!("step 2 ({})", s2.file)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_agent_hears_what_the_person_has_not_read() {
     let d = tempfile::tempdir().unwrap();
     let (e, root, t) = taskly(d.path()).await;
@@ -888,5 +914,48 @@ async fn the_agent_can_ask_who_calls_a_function() {
     let told = agent.answer(&call).await;
     assert!(told.contains("src/tasks.js::listTasks"), "{told}");
     assert!(told.contains("src/report.js::weekly:2"), "{told}");
+    e.shutdown().await;
+}
+
+#[tokio::test]
+async fn sloppy_edits_are_understood_or_explained() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, _) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    let mut rx = e.subscribe();
+    let plan = approved_plan(&e, &agent, &mut rx).await;
+    let s1 = &plan.steps[0];
+    let miss = json!({"stepId": s1.id, "file": s1.file, "edits": [{"oldString": "no such line here", "newString": "x"}]});
+    let first = agent.call("veeria_propose", miss.clone()).await;
+    let told = agent.answer(&first).await;
+    assert!(
+        told.contains("was not found") && !told.contains("content instead"),
+        "{told}"
+    );
+    let second = agent.call("veeria_propose", miss).await;
+    let told = agent.answer(&second).await;
+    assert!(
+        told.contains("send the whole new file in content"),
+        "{told}"
+    );
+
+    // Edits as quoted JSON, other argument names, indentation lost.
+    let edits = json!([{"old_string": "if (!clean) throw new Error('A task needs a title');", "new_string": "if (!clean) throw new Error('Give the task a title');"}]);
+    agent
+        .call(
+            "veeria_propose",
+            json!({"step_id": s1.id, "file": s1.file, "edits": edits.to_string(), "changes": {"symbol": "createTask", "title": "Clearer message", "reason": "says what to do", "tier": "routine", "tierReason": "text only"}}),
+        )
+        .await;
+    let hunks = next(&mut rx, "step.proposed", |ev| match ev {
+        ServerEvent::StepProposed { hunks, .. } => Some(hunks),
+        _ => None,
+    })
+    .await;
+    assert_eq!(hunks.len(), 1);
+    assert_eq!(hunks[0].title, "Clearer message");
+    assert!(std::fs::read_to_string(root.join(&s1.file))
+        .unwrap()
+        .contains("needs a title"));
     e.shutdown().await;
 }
