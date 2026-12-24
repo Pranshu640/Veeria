@@ -437,3 +437,73 @@ async fn changes_you_never_opened_are_offered_for_catching_up() {
     let own = e.ownership_get(&pid).unwrap();
     assert!(own.catch_up.is_empty(), "{:#?}", own.catch_up);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_brief_is_written_once_from_the_code_and_its_callers() {
+    use axum::{routing::post, Json, Router};
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = asked.clone();
+    let app = Router::new().route(
+        "/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            seen.lk().push(body["messages"].to_string());
+            async {
+                let brief = json!({"what": "Adds a task for a user.", "change": "", "watch": "An empty title throws.",
+                    "question": "What does a title of spaces do?", "choices": ["Throws", "Saves it"], "answer": 0, "because": "It is trimmed first."});
+                Json(json!({"choices": [{"message": {"role": "assistant", "content": brief.to_string()}, "finish_reason": "stop"}], "usage": {}}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // GMI's base URL is only overridden by this test.
+    std::env::set_var("VEERIA_API_BASE_GMI", format!("http://{addr}"));
+
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, t) = taskly(d.path()).await;
+    std::fs::write(
+        root.join("src/seed.js"),
+        "import { createTask } from './tasks.js';\n\nexport function seed(user) {\n  createTask(user, 'Say hello');\n}\n",
+    )
+    .unwrap();
+    let pid = e.thread_project(&t.id).unwrap();
+    e.save_key("gmi", "k").unwrap();
+    let settings = ProjectSettings {
+        fast_model: "gmi/fake".into(),
+        ..e.gate(&pid).unwrap().lk().settings.clone()
+    };
+    e.update_settings(&pid, settings).unwrap();
+
+    let b = e
+        .learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!(b.what, "Adds a task for a user.");
+    assert_eq!(b.callers, ["src/seed.js::seed"]);
+    let c = b.check.as_ref().unwrap();
+    assert_eq!(c.choices[c.answer as usize], "Throws");
+    {
+        let asked = asked.lk();
+        assert!(asked[0].contains("A task needs a title"), "{}", asked[0]);
+        assert!(asked[0].contains("CALLED BY seed"), "{}", asked[0]);
+    }
+
+    // The same code: no second model call. Changed code: a new brief.
+    let again = e
+        .learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!((again, asked.lk().len()), (b, 1));
+    let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
+    e.fs_write(
+        &pid,
+        "src/tasks.js",
+        &text.replace("A task needs a title", "Give the task a title"),
+    )
+    .unwrap();
+    e.learn_brief(&pid, "src/tasks.js", "createTask")
+        .await
+        .unwrap();
+    assert_eq!(asked.lk().len(), 2);
+}
