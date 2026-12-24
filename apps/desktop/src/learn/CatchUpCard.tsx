@@ -9,6 +9,7 @@ import {
 } from './catchup';
 import { useLearn } from './data';
 import { openSince } from './SinceView';
+import { openStory } from './StoryCard';
 
 /** The top of Learn: one line when there is something to catch up on, then one function at a time. */
 export function CatchUpCard() {
@@ -107,6 +108,7 @@ function Current({ item, at, total }: { item: CatchUpItem; at: number; total: nu
           </>
         )}
         <span style={{ flex: 1 }} />
+        <button className="btn ghost icon xs" title="Why this code is here" aria-label={`Why ${item.symbol} is here`} onClick={() => void openStory(item.file, item.lines.start)}><Icon name="history" size={13} /></button>
         <button className="btn ghost icon xs" title={`Ask veeria about ${item.symbol}`} aria-label={`Ask veeria about ${item.symbol}`} onClick={() => { useStore.setState({ agentOpen: true }); askAbout(item.symbol, item.file); }}><Icon name="ask" size={13} /></button>
       </div>
     </section>

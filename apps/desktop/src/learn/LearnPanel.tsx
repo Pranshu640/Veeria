@@ -5,6 +5,7 @@ import { useStore } from '../state/store';
 import { useLearn } from './data';
 import { LEARN_TAB } from './CodeMap';
 import { CatchUpCard } from './CatchUpCard';
+import { StoryCard, useStory } from './StoryCard';
 import { Icon } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 
@@ -14,6 +15,7 @@ const LEVEL_WORD = { understood: 'understood', wrote: 'wrote', reviewed: 'read',
 /** Learn: what to catch up on, the code map, how well you know each file, and saved walkthroughs. */
 export function LearnPanel() {
   const own = useLearn((s) => s.own);
+  const asked = useStory((s) => s.asked);
   const [open, setOpen] = useState<string | null>(null);
   const root = useStore((s) => s.project?.rootPath);
   const projectId = useStore((s) => s.project?.id);
@@ -40,7 +42,7 @@ export function LearnPanel() {
     <div className="vx-learn">
       <div className="vx-side-head">Learn</div>
       <div className="vx-learn-body">
-        <CatchUpCard />
+        {asked && asked.projectId === projectId ? <StoryCard /> : <CatchUpCard />}
         <div className="vx-learn-meter">
           <div className="vx-learn-meter-top"><span>How well you know this project</span><span className="mono">{avg}%</span></div>
           <span className="vx-own-bar big"><span style={{ width: `${avg}%` }} /></span>

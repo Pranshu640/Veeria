@@ -460,6 +460,19 @@ async fn learn_since(
 }
 
 #[tauri::command]
+async fn learn_story(
+    engine: State<'_, Engine>,
+    project_id: String,
+    file: String,
+    line: u32,
+) -> Res<CodeStory> {
+    engine
+        .learn_story(&project_id, &file, line)
+        .await
+        .map_err(e)
+}
+
+#[tauri::command]
 async fn learn_start(engine: State<'_, Engine>, project_id: String) -> Res<Vec<CatchUpItem>> {
     engine.learn_start(&project_id).map_err(e)
 }
@@ -808,6 +821,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             learn_brief,
             learn_mark,
             learn_since,
+            learn_story,
             learn_history,
             learn_start,
             checkpoints_list,

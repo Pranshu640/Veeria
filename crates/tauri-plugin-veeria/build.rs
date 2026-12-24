@@ -53,6 +53,7 @@ const COMMANDS: &[&str] = &[
     "learn_brief",
     "learn_mark",
     "learn_since",
+    "learn_story",
     "learn_history",
     "learn_start",
     "checkpoints_list",

@@ -10,12 +10,17 @@ import { MD_PREFIX, isMarkdown } from '../preview/kinds';
 import { monaco } from '../editor/monaco';
 import { startCatchUp } from '../learn/catchup';
 import { useLearn } from '../learn/data';
+import { openStory } from '../learn/StoryCard';
 import { cycleThread, focusComposer } from '../agent/threadNav';
+
+function activeEditor() {
+  const path = '/' + useStore.getState().active;
+  return monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === path);
+}
 
 /** Runs a Monaco action in the editor showing the active file. */
 function editorAction(id: string) {
-  const path = '/' + useStore.getState().active;
-  const ed = monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === path);
+  const ed = activeEditor();
   if (!ed) return;
   ed.focus();
   void ed.getAction(id)?.run();
@@ -157,6 +162,7 @@ export const COMMANDS: Command[] = [
   { id: 'lumi.explain', title: 'Explain this function', category: 'Agent', icon: 'ask', menu: 'agent', sep: true, when: hasProject, run: () => st().send('Explain the function under my cursor') },
   { id: 'lumi.walkthrough', title: 'Start codebase walkthrough', category: 'Agent', icon: 'play', hint: 'how this project starts', menu: 'agent', when: hasProject, run: () => void st().startWalkthrough(st().active && !isViewTab(st().active!) ? st().active! : 'how this project starts') },
   { id: 'learn.catchUp', title: 'Catch me up', category: 'Agent', icon: 'learn', hint: 'code you haven\'t read yet', menu: 'agent', when: hasProject, run: () => { st().setPanel('learn'); startCatchUp(useLearn.getState().own?.catchUp ?? []); } },
+  { id: 'learn.why', title: 'Why is this code here?', category: 'Agent', icon: 'history', hint: 'the tasks and commits behind this function', menu: 'agent', when: hasFile, run: () => { const s = st(); void openStory(s.active!, activeEditor()?.getPosition()?.lineNumber ?? 1); } },
   { id: 'tour.next', title: 'Walkthrough: next stop', category: 'Agent', keys: ['alt+shift+right'], when: () => !!st().tour, run: () => { const t = st().tour!; if (t.index < t.walk.stops.length - 1) st().tourGo(t.index + 1); else st().endTour(); } },
   { id: 'tour.prev', title: 'Walkthrough: previous stop', category: 'Agent', keys: ['alt+shift+left'], when: () => !!st().tour, run: () => st().tourGo(st().tour!.index - 1) },
   { id: 'tour.end', title: 'End walkthrough', category: 'Agent', when: () => !!st().tour, run: () => st().endTour() },

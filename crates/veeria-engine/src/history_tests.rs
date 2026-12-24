@@ -106,3 +106,49 @@ fn the_last_version_you_committed_is_the_one_you_know() {
     std::fs::write(root.join("moved.js"), v(4)).unwrap();
     assert_eq!(by(0), None);
 }
+
+#[test]
+fn the_commits_behind_a_function_skip_moves_and_reformatting() {
+    let d = repo();
+    let root = d.path();
+    let one = "function one(a) {\n  return a + 1;\n}\n";
+    commit(root, ME, "Add one", &[("app/a.js", one)]);
+    let top = format!("// A line above.\n{one}");
+    commit(root, ME, "Add a comment", &[("app/a.js", &top)]);
+    let wide = top.replace("  return", "    return");
+    commit(root, ME, "Reindent", &[("app/a.js", &wide)]);
+    let two = wide.replace("a + 1", "a + 2");
+    let message = "Count from two\n\nThe first slot\nis reserved.\n\nMore detail.\n\nSigned-off-by: Dana <dana@x.dev>";
+    commit(root, DANA, message, &[("app/a.js", &two)]);
+
+    // Paths are relative to the project, which may be a folder of the repository.
+    let t = touches(&root.join("app"), "a.js", "one").unwrap();
+    let titles: Vec<&str> = t.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["Count from two", "Add one"]);
+    assert_eq!(
+        (t[0].who.as_str(), t[0].why.as_str()),
+        ("Dana", "The first slot is reserved.")
+    );
+    assert_eq!(t[1].why, "");
+    let now = "function one(a) {\n    return a + 2;\n}";
+    assert_eq!(
+        t[0].print.as_deref(),
+        Some(fingerprint("a.js", now).as_str())
+    );
+    assert!(touches(&root.join("app"), "a.js", "two")
+        .unwrap()
+        .is_empty());
+    assert!(touches(&root.join("app"), "gone.js", "one")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn trailers_are_not_a_reason() {
+    assert_eq!(first_paragraph("Co-Authored-By: Ada <a@x.dev>\n"), "");
+    assert_eq!(first_paragraph("Fixes: the crash\n"), "Fixes: the crash");
+    assert_eq!(
+        first_paragraph(&"é".repeat(400)).chars().count(),
+        MAX_WHY + 1
+    );
+}

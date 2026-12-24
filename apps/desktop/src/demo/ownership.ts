@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { CatchUpItem, FileOwnership as CoreFileOwnership, Hunk, KnownCode, LearnMark, OwnLevel, ProjectOwnership } from '@veeria/contracts';
+import type { CatchUpItem, CodeStory, StoryChange, FileOwnership as CoreFileOwnership, Hunk, KnownCode, LearnMark, OwnLevel, ProjectOwnership } from '@veeria/contracts';
 import { useStore } from '../state/store';
 import { TASKLY_FILES } from './taskly';
 
@@ -96,6 +96,23 @@ export function demoSince(file: string, symbol: string): KnownCode | null {
   const is = find(useStore.getState().files[file] ?? '', symbol);
   if (!was || !is || was.text === is.text) return null;
   return { known: was.text, now: is.text, start: is.start, at: Date.now() - 864e5, commit: '' };
+}
+
+/** learn_story: the demo's own steps, and one commit from before them. */
+export function demoStory(file: string, line: number): CodeStory {
+  const s = useStore.getState();
+  const text = s.files[file] ?? TASKLY_FILES[file] ?? '';
+  const names = [...text.matchAll(/(?:function|class)\s+(\w+)/g)].map((m) => m[1]);
+  const symbol = names.find((n) => { const f = find(text, n); return f && f.start <= line && line <= f.end; });
+  const f = symbol && find(text, symbol);
+  if (!symbol || !f) throw new Error(`There is no function at line ${line} of ${file}.`);
+  const changes: StoryChange[] = Object.values(s.hunks)
+    .filter((h) => h.symbol === symbol && (h.decision === 'accepted' || h.decision === 'edited') && s.plan?.steps.some((x) => x.id === h.stepId && x.file === file))
+    .map((h) => ({ at: Date.now(), title: s.plan!.steps.find((x) => x.id === h.stepId)!.intent, why: h.reason, who: '', commit: '', task: s.plan!.goal, threadId: s.threadId ?? undefined }));
+  if (find(TASKLY_FILES[file] ?? '', symbol)) {
+    changes.push({ at: Date.now() - 20 * 864e5, title: 'Start with sign-up and tasks', why: 'Enough to try the app with one user.', who: 'Dana Reyes', commit: '4e1c9a2' });
+  }
+  return { file, symbol, lines: { start: f.start, end: f.end }, changes, more: false };
 }
 
 function catchUp(): CatchUpItem[] {

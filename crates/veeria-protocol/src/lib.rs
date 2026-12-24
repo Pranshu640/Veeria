@@ -590,6 +590,39 @@ wire! {
         pub commit: String,
     }
 
+    /// Why a function is the way it is: the changes behind it, newest first.
+    pub struct CodeStory {
+        pub file: String,
+        pub symbol: String,
+        pub lines: LineRange,
+        pub changes: Vec<StoryChange>,
+        /// Older changes were left out.
+        pub more: bool,
+    }
+
+    /// One change to a function: a step veeria did, a commit, or a step and the commit
+    /// it went into.
+    pub struct StoryChange {
+        /// ms since the epoch.
+        pub at: u64,
+        /// What was done: the step's intent, or the commit's subject.
+        pub title: String,
+        /// Why, in the words recorded at the time; empty when nobody wrote it down.
+        pub why: String,
+        /// The commit's author; empty for a change that is not committed.
+        pub who: String,
+        /// Short hash; empty for a change that is not committed.
+        pub commit: String,
+        /// The goal of the task it was part of, for changes made in veeria.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub task: Option<String>,
+        /// The conversation it came from, while that still exists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub thread_id: Option<Id>,
+    }
+
     /// One file in the code map.
     pub struct ModuleNode {
         /// Project-relative path.
@@ -1285,6 +1318,9 @@ pub mod calls {
         pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
         /// A function next to the last version of it you knew.
         pub struct LearnSinceGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// Why the function at a line (1-based) is the way it is. Reads veeria's own
+        /// record and git, no model.
+        pub struct LearnStoryGet { pub project_id: Id, pub file: String, pub line: u32 }
         /// The few functions to read first in code that is new to you.
         pub struct LearnStart { pub project_id: Id }
         /// Counts functions you changed in your own commits as known. Answers with how many

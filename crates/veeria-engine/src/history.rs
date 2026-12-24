@@ -310,6 +310,107 @@ pub fn changed_by(root: &Path, file: &str, start: u32, end: u32, than: u64) -> O
         .map(|(_, s)| s)
 }
 
+/// The most commits read for one function's story.
+const MAX_STORY: &str = "--max-count=30";
+const MAX_WHY: usize = 300;
+
+/// One commit that changed a function.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Touch {
+    /// Short hash.
+    pub commit: String,
+    /// Author time, ms since the epoch.
+    pub at: u64,
+    pub who: String,
+    pub title: String,
+    /// The first paragraph under the subject.
+    pub why: String,
+    /// The function's fingerprint in this commit; None when it had another name or path.
+    pub print: Option<String>,
+}
+
+/// The commits behind a function, newest first, without those that only moved or
+/// reformatted it. Empty when it was never committed.
+pub fn touches(root: &Path, file: &str, symbol: &str) -> Result<Vec<Touch>> {
+    let find = |text: &str| {
+        graph::parse(file, text)?
+            .symbols
+            .into_iter()
+            .find(|s| is_function(s) && s.qualified == symbol)
+    };
+    let committed = blobs(root, &[format!("HEAD:./{file}")])?.pop().flatten();
+    let Some(s) = committed.as_deref().and_then(find) else {
+        return Ok(vec![]);
+    };
+    let lines = format!("-L{},{}:{file}", s.start_line, s.end_line);
+    let log = git(
+        root,
+        &[
+            "log",
+            "--no-patch",
+            MAX_STORY,
+            "--format=%x1e%H%x00%h%x00%at%x00%an%x00%s%x00%b",
+            &lines,
+        ],
+    )?;
+    let commits: Vec<Vec<&str>> = log
+        .split('\u{1e}')
+        .map(|b| b.splitn(6, '\0').collect())
+        .filter(|f: &Vec<&str>| f.len() == 6)
+        .collect();
+    let names: Vec<String> = commits
+        .iter()
+        .map(|f| format!("{}:./{file}", f[0]))
+        .collect();
+    let texts = blobs(root, &names)?;
+    let mut out: Vec<Touch> = commits
+        .iter()
+        .zip(texts)
+        .map(|(f, text)| Touch {
+            commit: f[1].into(),
+            at: f[2].parse::<u64>().unwrap_or(0) * 1000,
+            who: f[3].into(),
+            title: f[4].into(),
+            why: first_paragraph(f[5]),
+            print: text
+                .as_deref()
+                .and_then(find)
+                .map(|s| fingerprint(file, &s.text)),
+        })
+        .collect();
+    let older: Vec<Option<String>> = out.iter().skip(1).map(|t| t.print.clone()).collect();
+    let mut older = older.into_iter();
+    out.retain(|t| {
+        let before = older.next().flatten();
+        t.print.is_none() || t.print != before
+    });
+    Ok(out)
+}
+
+/// The first paragraph of a commit's body, without trailers.
+fn first_paragraph(body: &str) -> String {
+    let trailer = |l: &str| {
+        l.split_once(": ").is_some_and(|(k, _)| {
+            k.contains('-') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+    };
+    let text = body
+        .trim()
+        .split("\n\n")
+        .next()
+        .unwrap_or("")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !trailer(l))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.chars().count() <= MAX_WHY {
+        return text;
+    }
+    let cut: String = text.chars().take(MAX_WHY).collect();
+    format!("{}…", cut.trim_end())
+}
+
 #[cfg(test)]
 #[path = "history_tests.rs"]
 mod tests;

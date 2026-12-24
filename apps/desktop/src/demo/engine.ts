@@ -596,6 +596,11 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         const { demoSince } = await import('./ownership');
         return demoSince(file, symbol);
       }
+      case 'learn_story': {
+        const { file, line } = args as ClientCalls['learn_story'];
+        const { demoStory } = await import('./ownership');
+        return demoStory(file, line);
+      }
       case 'learn_start': {
         const { demoStart } = await import('./ownership');
         return demoStart();
