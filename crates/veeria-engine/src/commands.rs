@@ -678,9 +678,18 @@ pub async fn run_for(
     let mut stop_done = false;
     let mut status = None;
     let mut open = true;
-    let mut drain_until = None;
+    // Set once the command has exited: what is left is read until then, but no longer. A
+    // background process it started may hold the pipes open for good.
+    let mut drain_until: Option<tokio::time::Instant> = None;
     loop {
+        let drained = async {
+            match drain_until {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
+            _ = drained => break,
             m = rx.recv(), if open => match m {
                 Some((s, t)) => {
                     keep(&mut kept, &t);
@@ -709,17 +718,7 @@ pub async fn run_for(
             break;
         }
         if status.is_some() {
-            // Drain what is left, but don't wait on grandchildren holding the pipes:
-            // a background process that keeps writing must not keep this open forever.
-            let until =
-                *drain_until.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
-            match tokio::time::timeout_at(until, rx.recv()).await {
-                Ok(Some((s, t))) => {
-                    keep(&mut kept, &t);
-                    let _ = chunks.send((s, t));
-                }
-                _ => break,
-            }
+            drain_until.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
         }
     }
     a.abort();
