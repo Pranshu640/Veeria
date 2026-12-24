@@ -5322,6 +5322,7 @@ dependencies = [
  "tree-sitter-typescript",
  "uuid",
  "veeria-protocol",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
