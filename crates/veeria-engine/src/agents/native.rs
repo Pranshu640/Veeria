@@ -165,7 +165,11 @@ fn authed(api: Api, rb: reqwest::RequestBuilder, key: &str) -> reqwest::RequestB
 
 /// The error text in a failed response's body.
 fn error_text(status: reqwest::StatusCode, body: &str) -> String {
-    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    // Google wraps its errors in a list.
+    if let Some(first) = v.get_mut(0) {
+        v = first.take();
+    }
     let msg = v["error"]["message"]
         .as_str()
         .or_else(|| v["error"].as_str())
@@ -173,7 +177,12 @@ fn error_text(status: reqwest::StatusCode, body: &str) -> String {
         .or_else(|| v["detail"].as_str())
         .map(String::from)
         .unwrap_or_else(|| body.chars().take(300).collect());
-    format!("{} ({})", msg.trim(), status.as_u16())
+    let msg = msg.trim().trim_end_matches('.');
+    // "User not found" is how one provider says that a key has expired.
+    if status.as_u16() == 401 || msg.to_ascii_lowercase().contains("api key not valid") {
+        return format!("your API key was not accepted ({msg}). Add a new one in Models");
+    }
+    format!("{msg} ({})", status.as_u16())
 }
 
 // ---------------------------------------------------------------- listing models
@@ -1288,6 +1297,28 @@ mod tests {
         }
         assert_eq!(Api::from_id("opencode"), None);
         assert_eq!(Api::Gmi.base_url(), "https://api.gmi-serving.com/v1");
+    }
+
+    #[test]
+    fn a_refused_key_says_what_to_do() {
+        let says =
+            |code: u16, body: &str| error_text(reqwest::StatusCode::from_u16(code).unwrap(), body);
+        let expired = says(
+            401,
+            r#"{"error": {"message": "User not found.", "code": 401}}"#,
+        );
+        assert_eq!(
+            expired,
+            "your API key was not accepted (User not found). Add a new one in Models"
+        );
+        // It is no limit, so a free model is not blamed for it.
+        assert!(!crate::opencode::is_limit_error(&expired));
+        let google = says(
+            400,
+            r#"[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}]"#,
+        );
+        assert!(google.contains("Add a new one in Models"), "{google}");
+        assert_eq!(says(402, r#"{"error": "No credit"}"#), "No credit (402)");
     }
 
     #[test]
