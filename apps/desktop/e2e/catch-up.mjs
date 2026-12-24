@@ -14,7 +14,17 @@ const visible = (loc, timeout = 8000) => loc.waitFor({ timeout }).then(() => tru
 await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/');
 await page.waitForFunction(() => window.__store?.getState().project, null, { timeout: 15000 });
 await store(() => window.__store.getState().setPanel('learn'));
-check('nothing to catch up on at first', await visible(page.getByText("You're caught up.", { exact: false })));
+const card = page.locator('.vx-catch');
+// A project you don't know yet: a few functions to start with, then the quiet line.
+check('new code offers a place to start', await visible(card.getByText('New to this code?', { exact: false })));
+await shot('0-start');
+await card.getByRole('button', { name: 'Show me' }).click();
+check('it says why this one', await visible(card.getByText('Much of this project runs through it', { exact: false })));
+check('with a brief', await visible(card.getByText('Stores a new session', { exact: false })));
+await card.getByRole('button', { name: 'Got it' }).click();
+await visible(card.getByText('Inserts a user', { exact: false }));
+await card.getByRole('button', { name: 'Skip' }).click();
+check('then there is nothing to catch up on', await visible(card.getByText("You're caught up.", { exact: false })));
 
 await page.getByText('Add login with email and password').click();
 await page.getByText('Answer and plan').click({ timeout: 15000 });
@@ -23,7 +33,6 @@ await page.getByText('Approve plan').click({ timeout: 15000 });
 await page.waitForFunction(() => window.__store.getState().hunks.h1b, null, { timeout: 15000 });
 await store(() => { const s = window.__store.getState(); s.decide('h1b', 'accepted'); s.acceptRoutine('s1'); });
 await store(() => window.__store.getState().setPanel('learn'));
-const card = page.locator('.vx-catch');
 check('an unopened change is listed', await visible(card.getByText('1 function you haven\'t read', { exact: false })));
 check('and named', await card.getByText('normalizeEmail').isVisible());
 await shot('1-idle');

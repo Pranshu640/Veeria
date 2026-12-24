@@ -14,6 +14,18 @@ const BRIEFS: Record<string, Omit<LearnBrief, 'file' | 'symbol'>> = {
       because: 'findUserByEmail cleans its input with normalizeEmail before the query runs.',
     },
   },
+  createSession: {
+    what: 'Stores a new session for a user, good for seven days, and returns it so the caller can set the cookie.',
+    change: '',
+    watch: 'It never removes older sessions, so signing in again leaves the previous one valid.',
+    callers: ['src/controllers/authController.ts::postRegister'],
+  },
+  createUser: {
+    what: 'Inserts a user and returns the saved row. It expects a password hash, never a password.',
+    change: '',
+    watch: 'It does not check for an existing account; a duplicate email fails in the database.',
+    callers: ['src/controllers/authController.ts::postRegister'],
+  },
   LoginError: {
     what: 'The one error for every failed login, with the same message whatever went wrong.',
     change: '',

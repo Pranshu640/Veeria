@@ -50,8 +50,9 @@ wire_enum! {
     pub enum OwnLevel { Understood, Wrote, Reviewed, Skimmed, Unseen }
     /// Why a function is worth catching up on: it landed without you opening it, the agent
     /// changed code you knew, it changed outside veeria since you last read it, or you
-    /// missed a question about it.
-    pub enum CatchUpReason { Unread, Changed, Outside, Missed }
+    /// missed a question about it. Central is not a change: much of the project runs
+    /// through it and you have not met it yet.
+    pub enum CatchUpReason { Unread, Changed, Outside, Missed, Central }
     /// What you did with a function: read its brief, said you know it, put it off until it
     /// changes again, or answered its question right or wrong.
     pub enum LearnMark { Read, Known, Later, Right, Missed }
@@ -1284,6 +1285,8 @@ pub mod calls {
         pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
         /// A function next to the last version of it you knew.
         pub struct LearnSinceGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// The few functions to read first in code that is new to you.
+        pub struct LearnStart { pub project_id: Id }
         /// Counts functions you changed in your own commits as known. Answers with how many
         /// records are new; cheap when nothing was committed since.
         pub struct LearnHistoryScan { pub project_id: Id }

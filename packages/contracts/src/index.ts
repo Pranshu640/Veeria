@@ -9,7 +9,7 @@ import type {
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, AgentsStatus, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
   ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, UsageSummary,
   FsCopy, FsImport, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
-  WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet, LearnBriefGet, LearnMarkSet, LearnSinceGet, LearnHistoryScan,
+  WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet, LearnBriefGet, LearnMarkSet, LearnSinceGet, LearnHistoryScan, LearnStart,
   CommandAnswer, CommandCancel, CommandsList,
   HunkRejectWithDependents, AgentStart, CheckTrustSet,
   LspSync, LspClose, LspHover, LspDefinition, LspCompletionArgs, LspCompletionResolve, LspSignatureHelpArgs, LspReferences, LspRename, LspDocumentSymbols, LspFormat, LspCodeActions, LspCodeActionResolve,
@@ -87,6 +87,7 @@ export interface ClientCalls {
   learn_mark: LearnMarkSet;
   learn_since: LearnSinceGet;
   learn_history: LearnHistoryScan;
+  learn_start: LearnStart;
   lsp_completion: LspCompletionArgs;
   lsp_completion_resolve: LspCompletionResolve;
   lsp_signature_help: LspSignatureHelpArgs;

@@ -235,6 +235,21 @@ impl Engine {
         Ok(rows.len() as u32)
     }
 
+    /// The few functions to read first in a project the person does not know yet.
+    pub fn learn_start(&self, project_id: &str) -> Result<Vec<CatchUpItem>> {
+        let known = self.0.store.knowledge(project_id)?;
+        let met: HashSet<(&str, &str)> = known
+            .iter()
+            .map(|k| (k.file.as_str(), k.symbol.as_str()))
+            .collect();
+        let g = self.gate(project_id)?;
+        let mut g = g.lk();
+        g.index.refresh();
+        Ok(knowledge::start_here(&g.index, |file, symbol| {
+            met.contains(&(file, symbol))
+        }))
+    }
+
     /// The commit that changed a function since `than`, when veeria did not change it.
     async fn commit_behind(&self, root: PathBuf, file: &str, s: (u32, u32), than: u64) -> String {
         let file = file.to_string();

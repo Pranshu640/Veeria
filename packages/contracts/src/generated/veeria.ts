@@ -100,9 +100,10 @@ at: number, };
 /**
  * Why a function is worth catching up on: it landed without you opening it, the agent
  * changed code you knew, it changed outside veeria since you last read it, or you
- * missed a question about it.
+ * missed a question about it. Central is not a change: much of the project runs
+ * through it and you have not met it yet.
  */
-export type CatchUpReason = "unread" | "changed" | "outside" | "missed";
+export type CatchUpReason = "unread" | "changed" | "outside" | "missed" | "central";
 
 export type CheckResult = { stepId: string, name: string, passed: boolean, detail?: string, };
 
@@ -542,6 +543,11 @@ export type LearnMarkSet = { projectId: string, file: string, symbol: string, ma
  * A function next to the last version of it you knew.
  */
 export type LearnSinceGet = { projectId: string, file: string, symbol: string, };
+
+/**
+ * The few functions to read first in code that is new to you.
+ */
+export type LearnStart = { projectId: string, };
 
 /**
  * 1-based, inclusive line range in the file as it was before the step.

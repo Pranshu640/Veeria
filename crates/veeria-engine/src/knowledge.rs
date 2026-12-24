@@ -21,6 +21,9 @@ use crate::store::StoredProposal;
 
 /// The most functions the catch-up list holds. More than this is a wall, not a list.
 pub const MAX_ITEMS: usize = 30;
+/// How many functions to start with in new code, and the shortest one worth it, in lines.
+const START_ITEMS: usize = 7;
+const START_LINES: u32 = 6;
 /// A missed question comes back after this long, not at once.
 const MISSED_AGAIN_MS: u64 = 20 * 60 * 60 * 1000;
 
@@ -402,7 +405,7 @@ pub fn catch_up(
         weight += match reason {
             CatchUpReason::Missed => 3.0,
             CatchUpReason::Changed => 2.0,
-            CatchUpReason::Unread => 0.0,
+            CatchUpReason::Unread | CatchUpReason::Central => 0.0,
             CatchUpReason::Outside => -3.0,
         };
         let why = hunks
@@ -451,6 +454,79 @@ pub fn catch_up(
             .then(a.1.id.cmp(&b.1.id))
     });
     out.into_iter().take(MAX_ITEMS).map(|(_, i)| i).collect()
+}
+
+/// Where to start in code that is new to you: functions much of the project runs
+/// through and that do real work, most telling first. `skip` says which ones the person
+/// has already met.
+pub fn start_here(index: &ProjectIndex, skip: impl Fn(&str, &str) -> bool) -> Vec<CatchUpItem> {
+    #[derive(Default)]
+    struct Links<'a> {
+        callers: u32,
+        from: HashSet<&'a str>,
+        calls: u32,
+    }
+    // Tests and tooling around the project are not how it works.
+    let aside = |f: &str| {
+        let tool = |d| matches!(d, "scripts" | "tooling" | "tools" | "examples");
+        is_test(f) || f.split('/').any(tool)
+    };
+    let mut by: HashMap<(&str, &str), Links> = HashMap::new();
+    for (file, s, to_file, to) in index.links() {
+        if aside(file) || (file, &s.qualified) == (to_file, &to.qualified) {
+            continue;
+        }
+        by.entry((file, &s.qualified)).or_default().calls += 1;
+        let e = by.entry((to_file, &to.qualified)).or_default();
+        e.callers += 1;
+        e.from.insert(file);
+    }
+    let mut found: Vec<(f64, CatchUpItem)> = by
+        .into_iter()
+        .filter(|((file, symbol), l)| l.callers >= 2 && !aside(file) && !skip(file, symbol))
+        .filter_map(|((file, symbol), l)| {
+            let s = function(index, file, symbol)?;
+            let size = s.end_line + 1 - s.start_line.min(s.end_line);
+            if size < START_LINES {
+                return None;
+            }
+            // Many callers alone finds small helpers; a function that also calls others
+            // shows how the parts fit together. Length counts up to a point.
+            let weight = (l.from.len() as f64 + l.callers as f64 / 4.0).ln_1p()
+                * (1.0 + (l.calls as f64).ln_1p())
+                * (size.min(80) as f64).ln();
+            let item = CatchUpItem {
+                id: node_id(file, symbol),
+                file: file.into(),
+                symbol: symbol.into(),
+                lines: LineRange {
+                    start: s.start_line,
+                    end: s.end_line,
+                },
+                signature: s.signature.clone(),
+                reason: CatchUpReason::Central,
+                tier: None,
+                callers: l.callers,
+                why: String::new(),
+                plan_id: None,
+                at: 0,
+            };
+            Some((weight, item))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    // Two from one file is enough to know what it is for.
+    let mut per_file: HashMap<String, u32> = HashMap::new();
+    found
+        .into_iter()
+        .map(|(_, i)| i)
+        .filter(|i| {
+            let n = per_file.entry(i.file.clone()).or_default();
+            *n += 1;
+            *n <= 2
+        })
+        .take(START_ITEMS)
+        .collect()
 }
 
 /// Records a mark on a function and on the ones defined inside it.

@@ -111,8 +111,23 @@ function catchUp(): CatchUpItem[] {
 }
 const DEMO_CALLERS: Record<string, number> = { normalizeEmail: 2, LoginError: 2, postLogin: 1 };
 
+/** learn_start: what the core would suggest reading first here, minus what you have met. */
+const START = [['src/middleware/session.ts', 'createSession'], ['src/models/user.ts', 'createUser']];
+const met = new Set<string>();
+
+export function demoStart(): CatchUpItem[] {
+  const own = useOwnership.getState().files;
+  return START.flatMap(([file, symbol]) => {
+    const id = `${file}::${symbol}`;
+    const f = find(useStore.getState().files[file] ?? TASKLY_FILES[file] ?? '', symbol);
+    if (!f || met.has(id) || own[file]?.symbols[symbol]) return [];
+    return [{ id, file, symbol, lines: { start: f.start, end: f.end }, signature: f.signature, reason: 'central' as const, callers: 1, why: '', at: 0 }];
+  });
+}
+
 export function demoMark(file: string, symbol: string, mark: LearnMark) {
   unread.delete(`${file}::${symbol}`);
+  met.add(`${file}::${symbol}`);
   if (mark === 'later') return;
   bump(file, mark === 'read' ? 'reviewed' : mark === 'missed' ? 'skimmed' : 'understood', symbol);
 }

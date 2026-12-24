@@ -57,6 +57,7 @@ permissions = [
   "allow-learn-mark",
   "allow-learn-since",
   "allow-learn-history",
+  "allow-learn-start",
   "allow-checkpoints-list",
   "allow-checkpoint-preview",
   "allow-checkpoint-undo-rewind",
