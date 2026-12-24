@@ -18,7 +18,11 @@ const user = 'src/models/user.ts';
 await store((f) => window.__store.getState().open(f), user);
 const code = page.locator('.vx-monaco .view-line');
 await code.filter({ hasText: 'function createUser' }).click({ button: 'right' });
-await page.getByRole('menuitem', { name: 'Why is this code here?' }).click();
+const item = page.getByRole('menuitem', { name: 'Why is this code here?' });
+await item.waitFor();
+// Monaco's menu ignores clicks in its first 100 ms, faster than a person's second click.
+await page.waitForTimeout(250);
+await item.click();
 const old = page.getByRole('region', { name: 'Why createUser is here' });
 check('the editor menu opens the story', await visible(old));
 check('with the commit behind it', await visible(old.getByText('Start with sign-up and tasks')));
