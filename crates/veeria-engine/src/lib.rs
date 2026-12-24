@@ -10,6 +10,7 @@ pub mod gate;
 pub mod graph;
 pub mod hunks;
 pub mod keys;
+pub mod knowledge;
 pub mod learn;
 pub mod lsp;
 pub mod metrics;

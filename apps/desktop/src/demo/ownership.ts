@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { FileOwnership as CoreFileOwnership, OwnLevel, ProjectOwnership } from '@veeria/contracts';
+import type { CatchUpItem, FileOwnership as CoreFileOwnership, Hunk, LearnMark, OwnLevel, ProjectOwnership } from '@veeria/contracts';
 import { useStore } from '../state/store';
 
 /**
@@ -7,7 +7,7 @@ import { useStore } from '../state/store';
  * the demo (reviewed hunks, Coach steps, answered questions), kept per project in localStorage
  * and answered to ownership_get in the core's shape. The real app scores from veeria.db.
  */
-type Level = 'wrote' | 'reviewed' | 'skimmed';
+type Level = 'understood' | 'wrote' | 'reviewed' | 'skimmed';
 
 interface FileOwnership {
   wrote: number;
@@ -19,7 +19,7 @@ interface FileOwnership {
   at: number;
 }
 
-const RANK: Record<Level, number> = { wrote: 3, reviewed: 2, skimmed: 1 };
+const RANK: Record<Level, number> = { understood: 3, wrote: 3, reviewed: 2, skimmed: 1 };
 
 const useOwnership = create<{ root: string | null; files: Record<string, FileOwnership> }>(() => ({ root: null, files: {} }));
 
@@ -38,7 +38,7 @@ function bump(file: string, level: Level | 'answered', symbol?: string) {
   if (!root) return;
   const f: FileOwnership = files[file] ?? { wrote: 0, reviewed: 0, skimmed: 0, answered: 0, symbols: {}, at: 0 };
   const next = { ...f, symbols: { ...f.symbols }, at: Date.now() };
-  next[level] += 1;
+  if (level !== 'understood') next[level] += 1;
   if (symbol && level !== 'answered' && (!f.symbols[symbol] || RANK[level] > RANK[f.symbols[symbol]])) next.symbols[symbol] = level;
   const all = { ...files, [file]: next };
   useOwnership.setState({ files: all });
@@ -53,6 +53,7 @@ function score(f: FileOwnership): number {
 }
 
 function levelOf(f: FileOwnership): OwnLevel {
+  if (Object.values(f.symbols).includes('understood')) return 'understood';
   if (f.wrote) return 'wrote';
   if (f.reviewed) return 'reviewed';
   if (f.skimmed) return 'skimmed';
@@ -73,7 +74,32 @@ export function demoOwnership(projectId: string): ProjectOwnership {
       score: score(f), level: levelOf(f), at: f.at,
     }));
   const total = files.reduce((a, f) => a + f.score, 0);
-  return { projectId, score: codeFiles ? Math.round(total / codeFiles) : 0, codeFiles, files };
+  return { projectId, score: codeFiles ? Math.round(total / codeFiles) : 0, codeFiles, files, catchUp: catchUp() };
+}
+
+/** Changes that landed without being opened, by function, with the hunk that made them. */
+const unread = new Map<string, { file: string; planId: string; hunk: Hunk; at: number }>();
+
+/** The core works this out from the call graph; the demo finds the function in the text. */
+function catchUp(): CatchUpItem[] {
+  const s = useStore.getState();
+  return [...unread.values()].flatMap(({ file, planId, hunk, at }) => {
+    const lines = (s.files[file] ?? '').split('\n');
+    const start = lines.findIndex((l) => l.includes(hunk.symbol) && /function|class|const/.test(l));
+    if (start < 0) return [];
+    const len = lines.slice(start).findIndex((l) => /^}/.test(l));
+    return [{
+      id: `${file}::${hunk.symbol}`, file, symbol: hunk.symbol, lines: { start: start + 1, end: start + 1 + Math.max(0, len) },
+      signature: lines[start].trim(), reason: 'unread' as const, tier: hunk.tier, callers: DEMO_CALLERS[hunk.symbol] ?? 0, why: hunk.reason, planId, at,
+    }];
+  }).sort((a, b) => b.callers - a.callers);
+}
+const DEMO_CALLERS: Record<string, number> = { normalizeEmail: 2, LoginError: 2, postLogin: 1 };
+
+export function demoMark(file: string, symbol: string, mark: LearnMark) {
+  unread.delete(`${file}::${symbol}`);
+  if (mark === 'later') return;
+  bump(file, mark === 'read' ? 'reviewed' : mark === 'missed' ? 'skimmed' : 'understood', symbol);
 }
 
 export function wireDemoOwnership() {
@@ -89,7 +115,9 @@ export function wireDemoOwnership() {
         if (h.decision === 'pending' || (was && was.decision === h.decision)) continue;
         const st = stepFile(h.stepId);
         if (!st) continue;
-        bump(st.file, h.auto ? 'skimmed' : 'reviewed', h.symbol);
+        const opened = !h.auto && (!!h.viewedAt || h.tier === 'risky' || h.decision !== 'accepted');
+        bump(st.file, opened ? 'reviewed' : 'skimmed', h.symbol);
+        if (!opened && h.tier !== 'mechanical') unread.set(`${st.file}::${h.symbol}`, { file: st.file, planId: s.plan!.id, hunk: h, at: Date.now() });
       }
     }
     if (s.plan !== prev.plan && s.plan) {

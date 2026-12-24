@@ -53,6 +53,8 @@ permissions = [
   "allow-walkthrough-quiz",
   "allow-ownership-get",
   "allow-module-graph",
+  "allow-learn-brief",
+  "allow-learn-mark",
   "allow-checkpoints-list",
   "allow-checkpoint-preview",
   "allow-checkpoint-undo-rewind",

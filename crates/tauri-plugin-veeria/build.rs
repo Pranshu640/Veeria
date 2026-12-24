@@ -50,6 +50,8 @@ const COMMANDS: &[&str] = &[
     "walkthrough_quiz",
     "ownership_get",
     "module_graph",
+    "learn_brief",
+    "learn_mark",
     "checkpoints_list",
     "command_answer",
     "command_cancel",

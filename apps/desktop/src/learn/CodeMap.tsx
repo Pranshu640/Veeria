@@ -51,7 +51,7 @@ async function layout(g: ModuleGraph): Promise<Laid> {
 // that phrase is the walkthrough shortcut, which only takes a function, a route or a file.
 const folderName = (dir: string) => (dir === '.' ? 'the project root folder' : `the ${dir} folder`);
 const explainFolder = (dir: string) => `Explain ${folderName(dir)}: what each file in it does and how the files connect.`;
-const LEVEL_LABEL = { wrote: 'you wrote', reviewed: 'you reviewed', skimmed: 'applied on its own', unseen: 'not seen in veeria' } as const;
+const LEVEL_LABEL = { understood: 'you understand', wrote: 'you wrote', reviewed: 'you read', skimmed: 'landed unread', unseen: 'not seen in veeria' } as const;
 
 /** The project as files and the calls between them, coloured by how well you know each file. */
 export function CodeMap() {
@@ -70,7 +70,7 @@ export function CodeMap() {
     return () => { live = false; };
   }, [g]);
 
-  const known = useMemo(() => (g ? g.modules.filter((m) => ownOf(own, m.id).level !== 'unseen').length : 0), [g, own]);
+  const known = useMemo(() => (g ? g.modules.filter((m) => !['unseen', 'skimmed'].includes(ownOf(own, m.id).level)).length : 0), [g, own]);
 
   if (!g && error) return <div className="vx-flow-empty"><Lumi mood="sleep" scale={4} /><p className="soft">Couldn't draw the code map. {error}</p><button className="btn sm" onClick={() => void loadGraph()}>Try again</button></div>;
   if (!g || !laid) return <div className="vx-flow-empty"><Lumi mood="awake" scale={4} /><p className="soft">Drawing the code map…</p></div>;
@@ -85,7 +85,7 @@ export function CodeMap() {
         <button className="btn ghost sm" onClick={() => void loadGraph()}>Refresh</button>
       </div>
       <div className="vx-legend">
-        {(['wrote', 'reviewed', 'skimmed', 'unseen'] as const).map((l) => (
+        {(['understood', 'wrote', 'reviewed', 'skimmed', 'unseen'] as const).map((l) => (
           <span key={l} className="vx-legend-item"><span className={`vx-legend-swatch own-${l}`} />{LEVEL_LABEL[l]}</span>
         ))}
       </div>
