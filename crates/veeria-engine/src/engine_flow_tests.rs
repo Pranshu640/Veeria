@@ -871,3 +871,22 @@ async fn autopilot_applies_routine_changes_and_lists_them_for_later() {
     assert!(!later.contains(&"createTask"), "{later:?}");
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn the_agent_can_ask_who_calls_a_function() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, root, _) = taskly(d.path()).await;
+    let agent = Agent::new(&e);
+    std::fs::write(
+        root.join("src/report.js"),
+        "import { listTasks } from './tasks.js';\nexport function weekly(user) {\n  return listTasks(user, 5);\n}\n",
+    )
+    .unwrap();
+    let call = agent
+        .call("veeria_map", json!({"target": "listTasks"}))
+        .await;
+    let told = agent.answer(&call).await;
+    assert!(told.contains("src/tasks.js::listTasks"), "{told}");
+    assert!(told.contains("src/report.js::weekly:2"), "{told}");
+    e.shutdown().await;
+}

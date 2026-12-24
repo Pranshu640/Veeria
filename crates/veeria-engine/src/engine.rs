@@ -2431,6 +2431,20 @@ impl Engine {
             Some(c) => self.context_note(&pid, c).await,
             None => String::new(),
         };
+        let map_note = if fresh {
+            let g = self.gate(&pid)?;
+            let mut g = g.lk();
+            g.index.refresh();
+            let open: Vec<String> = context
+                .as_ref()
+                .and_then(|c| c.active_file.as_deref())
+                .and_then(|f| g.rel(f).ok())
+                .into_iter()
+                .collect();
+            crate::map::note(&g.index, text, &open)
+        } else {
+            String::new()
+        };
         let plan_now = if fresh {
             self.gate(&pid)?.lk().latest_plan(thread_id)
         } else {
@@ -2455,6 +2469,7 @@ impl Engine {
             if mode == ThreadMode::Coach {
                 prompt.push_str("[veeria] The person is in coach mode: they will write the code themselves from your proposal's hints.\n\n");
             }
+            prompt.push_str(&map_note);
             prompt.push_str(&context_note);
             prompt.push_str(text);
             prompt.push_str(&attached.inline);
@@ -5394,6 +5409,7 @@ impl Engine {
             "veeria_clarify" => self.tool_clarify(&thread_id, &call),
             "veeria_questions" => self.tool_questions(&thread_id, &call),
             "veeria_run" => self.tool_run(&thread_id, &call),
+            "veeria_map" => self.tool_map(&thread_id, &call),
             other => Err(anyhow!("unknown veeria tool {other}")),
         };
         match out {
@@ -5410,6 +5426,14 @@ impl Engine {
                     .resolve(&call.id, format!("veeria refused this call: {e}"))
             }
         }
+    }
+
+    fn tool_map(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
+        let g = self.gate(&self.thread_project(thread_id)?)?;
+        let mut g = g.lk();
+        g.index.refresh();
+        let target = call.args["target"].as_str().unwrap_or("");
+        Ok(Some(crate::map::lookup(&g.index, target)))
     }
 
     async fn tool_plan(&self, thread_id: &str, call: &ToolCall) -> Result<Option<String>> {
@@ -6772,6 +6796,7 @@ pub(crate) fn tool_label(tool: &str, input: &Value) -> String {
         "veeria_propose" => format!("Proposing {}", short(s("file"))),
         "veeria_clarify" => "Asking you a question".into(),
         "veeria_questions" => "Writing check questions".into(),
+        "veeria_map" => "Looking at the project map".into(),
         "todowrite" => "Updating its notes".into(),
         other => other.to_string(),
     }
