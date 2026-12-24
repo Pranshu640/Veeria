@@ -489,23 +489,34 @@ async fn a_brief_is_written_once_from_the_code_and_its_callers() {
         assert!(asked[0].contains("CALLED BY seed"), "{}", asked[0]);
     }
 
-    // The same code: no second model call. Changed code: a new brief.
+    // The same code: no second model call. Changed code: a new brief, against the version
+    // they last knew even when the change came from outside veeria.
     let again = e
         .learn_brief(&pid, "src/tasks.js", "createTask")
         .await
         .unwrap();
     assert_eq!((again, asked.lk().len()), (b, 1));
     let text = std::fs::read_to_string(root.join("src/tasks.js")).unwrap();
-    e.fs_write(
-        &pid,
-        "src/tasks.js",
-        &text.replace("A task needs a title", "Give the task a title"),
+    let since = |symbol| e.learn_since(&pid, "src/tasks.js", symbol).unwrap();
+    assert_eq!(since("createTask"), None, "never known");
+    e.learn_mark(&pid, "src/tasks.js", "createTask", LearnMark::Read)
+        .unwrap();
+    assert_eq!(since("createTask"), None, "known as it is");
+    std::fs::write(
+        root.join("src/tasks.js"),
+        text.replace("A task needs a title", "Give the task a title"),
     )
     .unwrap();
+    let code = since("createTask").unwrap();
+    assert!(code.known.contains("A task needs a title"), "{code:?}");
+    assert!(code.now.contains("Give the task a title"), "{code:?}");
     e.learn_brief(&pid, "src/tasks.js", "createTask")
         .await
         .unwrap();
-    assert_eq!(asked.lk().len(), 2);
+    let asked = asked.lk();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains("LAST KNEW IT"), "{}", asked[1]);
+    assert!(asked[1].contains("A task needs a title"), "{}", asked[1]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

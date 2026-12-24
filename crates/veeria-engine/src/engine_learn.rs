@@ -152,6 +152,44 @@ impl Engine {
         self.0.store.save_knowledge(project_id, &rows)
     }
 
+    /// A function next to the last version of it the person knew. None when they never
+    /// knew it, or know it as it is.
+    pub fn learn_since(
+        &self,
+        project_id: &str,
+        file: &str,
+        symbol: &str,
+    ) -> Result<Option<KnownCode>> {
+        let g = self.gate(project_id)?;
+        let mut g = g.lk();
+        g.index.refresh();
+        let s = knowledge::function(&g.index, file, symbol)
+            .ok_or_else(|| anyhow!("{symbol} is no longer in {file}"))?;
+        Ok(self
+            .known_before(project_id, file, s)?
+            .map(|(known, at)| KnownCode {
+                known,
+                now: s.text.clone(),
+                start: s.start_line,
+                at,
+            }))
+    }
+
+    fn known_before(
+        &self,
+        project_id: &str,
+        file: &str,
+        s: &Symbol,
+    ) -> Result<Option<(String, u64)>> {
+        let same =
+            |t: &str| knowledge::fingerprint(file, t) == knowledge::fingerprint(file, &s.text);
+        Ok(self
+            .0
+            .store
+            .known_code(project_id, file, &s.qualified)?
+            .filter(|(t, _)| !same(t)))
+    }
+
     /// The brief for one function. Written once per version of the function by a light
     /// free model, from its code, its callers and the change that last touched it.
     pub async fn learn_brief(
@@ -172,7 +210,10 @@ impl Engine {
                 return Ok(b);
             }
             let rows = self.learning_now(project_id, &g)?;
-            let change = last_change(&rows, file, symbol, &hash);
+            let change = Past {
+                known: self.known_before(project_id, file, s)?.map(|(t, _)| t),
+                last: last_change(&rows, file, symbol, &hash),
+            };
             let callers: Vec<Id> = g
                 .index
                 .callers_of(file, s)
@@ -190,6 +231,14 @@ impl Engine {
             .save_brief(project_id, &node, &hash, &b, now_ms())?;
         Ok(b)
     }
+}
+
+/// What a brief can say a function changed from.
+struct Past {
+    /// The last version the person knew.
+    known: Option<String>,
+    /// The last step that changed it: the text before, and why.
+    last: Option<(Option<String>, String)>,
 }
 
 /// The function's text before the step that produced this version of it, and why that
@@ -242,12 +291,7 @@ fn cut(text: &str, lines: usize) -> String {
     out.join("\n")
 }
 
-fn brief_prompt(
-    index: &ProjectIndex,
-    file: &str,
-    s: &Symbol,
-    change: Option<(Option<String>, String)>,
-) -> String {
+fn brief_prompt(index: &ProjectIndex, file: &str, s: &Symbol, past: Past) -> String {
     let mut body = format!(
         "FUNCTION {} in {file}, lines {}-{}\n```\n{}\n```\n",
         s.qualified,
@@ -255,13 +299,24 @@ fn brief_prompt(
         s.end_line,
         cut(&s.text, CODE_LINES)
     );
-    match &change {
-        Some((Some(before), why)) => body.push_str(&format!(
-            "\nBEFORE THE LAST CHANGE\n```\n{}\n```\nWHY IT CHANGED: {why}\n",
-            cut(before, CODE_LINES)
-        )),
-        Some((None, why)) => body.push_str(&format!("\nIT IS NEW. WHY: {why}\n")),
-        None => {}
+    let (stepped, why) = match past.last {
+        Some((before, why)) => (before, Some(why)),
+        None => (None, None),
+    };
+    let before = match (past.known, stepped) {
+        (Some(t), _) => Some(("AS THE DEVELOPER LAST KNEW IT", t)),
+        (None, Some(t)) => Some(("BEFORE THE LAST CHANGE", t)),
+        (None, None) => None,
+    };
+    match (&before, &why) {
+        (Some((title, text)), _) => {
+            body.push_str(&format!("\n{title}\n```\n{}\n```\n", cut(text, CODE_LINES)));
+            if let Some(why) = &why {
+                body.push_str(&format!("WHY IT LAST CHANGED: {why}\n"));
+            }
+        }
+        (None, Some(why)) => body.push_str(&format!("\nIT IS NEW. WHY: {why}\n")),
+        (None, None) => {}
     }
     for (f, c, _) in index.callers_of(file, s).into_iter().take(3) {
         let at = c
@@ -300,7 +355,7 @@ fn brief_prompt(
         "You are veeria. A professional developer owns this code but has not read this function as it is now. Catch them up in the fewest words that let them work on it safely. Everything you need is below; do not read files. Only say what the code shows. If you are not sure of something, leave it out.\n\n{body}\n\
 Reply with JSON only:\n\
 {{\"what\": \"what it does for its callers, one sentence, at most 25 words\",\n\
- \"change\": \"what the last change made different in behaviour, one sentence, at most 25 words; empty if there is no earlier version above\",\n\
+ \"change\": \"what is different in behaviour from the earlier version above, one sentence, at most 25 words; empty if there is no earlier version above\",\n\
  \"watch\": \"the one thing most likely to bite someone editing or calling it: an edge case, a side effect, an order that matters. One sentence, at most 25 words; empty if nothing stands out\",\n\
  \"question\": \"one question about what happens in a concrete case, answerable from the code above\",\n\
  \"choices\": [\"three short, plausible answers\", \"...\", \"...\"],\n\

@@ -576,6 +576,16 @@ wire! {
         pub check: Option<QuickCheck>,
     }
 
+    /// A function as it is now, next to the last version the person knew.
+    pub struct KnownCode {
+        pub known: String,
+        pub now: String,
+        /// Line of the file `now` starts on.
+        pub start: u32,
+        /// When they last knew it, ms since the epoch.
+        pub at: u64,
+    }
+
     /// One file in the code map.
     pub struct ModuleNode {
         /// Project-relative path.
@@ -1269,6 +1279,8 @@ pub mod calls {
         pub struct OwnershipGet { pub project_id: Id }
         /// The brief for one function: what it does, what changed, what to watch for.
         pub struct LearnBriefGet { pub project_id: Id, pub file: String, pub symbol: String }
+        /// A function next to the last version of it you knew.
+        pub struct LearnSinceGet { pub project_id: Id, pub file: String, pub symbol: String }
         /// Records what you did with a function in its current form.
         pub struct LearnMarkSet { pub project_id: Id, pub file: String, pub symbol: String, pub mark: LearnMark }
         /// File-level code map from the call graph. `folder` limits it to one subtree.

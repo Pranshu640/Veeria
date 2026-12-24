@@ -95,6 +95,9 @@ pub struct Known {
     pub at: u64,
     /// The step whose change this is about, if any.
     pub step_id: Option<Id>,
+    /// The function itself, to show a later change against. Set on records of code the
+    /// person knows as they are made; left out when records are read back.
+    pub text: Option<String>,
 }
 
 /// Identifies one version of a function. Formatting does not change it, except
@@ -166,13 +169,14 @@ pub fn after_change(
             continue;
         }
         let hash = fingerprint(file, &s.text);
-        let record = |how, step_id: Option<&str>, at| Known {
+        let record = |how: How, step_id: Option<&str>, at| Known {
             file: file.into(),
             symbol: s.qualified.clone(),
             hash: hash.clone(),
             how,
             at,
             step_id: step_id.map(Into::into),
+            text: how.knows().then(|| s.text.clone()),
         };
         // What was known about the version this one replaces.
         let prior: Vec<&Known> = match &c.before {
@@ -473,6 +477,7 @@ pub fn mark(
                 how,
                 at,
                 step_id: None,
+                text: how.knows().then(|| x.text.clone()),
             })
             .collect(),
     )

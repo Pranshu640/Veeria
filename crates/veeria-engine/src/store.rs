@@ -94,6 +94,12 @@ CREATE TABLE briefs (
     project_id TEXT NOT NULL, node TEXT NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL,
     at INTEGER NOT NULL, PRIMARY KEY (project_id, node));
 "#,
+    // v8: the last version of each function you knew, to show a later change against.
+    r#"
+CREATE TABLE known_code (
+    project_id TEXT NOT NULL, file TEXT NOT NULL, symbol TEXT NOT NULL, text TEXT NOT NULL,
+    at INTEGER NOT NULL, PRIMARY KEY (project_id, file, symbol));
+"#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -489,6 +495,7 @@ impl Store {
                         how: How::Later,
                         at: r.get::<_, i64>(4)? as u64,
                         step_id: r.get(5)?,
+                        text: None,
                     },
                 ))
             })?;
@@ -520,8 +527,34 @@ impl Store {
                         k.step_id
                     ],
                 )?;
+                if let Some(text) = &k.text {
+                    tx.execute(
+                        "INSERT INTO known_code(project_id, file, symbol, text, at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(project_id, file, symbol)
+                         DO UPDATE SET text = ?4, at = ?5 WHERE at <= ?5",
+                        params![project_id, k.file, k.symbol, text, k.at as i64],
+                    )?;
+                }
             }
             tx.commit()
+        })
+    }
+
+    /// The last version of a function the person knew, and when.
+    pub fn known_code(
+        &self,
+        project_id: &str,
+        file: &str,
+        symbol: &str,
+    ) -> Result<Option<(String, u64)>> {
+        self.with(|db| {
+            db.query_row(
+                "SELECT text, at FROM known_code WHERE project_id = ?1 AND file = ?2 AND symbol = ?3",
+                params![project_id, file, symbol],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+            )
+            .optional()
         })
     }
 

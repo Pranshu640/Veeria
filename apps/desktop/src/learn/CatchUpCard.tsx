@@ -6,6 +6,7 @@ import { Icon } from '../shell/Icon';
 import {
   forFiles, forPlan, functions, keyOf, nextItem, pickAnswer, REASON, retryBrief, startCatchUp, stopCatchUp, useCatchUp, useCatchUpList,
 } from './catchup';
+import { openSince } from './SinceView';
 
 /** The top of Learn: one line when there is something to catch up on, then one function at a time. */
 export function CatchUpCard() {
@@ -49,7 +50,9 @@ function Current({ item, at, total }: { item: CatchUpItem; at: number; total: nu
         <span className="mono muted vx-catch-n">{at + 1}/{total}</span>
         <button className="btn ghost icon xs" aria-label="Stop catching up" title="Stop" onClick={stopCatchUp}><Icon name="x" size={12} /></button>
       </div>
-      <p className="muted vx-catch-facts">{facts}{scope ? ` · ${scope}` : ''}</p>
+      <p className="muted vx-catch-facts">{facts}{scope ? ` · ${scope}` : ''}
+        {(item.reason === 'changed' || item.reason === 'outside') && <> · <button className="vx-link" onClick={() => openSince(item.id)}>See what changed</button></>}
+      </p>
 
       {asking && check ? (
         <div className="vx-catch-ask">

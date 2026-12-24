@@ -477,6 +477,19 @@ export type HunkRejectWithDependents = { hunkId: string, reason: string | null, 
 export type HunkViewed = { hunkId: string, };
 
 /**
+ * A function as it is now, next to the last version the person knew.
+ */
+export type KnownCode = { known: string, now: string, 
+/**
+ * Line of the file `now` starts on.
+ */
+start: number, 
+/**
+ * When they last knew it, ms since the epoch.
+ */
+at: number, };
+
+/**
  * The short version of a function, written from its code, its callers and the change
  * that touched it. Kept until the function changes.
  */
@@ -513,6 +526,11 @@ export type LearnMark = "read" | "known" | "later" | "right" | "missed";
  * Records what you did with a function in its current form.
  */
 export type LearnMarkSet = { projectId: string, file: string, symbol: string, mark: LearnMark, };
+
+/**
+ * A function next to the last version of it you knew.
+ */
+export type LearnSinceGet = { projectId: string, file: string, symbol: string, };
 
 /**
  * 1-based, inclusive line range in the file as it was before the step.

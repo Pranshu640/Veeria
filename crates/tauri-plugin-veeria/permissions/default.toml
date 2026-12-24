@@ -55,6 +55,7 @@ permissions = [
   "allow-module-graph",
   "allow-learn-brief",
   "allow-learn-mark",
+  "allow-learn-since",
   "allow-checkpoints-list",
   "allow-checkpoint-preview",
   "allow-checkpoint-undo-rewind",

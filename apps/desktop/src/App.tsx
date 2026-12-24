@@ -7,6 +7,7 @@ import { CodeMap, LEARN_TAB } from './learn/CodeMap';
 import { SHORTCUTS_TAB, showChord, shortcutOf, useShortcut } from './commands/registry';
 import { DiffView } from './git/DiffView';
 import { DIFF_PREFIX } from './git/SourceControl';
+import { SINCE_PREFIX, SinceView } from './learn/SinceView';
 import { wireGitRefresh } from './git/git';
 import { useGlobalKeys } from './state/keys';
 import { TitleBar, ActivityBar, SidePanel, StatusBar } from './shell/Shell';
@@ -171,6 +172,7 @@ function Center({ g }: { g: number }) {
   if (active === SHORTCUTS_TAB) return <ShortcutsView />;
   if (active === LEARN_TAB) return <CodeMap />;
   if (active.startsWith(DIFF_PREFIX)) return <DiffView key={active} path={active.slice(DIFF_PREFIX.length)} />;
+  if (active.startsWith(SINCE_PREFIX)) return <SinceView key={active} id={active.slice(SINCE_PREFIX.length)} />;
   if (active.startsWith(MD_PREFIX)) return <MarkdownView key={active} path={active.slice(MD_PREFIX.length)} />;
   if (isImage(active)) return <ImageView key={active} path={active} />;
   if (binary != null) return <BinaryView path={active} size={binary} />;

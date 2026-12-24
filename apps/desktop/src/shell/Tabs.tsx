@@ -5,6 +5,7 @@ import { fileIcon } from './Explorer';
 import { DIFF_PREFIX } from '../git/SourceControl';
 import { SHORTCUTS_TAB, shortcutOf } from '../commands/registry';
 import { LEARN_TAB } from '../learn/CodeMap';
+import { SINCE_PREFIX } from '../learn/SinceView';
 import { MD_PREFIX } from '../preview/kinds';
 
 type Menu = { x: number; y: number; path: string };
@@ -15,6 +16,7 @@ function label(t: string) {
   if (t === SHORTCUTS_TAB) return 'Keyboard shortcuts';
   if (t === LEARN_TAB) return 'Code map';
   if (t.startsWith(DIFF_PREFIX)) return `${t.split('/').pop()} (diff)`;
+  if (t.startsWith(SINCE_PREFIX)) return `${t.split('::').pop()} (what changed)`;
   if (t.startsWith(MD_PREFIX)) return `${t.split('/').pop()} (preview)`;
   return t.split('/').pop() ?? t;
 }

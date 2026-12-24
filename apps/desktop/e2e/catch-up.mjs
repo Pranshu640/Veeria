@@ -60,6 +60,23 @@ await commit.click();
 check('and opens it', await visible(card.getByText('this commit', { exact: false })));
 await card.getByRole('button', { name: 'Skip' }).click();
 check('skipping clears it', await visible(card.getByText("You're caught up.", { exact: false })));
+
+// A function you knew that changed under you: the two versions side by side.
+await store(() => {
+  const s = window.__store.getState();
+  const file = 'src/controllers/authController.ts';
+  const h = { ...s.hunks.h1a, id: 'x1', stepId: 's3', symbol: 'postRegister', auto: true, decision: 'accepted', reason: 'Sign-up sets the same cookie.' };
+  s.setDisk(file, s.saved[file].replace("res.cookie('sid', session.id", "res.cookie('session', session.id"));
+  window.__store.setState({ hunks: { ...s.hunks, x1: h } });
+  s.setPanel('learn');
+});
+await card.getByRole('button', { name: 'Catch me up' }).click();
+check('it says you knew it', await visible(card.getByText('Changed since you knew it', { exact: false })));
+await card.getByRole('button', { name: 'See what changed' }).click();
+check('the two versions open', await visible(page.locator('.vx-diff-host .modified-in-monaco-diff-editor').getByText('session', { exact: false }).first()));
+check('the tab is named after the function', await page.getByRole('tab', { name: 'postRegister (what changed)' }).count() === 1 || await page.getByText('postRegister (what changed)').count() > 0);
+await page.waitForTimeout(400);
+await shot('6-since');
 check('no page errors', errs.length === 0);
 if (errs.length) console.log(errs);
 await browser.close();

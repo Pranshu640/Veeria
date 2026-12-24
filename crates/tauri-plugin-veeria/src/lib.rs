@@ -447,6 +447,16 @@ async fn learn_brief(
 }
 
 #[tauri::command]
+async fn learn_since(
+    engine: State<'_, Engine>,
+    project_id: String,
+    file: String,
+    symbol: String,
+) -> Res<Option<KnownCode>> {
+    engine.learn_since(&project_id, &file, &symbol).map_err(e)
+}
+
+#[tauri::command]
 async fn learn_mark(
     engine: State<'_, Engine>,
     project_id: String,
@@ -784,6 +794,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             module_graph,
             learn_brief,
             learn_mark,
+            learn_since,
             checkpoints_list,
             command_answer,
             command_cancel,

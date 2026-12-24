@@ -52,6 +52,7 @@ const COMMANDS: &[&str] = &[
     "module_graph",
     "learn_brief",
     "learn_mark",
+    "learn_since",
     "checkpoints_list",
     "command_answer",
     "command_cancel",
