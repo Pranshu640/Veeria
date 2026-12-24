@@ -61,8 +61,15 @@ await step('a sent message joins the history', async () => {
   await page.waitForFunction(() => window.__store.getState().thread.status === 'awaiting-you', null, { timeout: 8000 });
   await box.press('ArrowUp');
   const v = await value();
+  const ok = v === 'Add login with email and password';
+  // What the box, the store and the saved history held, for a run that cannot be repeated.
+  if (!ok) console.log(JSON.stringify(await ev((read) => ({
+    read, box: document.querySelector('#vx-cmp')?.value, draft: window.__store.getState().draft,
+    focus: document.activeElement?.id || document.activeElement?.className,
+    history: localStorage.getItem('veeria.promptHistory'), sends: window.__store.getState().feed.filter((f) => f.kind === 'user').length,
+  }), v)));
   await box.fill('');
-  return v === 'Add login with email and password';
+  return ok;
 });
 
 await step('the stop shortcut ends a turn that waits on the person', async () => {
