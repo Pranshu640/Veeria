@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::utils::{config::BundleType, platform::bundle_type};
@@ -55,7 +55,16 @@ pub struct Update {
 
 /// A downloaded update waiting for the restart. The file is checked again before it is installed.
 #[derive(Default)]
-pub struct Downloaded(Mutex<Option<(tauri_plugin_updater::Update, PathBuf)>>);
+pub struct Downloaded(Mutex<Option<Waiting>>);
+
+type Waiting = (tauri_plugin_updater::Update, PathBuf);
+
+impl Downloaded {
+    #[allow(clippy::disallowed_methods)]
+    fn get(&self) -> MutexGuard<'_, Option<Waiting>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// The newest release above `current` that has an installer for this system. A release is
 /// published before its files are built, so one without them doesn't count yet.
@@ -212,7 +221,7 @@ pub async fn update_download(
     tokio::fs::write(&file, bytes)
         .await
         .map_err(|e| format!("Could not save the update: {e}"))?;
-    *downloaded.0.lock().unwrap() = Some((update, file));
+    *downloaded.get() = Some((update, file));
     Ok(())
 }
 
@@ -223,9 +232,7 @@ pub async fn update_restart(
     downloaded: State<'_, Downloaded>,
 ) -> Result<(), String> {
     let (update, file) = downloaded
-        .0
-        .lock()
-        .unwrap()
+        .get()
         .take()
         .ok_or("Download the update first.")?;
     tauri::async_runtime::spawn_blocking(move || {

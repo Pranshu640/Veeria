@@ -230,8 +230,8 @@ function UpdateRow() {
     hint = `veeria ${update.version} is out. Download it and install it over this one. ${keep}`;
     action = <button className="btn primary sm" onClick={() => void openExternal(update.url)}>Get {update.version}</button>;
   } else if (install === 'downloading') {
-    hint = `Downloading veeria ${update.version}. You can keep working.`;
-    action = <>{page}<button className="btn sm" disabled>{progress}%</button></>;
+    hint = `${progress < 100 ? 'Downloading' : 'Checking the signature of'} veeria ${update.version}. You can keep working.`;
+    action = <>{page}<button className="btn sm" disabled>{progress < 100 ? `${progress}%` : 'Checking…'}</button></>;
   } else if (install === 'ready' || install === 'restarting') {
     hint = busy ? `veeria ${update.version} is ready. Restarting would stop the work in progress, so wait for it or stop it first.` : `veeria ${update.version} is ready and starts after a restart. ${keep}`;
     action = <>{page}<button className="btn primary sm" disabled={busy || install === 'restarting'} onClick={restartToUpdate}>{install === 'restarting' ? 'Restarting…' : 'Restart now'}</button></>;

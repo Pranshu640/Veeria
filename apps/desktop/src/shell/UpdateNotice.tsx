@@ -8,7 +8,7 @@ export function UpdateNotice() {
   if (!update) return null;
   const v = `veeria ${update.version}`;
   const [text, title, off] =
-    install === 'downloading' ? [`Downloading ${v} · ${progress}%`, 'You can keep working.', true]
+    install === 'downloading' ? [progress < 100 ? `Downloading ${v} · ${progress}%` : `Checking ${v}…`, 'You can keep working.', true]
     : install === 'restarting' ? ['Restarting…', '', true]
     : install === 'ready' ? (busy
       ? [`${v} is ready`, 'A restart would stop the work in progress. Wait for it or stop it, then restart.', true]
