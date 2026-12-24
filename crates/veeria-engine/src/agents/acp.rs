@@ -417,15 +417,16 @@ pub fn permission(p: &Value) -> Value {
     }
 }
 
-/// The five veeria MCP tools, as an ACP agent titles their calls:
+/// The veeria MCP tools, as an ACP agent titles their calls:
 /// the exact tool name, alone or followed by the server ("veeria_plan (veeria MCP Server)").
 pub fn is_veeria_tool(title: &str) -> bool {
-    const TOOLS: [&str; 5] = [
+    const TOOLS: [&str; 6] = [
         "veeria_clarify",
         "veeria_plan",
         "veeria_propose",
         "veeria_questions",
         "veeria_run",
+        "veeria_map",
     ];
     let name = title.split([' ', '(']).next().unwrap_or("");
     let rest = title[name.len()..].trim();

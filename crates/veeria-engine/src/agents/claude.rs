@@ -355,6 +355,7 @@ pub fn veeria_tool_label(tool: &str) -> String {
         "veeria_clarify" => "asked you a question".into(),
         "veeria_questions" => "asked comprehension questions".into(),
         "veeria_run" => "asked to run a command".into(),
+        "veeria_map" => "looked at the project map".into(),
         other => other.to_string(),
     }
 }
