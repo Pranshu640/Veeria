@@ -34,6 +34,8 @@ await step('the sent message carries the chip', async () => {
   return ev(() => window.__store.getState().feed.some((f) => f.kind === 'user' && f.text === 'What does this do?' && f.context?.[0] === 'user.ts · lines 3–5'));
 });
 await step('switching the chip off leaves the context out of one message', async () => {
+  // Mid-turn the message would wait in the queue.
+  await page.waitForFunction(() => window.__store.getState().thread.status !== 'working', null, { timeout: 8000 });
   await chip.click();
   if ((await chip.getAttribute('aria-pressed')) !== 'false') return false;
   await page.locator('#vx-cmp').fill('Unrelated question');
