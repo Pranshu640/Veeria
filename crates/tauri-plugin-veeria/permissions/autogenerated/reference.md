@@ -54,6 +54,8 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-walkthrough-quiz`
 - `allow-ownership-get`
 - `allow-module-graph`
+- `allow-learn-brief`
+- `allow-learn-mark`
 - `allow-checkpoints-list`
 - `allow-checkpoint-preview`
 - `allow-checkpoint-undo-rewind`
@@ -891,6 +893,58 @@ Enables the hunk_viewed command without any pre-configured scope.
 <td>
 
 Denies the hunk_viewed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-brief`
+
+</td>
+<td>
+
+Enables the learn_brief command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-brief`
+
+</td>
+<td>
+
+Denies the learn_brief command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-learn-mark`
+
+</td>
+<td>
+
+Enables the learn_mark command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-learn-mark`
+
+</td>
+<td>
+
+Denies the learn_mark command without any pre-configured scope.
 
 </td>
 </tr>

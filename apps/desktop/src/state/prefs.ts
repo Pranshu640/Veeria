@@ -20,6 +20,8 @@ export interface Prefs {
   coachByDefault: boolean;
   /** Steps with only routine changes apply on their own; risky ones still wait for you. */
   fastRoutine: boolean;
+  /** Offer to catch you up on unread functions after a task and before a commit. */
+  catchUpHints: boolean;
   /** First-run onboarding finished or skipped. */
   onboarded: boolean;
   /** How much to review, chosen in onboarding; applied once to each project that has no choice yet. */
@@ -47,6 +49,7 @@ export const DEFAULT_PREFS: Prefs = {
   terminalShell: '',
   coachByDefault: false,
   fastRoutine: false,
+  catchUpHints: true,
   onboarded: false,
   reviewStyle: 'balanced',
   explanationDepth: 'brief',

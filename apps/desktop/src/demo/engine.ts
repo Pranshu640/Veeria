@@ -580,6 +580,23 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         }
         return out.map((h) => structuredClone(h));
       }
+      case 'hunk_viewed': {
+        const h = hunks.get((args as ClientCalls['hunk_viewed']).hunkId);
+        if (h) h.viewedAt ??= Date.now();
+        return;
+      }
+      case 'learn_brief': {
+        const { file, symbol } = args as ClientCalls['learn_brief'];
+        await sleep(500);
+        const { demoBrief } = await import('./briefs');
+        return demoBrief(file, symbol);
+      }
+      case 'learn_mark': {
+        const { file, symbol, mark } = args as ClientCalls['learn_mark'];
+        const { demoMark } = await import('./ownership');
+        demoMark(file, symbol, mark);
+        return;
+      }
       case 'hunk_confirm_symbol': {
         const { stepId, symbol } = args as ClientCalls['hunk_confirm_symbol'];
         for (const h of hunks.values()) {

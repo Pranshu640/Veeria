@@ -4,10 +4,14 @@ import { listWalks, forgetWalk } from '../walkthrough/saved';
 import { useStore } from '../state/store';
 import { useLearn } from './data';
 import { LEARN_TAB } from './CodeMap';
+import { CatchUpCard } from './CatchUpCard';
 import { Icon } from '../shell/Icon';
 import { fileIcon } from '../shell/Explorer';
 
-/** Learn: the code map, how well you know each file, and saved walkthroughs. */
+/** One word per level: "skimmed" would claim you looked at code that landed unopened. */
+const LEVEL_WORD = { understood: 'understood', wrote: 'wrote', reviewed: 'read', skimmed: 'not read', unseen: 'not seen' } as const;
+
+/** Learn: what to catch up on, the code map, how well you know each file, and saved walkthroughs. */
 export function LearnPanel() {
   const own = useLearn((s) => s.own);
   const [open, setOpen] = useState<string | null>(null);
@@ -36,6 +40,7 @@ export function LearnPanel() {
     <div className="vx-learn">
       <div className="vx-side-head">Learn</div>
       <div className="vx-learn-body">
+        <CatchUpCard />
         <div className="vx-learn-meter">
           <div className="vx-learn-meter-top"><span>How well you know this project</span><span className="mono">{avg}%</span></div>
           <span className="vx-own-bar big"><span style={{ width: `${avg}%` }} /></span>
@@ -43,8 +48,8 @@ export function LearnPanel() {
         </div>
         <button className="btn sm vx-learn-map" onClick={() => useStore.getState().open(LEARN_TAB)}><Icon name="flow" size={13} /> Open the code map</button>
 
-        <div className="vx-learn-sec">Files you know</div>
-        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Review a change, write a step in Coach mode or answer veeria's questions, and the files show up here.</p>}
+        <div className="vx-learn-sec">Files</div>
+        {!rows.length && <p className="muted vx-learn-empty">Nothing yet. Files show up here once you review a change, edit one yourself or follow a walkthrough.</p>}
         {rows.map((f) => {
           const p = f.file;
           const fi = fileIcon(p);
@@ -53,13 +58,13 @@ export function LearnPanel() {
               <button className="vx-learn-row" onClick={() => setOpen(open === p ? null : p)} onDoubleClick={() => useStore.getState().open(p)} title={p}>
                 <Icon name={fi.icon} size={13} color={fi.color} />
                 <span className="vx-learn-name">{p.split('/').pop()}</span>
-                <span className={`vx-learn-level own-${f.level}`}>{f.level}</span>
+                <span className={`vx-learn-level own-${f.level}`}>{LEVEL_WORD[f.level]}</span>
                 <span className="mono muted">{f.score}%</span>
               </button>
               {open === p && (
                 <div className="vx-learn-detail">
                   <span className="muted mono">{p}</span>
-                  {f.symbols.map((s) => <span key={s.symbol} className="vx-learn-sym"><span className="mono">{s.symbol}</span><span className={`vx-learn-level own-${s.level}`}>{s.level}</span></span>)}
+                  {f.symbols.map((s) => <span key={s.symbol} className="vx-learn-sym"><span className="mono">{s.symbol}</span><span className={`vx-learn-level own-${s.level}`}>{LEVEL_WORD[s.level]}</span></span>)}
                   <span className="muted">{f.reviewed} reviewed · {f.wrote} written · {f.answered} questions</span>
                   <button className="btn ghost xs" onClick={() => useStore.getState().open(p)}>Open file</button>
                 </div>

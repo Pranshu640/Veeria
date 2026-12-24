@@ -129,6 +129,109 @@ pub async fn kill_tree(pid: u32) {
         .await;
 }
 
+/// Ties a server process to this one: when veeria ends for any reason, a crash or a
+/// SIGKILL included, the process is stopped. `kill_on_drop` and the app's exit handler
+/// only cover the ends veeria lives to see.
+///
+/// On unix a tiny `sh` waits on a pipe that only veeria holds open. The kernel closes the
+/// pipe when veeria dies, which wakes the shell to stop the process. On Windows the process
+/// joins a job object that kills its members when its last handle closes.
+#[must_use = "dropping the leash stops watching the process"]
+pub struct Leash {
+    #[cfg(unix)]
+    guard: std::process::Child,
+}
+
+#[cfg(unix)]
+impl Leash {
+    /// Watches `pid`, whose command line must contain `marker` when it is stopped (pids are
+    /// reused, so a number alone is not enough).
+    pub fn tie(child: &tokio::process::Child, marker: &str) -> std::io::Result<Leash> {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        let pid = child
+            .id()
+            .ok_or_else(|| std::io::Error::other("the process already ended"))?;
+        const SCRIPT: &str = r#"trap '' HUP INT TERM
+read -r _
+ours() { ps -p "$1" -o command= 2>/dev/null | grep -qF -- "$2"; }
+ours "$1" "$2" || exit 0
+kill -TERM "$1"
+sleep 2
+ours "$1" "$2" && kill -KILL "$1"
+exit 0"#;
+        let guard = std::process::Command::new("sh")
+            .args(["-c", SCRIPT, "veeria-leash", &pid.to_string(), marker])
+            // Its own group: Ctrl+C in a terminal must not take the guard first.
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(Leash { guard })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Leash {
+    /// The process was stopped the normal way: the guard goes without acting.
+    fn drop(&mut self) {
+        let _ = self.guard.kill();
+        let _ = self.guard.wait();
+    }
+}
+
+#[cfg(windows)]
+impl Leash {
+    pub fn tie(child: &tokio::process::Child, _marker: &str) -> std::io::Result<Leash> {
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| std::io::Error::other("the process already ended"))?;
+        let job = kill_on_close_job()?;
+        // SAFETY: both handles are open: the job lives as long as veeria, the process
+        // handle belongs to `child`.
+        if unsafe { AssignProcessToJobObject(job as _, process as _) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Leash {})
+    }
+}
+
+/// The one job every leashed process joins. Its handle is never closed by veeria, so
+/// Windows closes it (and stops the members) when veeria's process ends.
+#[cfg(windows)]
+fn kill_on_close_job() -> std::io::Result<isize> {
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    static JOB: OnceLock<Result<isize, i32>> = OnceLock::new();
+    JOB.get_or_init(|| {
+        let last = || std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        // SAFETY: plain Win32 calls; `info` outlives the call that reads it.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return Err(last());
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return Err(last());
+            }
+            Ok(job as isize)
+        }
+    })
+    .map_err(std::io::Error::from_raw_os_error)
+}
+
 #[cfg(test)]
 mod tests {
     #[tokio::test]
@@ -195,6 +298,35 @@ mod tests {
         // Not an AppImage: nothing changes.
         let plain = env.iter().filter(|(k, _)| *k != "APPIMAGE");
         assert!(super::appimage_env(plain.map(|(k, v)| (k.to_string(), v.clone()))).is_empty());
+    }
+
+    /// The test stands in for a dead veeria by closing the pipe the way the kernel does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_leashed_process_ends_with_its_owner() {
+        let spawn = || super::command("sleep").arg("41.5").spawn().unwrap();
+        let ended = |c: &mut tokio::process::Child| c.try_wait().unwrap().is_some();
+
+        let mut child = spawn();
+        let mut leash = super::Leash::tie(&child, "sleep 41.5").unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!ended(&mut child), "it runs while its owner does");
+        drop(leash.guard.stdin.take());
+        tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
+            .await
+            .expect("stopped once the owner is gone")
+            .unwrap();
+
+        // A process that is not the one tied (a reused pid) is left alone, and so is one
+        // whose leash was dropped.
+        let mut other = spawn();
+        let mut wrong = super::Leash::tie(&other, "opencode serve").unwrap();
+        drop(wrong.guard.stdin.take());
+        let _ = wrong.guard.wait();
+        drop(super::Leash::tie(&other, "sleep 41.5").unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!ended(&mut other));
+        other.kill().await.unwrap();
     }
 
     #[tokio::test]

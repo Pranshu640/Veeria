@@ -1,5 +1,6 @@
 import { SendAskCard } from '../shell/Unsaved';
 import { CoachCard } from './CoachCard';
+import { TaskCatchUp } from '../learn/CatchUpCard';
 import { AgentDown } from './AgentDown';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClarifyQuestion, ToolActivity, Walkthrough } from '@veeria/contracts';
@@ -85,6 +86,7 @@ export function AgentPanel({ center }: { center?: boolean } = {}) {
       >
         <div className="vx-feed-col">
           {feed.length === 0 ? <EmptyThread /> : feed.map((f) => <FeedRow key={f.id} item={f} />)}
+          <TaskCatchUp />
         </div>
       </div>
       <Tip />
