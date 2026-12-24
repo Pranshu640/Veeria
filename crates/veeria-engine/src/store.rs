@@ -999,6 +999,7 @@ mod tests {
             root_path: "/x/shop".into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         s.upsert_project(&p, 1).unwrap();
         let t = |id: &str| Thread {
@@ -1058,6 +1059,7 @@ mod tests {
             root_path: "/x/shop".into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         s.upsert_project(&p, 1).unwrap();
         assert_eq!(s.project_settings("proj_1").unwrap(), None);

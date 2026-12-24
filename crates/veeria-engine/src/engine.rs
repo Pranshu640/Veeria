@@ -65,9 +65,16 @@ struct Inner {
     /// Steps whose proposal already went back to the agent once for failing
     /// the checks before review.
     retried: Mutex<HashSet<Id>>,
+    /// Held while a worktree is made, synced or removed.
+    worktrees: tokio::sync::Mutex<()>,
 }
 
 const LOG_KEEP: usize = 1000;
+
+/// OpenCode processes that may work at the same time.
+const MAX_AGENTS: usize = 3;
+/// How long another project's OpenCode must have been unused to stop when one more starts.
+const AGENT_MAKES_ROOM: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Persist {
@@ -291,6 +298,7 @@ impl Engine {
             key_gen: Default::default(),
             metrics: Default::default(),
             retried: Default::default(),
+            worktrees: Default::default(),
         }));
         engine.migrate_keys();
         let e = engine.clone();
@@ -1408,15 +1416,14 @@ impl Engine {
             .collect();
         languages.sort();
         languages.dedup();
+        let (name, worktree_of) = self.project_name(&pid, &root);
         let project = Project {
             id: pid.clone(),
-            name: root
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
+            name,
             root_path: root.to_string_lossy().to_string(),
             languages,
             branch: checks::current_branch(&root).await,
+            worktree_of,
         };
         self.0.store.upsert_project(&project, now_ms())?;
         self.0.st.lk().projects.insert(
@@ -1431,7 +1438,10 @@ impl Engine {
                 _watch: self.start_watch(&pid, &root),
             },
         );
-        if agent_error.is_none() && runs_on_opencode(&settings.model) {
+        if agent_error.is_none()
+            && runs_on_opencode(&settings.model)
+            && self.agent_fits(&pid).is_ok()
+        {
             self.start_agent(&pid);
         }
         Ok(ProjectOpened {
@@ -1440,6 +1450,34 @@ impl Engine {
             git_initialised,
             agent_error,
         })
+    }
+
+    /// Refuses one more OpenCode while [`MAX_AGENTS`] of them have work: each takes up to
+    /// a gigabyte.
+    fn agent_fits(&self, pid: &str) -> Result<()> {
+        let st = self.0.st.lk();
+        let holds = |p: &ProjectRt| {
+            p.agent.is_some() || p.agent_starting.as_ref().is_some_and(|rx| !*rx.borrow())
+        };
+        if st.projects.get(pid).is_some_and(holds) {
+            return Ok(());
+        }
+        let busy = st
+            .projects
+            .iter()
+            .filter(|(id, p)| {
+                holds(p)
+                    && st.threads.values().any(|t| {
+                        t.thread.project_id == **id
+                            && t.cli.is_none()
+                            && t.thread.status != ThreadStatus::Idle
+                    })
+            })
+            .count();
+        if busy >= MAX_AGENTS {
+            bail!("{MAX_AGENTS} OpenCode agents are already at work, and each takes up to 1 GB of memory. Wait for one to finish, or pick a model that runs on your own key: those need no OpenCode");
+        }
+        Ok(())
     }
 
     /// Starts OpenCode for the project in the background, unless it runs, is starting or
@@ -1460,6 +1498,8 @@ impl Engine {
         };
         let (e, pid) = (self.clone(), pid.to_string());
         tokio::spawn(async move {
+            // Another project's OpenCode that has nothing to do makes room for this one.
+            e.stop_idle_agents(Duration::MAX, AGENT_MAKES_ROOM).await;
             let res = e.spawn_agent(&pid, &root).await;
             e.agent_started(&pid, res);
             let _ = tx.send(true);
@@ -1507,6 +1547,7 @@ impl Engine {
     /// tried again here: it can take half a minute, and the person has a Retry button.
     async fn ensure_agent(&self, pid: &str) -> Result<Client> {
         loop {
+            self.agent_fits(pid)?;
             self.start_agent(pid);
             let starting = {
                 let mut st = self.0.st.lk();
@@ -4653,6 +4694,7 @@ impl Engine {
             .store
             .recent_projects(30)?
             .into_iter()
+            .filter(|p| !self.is_worktree(&p.id))
             .map(|p| ProjectSummary {
                 exists: Path::new(&p.root_path).is_dir(),
                 id: p.id,
@@ -7134,6 +7176,8 @@ fn clip(s: &str, max: usize) -> String {
 #[path = "ahead.rs"]
 mod ahead;
 pub(crate) use ahead::MAX_AHEAD;
+#[path = "worktrees.rs"]
+mod worktrees;
 
 #[cfg(test)]
 #[path = "engine_flow_tests.rs"]
@@ -7543,6 +7587,7 @@ mod tests {
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let trust = |e: &Engine| e.settings_get(Some("proj_t")).unwrap().check_trust;
@@ -7615,6 +7660,7 @@ mod tests {
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let t = Thread {
@@ -7881,6 +7927,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let mut rx = e.subscribe();

@@ -41,7 +41,8 @@ export function TitleBar() {
       {project && (
         <>
           <span className="vx-sep">/</span>
-          <span className="soft">{project.name}</span>
+          {project.worktreeOf && <><span className="soft">{project.worktreeOf}</span><span className="vx-sep">/</span></>}
+          <span className="soft vx-ellipsis" style={{ maxWidth: 260 }}>{project.name}</span>
         </>
       )}
       {project && title !== 'New thread' && (
