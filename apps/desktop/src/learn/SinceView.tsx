@@ -17,7 +17,7 @@ export function SinceView({ id }: { id: string }) {
     <TextDiff
       path={file}
       title={symbol}
-      note={`what changed since you knew it${at ? ` on ${at.day}${at.commit ? ` · ${at.commit}` : ''}` : ''}`}
+      note={at ? [`changed since ${at.day}`, at.commit].filter(Boolean).join(' · ') : 'changed since you knew it'}
       line={at?.line}
       load={async () => {
         const c = (await call('learn_since', { projectId: projectId(), file, symbol })) as KnownCode | null;

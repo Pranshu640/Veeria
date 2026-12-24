@@ -63,7 +63,7 @@ function Current({ item, at, total }: { item: CatchUpItem; at: number; total: nu
         <button className="btn ghost icon xs" aria-label="Stop catching up" title="Stop" onClick={stopCatchUp}><Icon name="x" size={12} /></button>
       </div>
       <p className="muted vx-catch-facts">{facts}{scope ? ` · ${scope}` : ''}
-        {(item.reason === 'changed' || item.reason === 'outside') && <> · <button className="vx-link" onClick={() => openSince(item.id)}>See what changed</button></>}
+        {(item.reason === 'changed' || item.reason === 'outside') && <> <span style={{ whiteSpace: 'nowrap' }}>· <button className="vx-link" onClick={() => openSince(item.id)}>See what changed</button></span></>}
       </p>
 
       {asking && check ? (
