@@ -161,15 +161,17 @@ export function wireWorkspace() {
   window.addEventListener('veeria:project-opened', () => {
     const p = useStore.getState().project;
     if (!p) return;
-    rememberProject(p.rootPath, p.name);
+    // A parallel copy is listed with its project, not as one.
+    if (!p.worktreeOf) rememberProject(p.rootPath, p.name);
     restoreWorkspace();
   });
   if (prev.project && prev.tree.length) restoreWorkspace();
 }
 
 /** Opens a project folder, asking for one when no path is given. Saves the current workspace first.
- *  With unsaved files it asks first (leaveAsk): save, discard or cancel (VEE-074). */
-export async function openFolder(path?: string | null, force = false) {
+ *  With unsaved files it asks first (leaveAsk): save, discard or cancel (VEE-074).
+ *  `resume` goes back to its last thread instead of a new one. */
+export async function openFolder(path?: string | null, force = false, resume = false) {
   let root = path;
   if (!root) {
     if (!useStore.getState().core) return;
@@ -180,12 +182,12 @@ export async function openFolder(path?: string | null, force = false) {
   if (!root) return;
   const dirty = dirtyPaths(useStore.getState());
   if (!force && dirty.length) {
-    useStore.setState({ leaveAsk: { target: root, files: dirty } });
+    useStore.setState({ leaveAsk: { target: root, files: dirty, resume } });
     return;
   }
   saveWorkspace();
   try {
-    await useStore.getState().openProject(root);
+    await useStore.getState().openProject(root, resume);
   } catch {
     // shown from the store
   }
@@ -216,7 +218,7 @@ export async function answerLeave(choice: 'save' | 'discard' | 'cancel') {
     }
   }
   useStore.setState({ leaveAsk: null });
-  await openFolder(ask.target, true);
+  await openFolder(ask.target, true, ask.resume);
 }
 
 // Test hook for UI tests (VEE-074): switch projects the way the palette and Welcome do.

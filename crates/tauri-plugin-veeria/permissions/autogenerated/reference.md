@@ -85,6 +85,11 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-models-remove-key`
 - `allow-agents-status`
 - `allow-attach-paste`
+- `allow-worktree-create`
+- `allow-worktrees-list`
+- `allow-worktree-apply`
+- `allow-worktree-update`
+- `allow-worktree-remove`
 
 ## Permission Table
 
@@ -2197,6 +2202,136 @@ Enables the walkthrough_quiz command without any pre-configured scope.
 <td>
 
 Denies the walkthrough_quiz command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-worktree-apply`
+
+</td>
+<td>
+
+Enables the worktree_apply command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-worktree-apply`
+
+</td>
+<td>
+
+Denies the worktree_apply command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-worktree-create`
+
+</td>
+<td>
+
+Enables the worktree_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-worktree-create`
+
+</td>
+<td>
+
+Denies the worktree_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-worktree-remove`
+
+</td>
+<td>
+
+Enables the worktree_remove command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-worktree-remove`
+
+</td>
+<td>
+
+Denies the worktree_remove command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-worktree-update`
+
+</td>
+<td>
+
+Enables the worktree_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-worktree-update`
+
+</td>
+<td>
+
+Denies the worktree_update command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-worktrees-list`
+
+</td>
+<td>
+
+Enables the worktrees_list command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-worktrees-list`
+
+</td>
+<td>
+
+Denies the worktrees_list command without any pre-configured scope.
 
 </td>
 </tr>

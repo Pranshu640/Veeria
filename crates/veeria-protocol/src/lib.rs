@@ -105,6 +105,10 @@ wire! {
         pub root_path: String,
         pub languages: Vec<String>,
         pub branch: String,
+        /// For a worktree: the name of the project it was made from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub worktree_of: Option<String>,
     }
 
     pub struct Thread {
@@ -976,6 +980,37 @@ wire! {
         pub exists: bool,
     }
 
+    /// A second working copy of a project (a git worktree on its own branch), so a task can
+    /// run beside the one on screen without touching its files. It opens like any project.
+    pub struct Worktree {
+        /// Its own project id: threads, settings and events of the copy use it.
+        pub id: Id,
+        pub name: String,
+        pub branch: String,
+        pub root_path: String,
+        pub created_at: u64,
+        /// Files that differ from what the main project already has from it.
+        pub changed: u32,
+        /// The most pressing status among its threads.
+        pub status: ThreadStatus,
+    }
+
+    /// A project with its worktrees. Asked for a worktree, it answers for the project it
+    /// came from.
+    pub struct WorktreeList {
+        pub main: ProjectSummary,
+        pub worktrees: Vec<Worktree>,
+    }
+
+    /// What moving changes between a project and its worktree did.
+    pub struct WorktreeSync {
+        /// Files written.
+        pub files: Vec<String>,
+        /// Files both sides changed in the same place. Taking them into the main project
+        /// writes nothing; taking them into a worktree leaves conflict markers there.
+        pub conflicts: Vec<String>,
+    }
+
     /// Everything needed to rebuild a thread's panel: replay `items` in order.
     pub struct ThreadFeed {
         pub thread: ThreadSummary,
@@ -1316,6 +1351,12 @@ pub mod calls {
         pub struct ThreadLoad { pub thread_id: Id }
         pub struct ProjectsRecent {}
         pub struct ProjectsForget { pub project_id: Id }
+        pub struct WorktreeCreate { pub project_id: Id, pub name: String }
+        pub struct WorktreesList { pub project_id: Id }
+        pub struct WorktreeApply { pub worktree_id: Id }
+        pub struct WorktreeUpdate { pub worktree_id: Id }
+        /// Refused while the worktree has changes the project doesn't, unless `discard`.
+        pub struct WorktreeRemove { pub worktree_id: Id, pub discard: bool }
         pub struct UsageSummary { pub days: Option<u32> }
         pub struct SettingsGet { pub project_id: Option<Id> }
         /// Moves to the OS Trash unless `permanent` is true.

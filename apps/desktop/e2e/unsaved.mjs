@@ -152,6 +152,14 @@ await step('a message in the new project carries nothing from the old one', asyn
   return r === 'sent' && sent && sent.threadId === thread && !sent.text.includes('boom') && !sent.files;
 });
 
+await step('a message that fails says why, without naming the call', async () => {
+  await ev(() => { window.__demo.fail = { thread_send: 'No GMI Cloud key saved. Add one in the model picker.' }; });
+  await ev(() => window.__store.getState().send('Hi again'));
+  const said = await ev(() => window.__store.getState().feed.filter((f) => f.kind === 'agent').map((f) => f.text));
+  await ev(() => { window.__demo.fail = {}; });
+  return said.includes('That did not work: No GMI Cloud key saved. Add one in the model picker.');
+});
+
 // #5: every file call names its project.
 await step('every file call names the open project', async () => {
   await ev(() => window.__store.getState().open('src/routes/tasks.ts'));

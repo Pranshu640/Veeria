@@ -1,4 +1,4 @@
-import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Walkthrough, CommandRun } from '@veeria/contracts';
+import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Worktree, Walkthrough, CommandRun } from '@veeria/contracts';
 import { compose } from '../core/compose';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
@@ -238,8 +238,9 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
     return { questionId: id, correct: ok, feedback: ok ? 'Right. listTasks has no LIMIT; the handler slices the full result.' : 'Not this one. listTasks has no LIMIT, so the slice happens in the handler after all rows came back.' };
   }
 
+  const copies: Worktree[] = [];
   // Test hook for UI tests (VEE-074): every call is recorded, and a call named in `fail` throws.
-  const hook = { calls: [] as { name: string; args: unknown }[], fail: {} as Record<string, string>, files, emit };
+  const hook = { calls: [] as { name: string; args: unknown }[], fail: {} as Record<string, string>, files, emit, copies, clash: '' };
   (globalThis as unknown as { __demo: typeof hook }).__demo = hook;
 
   async function call<K extends keyof ClientCalls>(name: K, args: ClientCalls[K]): Promise<unknown> {
@@ -254,7 +255,32 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
       case 'project_open': {
         const { rootPath } = args as ClientCalls['project_open'];
         const name = rootPath.split('/').filter(Boolean).pop() ?? 'project';
-        return { project: { id: `proj_${name}`, name, rootPath, languages: ['typescript'], branch: 'main' }, settings: structuredClone(DEMO_SETTINGS), gitInitialised: false };
+        return { project: { id: `proj_${name}`, name: copies.find((c) => c.rootPath === rootPath)?.name ?? name, rootPath, languages: ['typescript'], branch: 'main', worktreeOf: copies.some((c) => c.rootPath === rootPath) ? 'taskly' : undefined }, settings: structuredClone(DEMO_SETTINGS), gitInitialised: false };
+      }
+      // Parallel copies, kept in memory. `clash` names a file both sides changed.
+      case 'worktree_create': {
+        const task = (args as ClientCalls['worktree_create']).name;
+        const slug = task.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+        const w: Worktree = { id: `proj_${slug}`, name: task, branch: `veeria/${slug}`, rootPath: `/demo/worktrees/${slug}`, createdAt: Date.now(), changed: 0, status: 'idle' };
+        copies.push(w);
+        return w;
+      }
+      case 'worktrees_list':
+        return { main: { id: 'proj_taskly', name: 'taskly', rootPath: '/demo/taskly', openedAt: 0, exists: true }, worktrees: structuredClone(copies) };
+      case 'worktree_apply':
+      case 'worktree_update': {
+        const w = copies.find((c) => c.id === (args as ClientCalls['worktree_apply']).worktreeId);
+        if (!w) throw new Error('that copy is gone');
+        const bring = name === 'worktree_apply';
+        if (hook.clash) return { files: bring ? [] : [hook.clash], conflicts: [hook.clash] };
+        const moved = Array.from({ length: bring ? w.changed : 0 }, (_, i) => `src/file${i + 1}.ts`);
+        if (bring) w.changed = 0;
+        return { files: moved, conflicts: [] };
+      }
+      case 'worktree_remove': {
+        const { worktreeId } = args as ClientCalls['worktree_remove'];
+        copies.splice(copies.findIndex((c) => c.id === worktreeId), 1);
+        return;
       }
       case 'questions_answer': {
         const { answers, setId } = args as ClientCalls['questions_answer'];

@@ -3,6 +3,7 @@ import type { ThreadSummary } from '@veeria/contracts';
 import { useStore } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
+import { Parallel } from '../agent/Parallel';
 import { Timeline } from './Timeline';
 import { ThreadRow, useThreadsVersion } from './threadActions';
 
@@ -75,6 +76,7 @@ export function HistoryPanel() {
           <Icon name="search" size={12} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search threads" spellCheck={false} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
         </div>
+        <Parallel />
         <Timeline />
         {err && <p className="vx-history-note err">Couldn't load threads. {err}</p>}
         {!project && <p className="vx-history-note muted">Open a project to see its threads.</p>}

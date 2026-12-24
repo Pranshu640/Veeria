@@ -6,6 +6,7 @@ import { useStore, stepHunks, FLOW_TAB } from '../state/store';
 import { usePrefs } from '../state/prefs';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
+import { Parallel } from './Parallel';
 import { ago } from '../history/HistoryPanel';
 import { FlowView } from '../flow/FlowView';
 import { CodeEditor } from '../editor/CodeEditor';
@@ -87,6 +88,7 @@ function ThreadRail() {
       <button className="vx-rail-new" onClick={() => void useStore.getState().newThread()}>
         <Icon name="plus" size={14} /> New task
       </button>
+      <Parallel />
       <div className="vx-rail-list">
         {err && <p className="vx-rail-note err" role="alert">Couldn't open that thread. {err.replace(/^Error: /, '')} Click it to try again.</p>}
         {rows.length === 0 && <p className="vx-rail-note">Your tasks show up here.</p>}

@@ -84,4 +84,9 @@ permissions = [
   "allow-models-remove-key",
   "allow-agents-status",
   "allow-attach-paste",
+  "allow-worktree-create",
+  "allow-worktrees-list",
+  "allow-worktree-apply",
+  "allow-worktree-update",
+  "allow-worktree-remove",
 ]
