@@ -763,7 +763,11 @@ export type PlanUpdate = { planId: string, steps: Array<Step>, comment: string |
 
 export type Privacy = "private" | "retained" | "may-train";
 
-export type Project = { id: string, name: string, rootPath: string, languages: Array<string>, branch: string, };
+export type Project = { id: string, name: string, rootPath: string, languages: Array<string>, branch: string, 
+/**
+ * For a worktree: the name of the project it was made from.
+ */
+worktreeOf?: string, };
 
 export type ProjectOpen = { rootPath: string, };
 

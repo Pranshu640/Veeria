@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-worktree-update"
+description = "Enables the worktree_update command without any pre-configured scope."
+commands.allow = ["worktree_update"]
+
+[[permission]]
+identifier = "deny-worktree-update"
+description = "Denies the worktree_update command without any pre-configured scope."
+commands.deny = ["worktree_update"]

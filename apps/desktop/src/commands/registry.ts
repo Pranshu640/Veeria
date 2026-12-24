@@ -1,3 +1,4 @@
+import { useParallel } from '../state/parallel';
 import { useSyncExternalStore } from 'react';
 import { useStore, FLOW_TAB, SETTINGS_TAB, stepHunks, isViewTab } from '../state/store';
 import { toggleTheme, usePrefs } from '../state/prefs';
@@ -149,6 +150,7 @@ export const COMMANDS: Command[] = [
 
   // veeria
   { id: 'lumi.newThread', title: 'New thread', category: 'Agent', keys: ['mod+alt+n'], icon: 'plus', menu: 'agent', when: hasProject, run: () => { void st().newThread(); useStore.setState({ agentOpen: true }); } },
+  { id: 'lumi.parallel', title: 'New parallel task', category: 'Agent', icon: 'branch', hint: 'in its own copy of the project', menu: 'agent', when: hasProject, run: () => { if (usePrefs.getState().layout !== 'agent') st().setPanel('history'); useParallel.setState({ asking: true }); } },
   { id: 'lumi.stop', title: 'Stop veeria', category: 'Agent', keys: ['mod+alt+.'], icon: 'close', hint: 'ends the running turn', menu: 'agent', when: () => hasProject() && (st().thread.status === 'working' || st().thread.status === 'awaiting-you'), run: () => st().stop() },
   { id: 'lumi.focus', title: 'Message veeria', category: 'Agent', keys: ['mod+alt+i'], icon: 'send', hint: 'focus the message box', menu: 'agent', when: hasProject, run: focusComposer },
   { id: 'lumi.nextThread', title: 'Next thread', category: 'Agent', keys: ['mod+alt+]'], icon: 'history', when: hasProject, run: () => void cycleThread(1).catch(() => undefined) },

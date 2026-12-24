@@ -216,6 +216,22 @@ impl Engine {
         self.copies().contains_key(project_id)
     }
 
+    /// What a project is called: a worktree by its task, along with the project it is of.
+    pub(super) fn project_name(&self, id: &str, root: &Path) -> (String, Option<String>) {
+        let folder = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        match self.copies().remove(id) {
+            Some(r) => {
+                let of = self.root_of(&r.parent).map(|p| folder(&p));
+                (r.name, Some(of.unwrap_or_default()))
+            }
+            None => (folder(root), None),
+        }
+    }
+
     fn copy(&self, id: &str) -> Result<Record> {
         self.copies()
             .remove(id)
@@ -328,6 +344,7 @@ impl Engine {
                 root_path: copy.root.clone(),
                 languages: vec![],
                 branch: copy.branch(),
+                worktree_of: None,
             };
             self.0.store.upsert_project(&project, copy.created_at)?;
             if let Some(s) = self.0.store.project_settings(&parent)? {
@@ -398,11 +415,8 @@ impl Engine {
         worktrees.sort_by_key(|w| w.created_at);
         Ok(WorktreeList {
             main: ProjectSummary {
+                name: self.project_name(&parent, &root).0,
                 id: parent,
-                name: root
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default(),
                 exists: root.is_dir(),
                 root_path: root.to_string_lossy().to_string(),
                 opened_at: 0,
@@ -570,6 +584,8 @@ mod tests {
         assert_eq!(read(&copy, "a.txt"), TEN);
         let opened = e.open_project(&w.root_path).await.unwrap();
         assert_eq!(opened.project.id, w.id);
+        assert_eq!(opened.project.name, "Fix the cart");
+        assert_eq!(opened.project.worktree_of.as_deref(), Some("shop"));
         assert_eq!(opened.settings.check_command.as_deref(), Some("true"));
 
         std::fs::write(copy.join("a.txt"), TEN.replace("1\n2", "one\n2")).unwrap();

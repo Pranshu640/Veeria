@@ -1416,15 +1416,14 @@ impl Engine {
             .collect();
         languages.sort();
         languages.dedup();
+        let (name, worktree_of) = self.project_name(&pid, &root);
         let project = Project {
             id: pid.clone(),
-            name: root
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
+            name,
             root_path: root.to_string_lossy().to_string(),
             languages,
             branch: checks::current_branch(&root).await,
+            worktree_of,
         };
         self.0.store.upsert_project(&project, now_ms())?;
         self.0.st.lk().projects.insert(
@@ -7588,6 +7587,7 @@ mod tests {
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let trust = |e: &Engine| e.settings_get(Some("proj_t")).unwrap().check_trust;
@@ -7660,6 +7660,7 @@ mod tests {
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let t = Thread {
@@ -7926,6 +7927,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             root_path: root.to_string_lossy().into(),
             languages: vec![],
             branch: "main".into(),
+            worktree_of: None,
         };
         e.0.store.upsert_project(&p, 1).unwrap();
         let mut rx = e.subscribe();

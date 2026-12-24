@@ -104,6 +104,10 @@ wire! {
         pub root_path: String,
         pub languages: Vec<String>,
         pub branch: String,
+        /// For a worktree: the name of the project it was made from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub worktree_of: Option<String>,
     }
 
     pub struct Thread {
