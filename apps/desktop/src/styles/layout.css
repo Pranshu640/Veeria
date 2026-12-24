@@ -435,6 +435,7 @@
 .vx-list-ed { width: 100%; display: flex; flex-direction: column; gap: 4px; }
 .vx-list-item { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--panel); font-size: 12px; }
 .vx-list-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-list-item.trust { height: auto; min-height: 34px; padding: 3px 4px 3px 8px; }
 .vx-list-add { display: flex; gap: 4px; }
 
 /* ---------- Search ---------- */

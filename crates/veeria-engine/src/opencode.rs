@@ -23,6 +23,7 @@ const TOOL_PROPOSE: &str = include_str!("../assets/tools/veeria_propose.ts");
 const TOOL_CLARIFY: &str = include_str!("../assets/tools/veeria_clarify.ts");
 const TOOL_QUESTIONS: &str = include_str!("../assets/tools/veeria_questions.ts");
 const TOOL_RUN: &str = include_str!("../assets/tools/veeria_run.ts");
+const TOOL_MAP: &str = include_str!("../assets/tools/veeria_map.ts");
 const AGENT_PROMPT: &str = include_str!("../assets/agent.md");
 
 /// Finds the OpenCode binary: explicit path, $VEERIA_OPENCODE_BIN, a sidecar next to
@@ -238,11 +239,12 @@ pub fn write_config_dir(dir: &Path, guidelines: &str) -> Result<()> {
     std::fs::write(dir.join("tools/veeria_clarify.ts"), TOOL_CLARIFY)?;
     std::fs::write(dir.join("tools/veeria_questions.ts"), TOOL_QUESTIONS)?;
     std::fs::write(dir.join("tools/veeria_run.ts"), TOOL_RUN)?;
+    std::fs::write(dir.join("tools/veeria_map.ts"), TOOL_MAP)?;
     let agent = agent_prompt(guidelines);
     std::fs::write(dir.join("agents/veeria.md"), agent)?;
     std::fs::write(
         dir.join("agents/veeria-explain.md"),
-        "---\ndescription: veeria explainer (answers questions, grades answers, reviews coach-mode code). Read-only.\nmode: primary\ntools:\n  veeria_plan: false\n  veeria_propose: false\n  veeria_clarify: false\n  veeria_questions: false\n  veeria_run: false\n  bash: false\n  todowrite: false\n---\nYou are veeria, the reviewer inside the veeria desktop IDE. You answer short questions about code changes for a professional developer. Be specific and brief: two to four sentences unless asked for more. No exclamation marks, no emoji, no hype. When asked for JSON, reply with JSON only.\n",
+        "---\ndescription: veeria explainer (answers questions, grades answers, reviews coach-mode code). Read-only.\nmode: primary\ntools:\n  veeria_plan: false\n  veeria_propose: false\n  veeria_clarify: false\n  veeria_questions: false\n  veeria_run: false\n  veeria_map: false\n  bash: false\n  todowrite: false\n---\nYou are veeria, the reviewer inside the veeria desktop IDE. You answer short questions about code changes for a professional developer. Be specific and brief: two to four sentences unless asked for more. No exclamation marks, no emoji, no hype. When asked for JSON, reply with JSON only.\n",
     )?;
     Ok(())
 }
@@ -993,14 +995,11 @@ mod tests {
         assert!(check_version(&d.path().join("missing")).await.is_err());
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let fake = d.path().join("opencode");
-            std::fs::write(&fake, "#!/bin/sh\necho 1.19.6\n").unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::proc::write_program(&fake, "#!/bin/sh\necho 1.19.6\n");
             assert_eq!(check_version(&fake).await.unwrap(), "1.19.6");
             let bad = d.path().join("bad");
-            std::fs::write(&bad, "#!/bin/sh\nexit 3\n").unwrap();
-            std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::proc::write_program(&bad, "#!/bin/sh\nexit 3\n");
             assert!(check_version(&bad).await.is_err());
         }
     }
@@ -1010,14 +1009,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sweep_stops_sidecars_left_by_a_dead_veeria() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let bin = d.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         // Stands in for `opencode serve`: same command line, sleeps.
         let fake = bin.join("opencode");
-        std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&fake, "#!/bin/sh\nsleep 30\n");
         let mut sidecar = std::process::Command::new(&fake)
             .arg("serve")
             .spawn()
