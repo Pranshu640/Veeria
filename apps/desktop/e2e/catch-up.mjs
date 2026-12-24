@@ -97,6 +97,19 @@ check('source control lists code you knew that changed', await visible(knew));
 await shot('7-pull');
 await knew.click();
 check('and opens it in Learn', await visible(card.getByText('code you knew', { exact: false })));
+
+// And so does the pull request form, which keeps what was written.
+await store(() => window.__store.getState().setPanel('changes'));
+await page.locator('.vx-pr-open').click();
+const form = page.locator('.vx-pr-form');
+await form.getByLabel('Title').fill('Rename it');
+const ask = form.getByRole('button', { name: "1 function in here you haven't read" });
+check('the pull request form says what is unread', await visible(ask));
+await shot('8-pr');
+await ask.click();
+check('and opens it, without sending the form', await visible(card.getByText('this pull request', { exact: false })) && await page.locator('.vx-pr-link').count() === 0);
+await store(() => window.__store.getState().setPanel('changes'));
+check('the form is still there', await form.getByLabel('Title').inputValue() === 'Rename it');
 check('no page errors', errs.length === 0);
 if (errs.length) console.log(errs);
 await browser.close();

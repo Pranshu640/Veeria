@@ -142,19 +142,19 @@ export function PullCatchUp({ besides }: { besides: string[] }) {
   const mine = useCatchUpList().filter((i) => (i.reason === 'outside' || i.reason === 'changed') && !besides.includes(i.file));
   if (!on || !mine.length) return null;
   return (
-    <button className="btn ghost sm vx-scm-suggest" title="What changed in each one, and a short brief" onClick={() => startCatchUp(mine, 'code you knew')}>
+    <button type="button" className="btn ghost sm vx-scm-suggest" title="What changed in each one, and a short brief" onClick={() => startCatchUp(mine, 'code you knew')}>
       <Icon name="learn" size={12} /> {functions(mine.length)} you knew {mine.length === 1 ? 'has' : 'have'} changed
     </button>
   );
 }
 
-/** One line above the commit button: what a reviewer could ask you about that you haven't read. */
-export function CommitCatchUp({ files }: { files: string[] }) {
+/** One line above a commit or pull request button: what a reviewer could ask you about that you haven't read. */
+export function FilesCatchUp({ files, scope, note }: { files: string[]; scope: string; note: string }) {
   const on = usePrefs((p) => p.catchUpHints);
   const mine = forFiles(useCatchUpList(), files);
   if (!on || !mine.length) return null;
   return (
-    <button className="btn ghost sm vx-scm-suggest" title="A short brief on each one. You can commit without it." onClick={() => startCatchUp(mine, 'this commit')}>
+    <button type="button" className="btn ghost sm vx-scm-suggest" title={`A short brief on each one. ${note}`} onClick={() => startCatchUp(mine, scope)}>
       <Icon name="learn" size={12} /> {functions(mine.length)} in here you haven't read
     </button>
   );
