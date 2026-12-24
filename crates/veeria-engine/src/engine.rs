@@ -84,6 +84,7 @@ struct Persist {
 
 struct Sidecar {
     client: Client,
+    _leash: Option<crate::proc::Leash>,
     _child: Arc<tokio::sync::Mutex<Child>>,
     /// Dropped after the child: removes OpenCode's run dirs.
     _iso: Arc<opencode::Isolation>,
@@ -92,12 +93,18 @@ struct Sidecar {
 struct ProjectRt {
     project: Project,
     gate: Arc<Mutex<Gate>>,
-    /// The OpenCode sidecar; None while it could not start (the editor, search and
-    /// source control still work, and `agent_start` retries it).
+    /// The OpenCode sidecar. It takes several hundred MB, so it only runs while a model
+    /// needs it: started by the first call that does (`ensure_agent`), stopped when idle
+    /// (`stop_idle_agents`).
     agent: Option<Sidecar>,
-    /// Set while OpenCode starts in the background after the project opened; turns
-    /// true once the start finished (or failed). Calls that need the agent wait on it.
+    /// Set while OpenCode starts; turns true once the start finished (or failed). Calls
+    /// that need the agent wait on it.
     agent_starting: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Why the last start failed. The editor, search and source control still work, and
+    /// `agent_start` retries it.
+    agent_error: Option<String>,
+    /// When something last needed OpenCode.
+    agent_used: std::time::Instant,
     /// Live file watching (fs.changed); None if the OS refused a watcher.
     _watch: Option<crate::watch::ProjectWatch>,
 }
@@ -138,6 +145,13 @@ struct CmdRt {
 /// TypeScript project can take a while to load).
 const TYPES_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long OpenCode stays running unused in the project last opened, and in the others.
+const AGENT_IDLE: Duration = Duration::from_secs(15 * 60);
+const AGENT_IDLE_BACKGROUND: Duration = Duration::from_secs(2 * 60);
+
+/// The store's copy of OpenCode's model list, so the picker does not need OpenCode running.
+const OPENCODE_MODELS: &str = "opencode_models";
+
 struct QSet {
     set: QuestionSet,
     project_id: Id,
@@ -148,6 +162,8 @@ struct QSet {
 #[derive(Default)]
 struct State {
     projects: HashMap<Id, ProjectRt>,
+    /// The project opened last: the one on screen.
+    foreground: Option<Id>,
     threads: HashMap<Id, ThreadRt>,
     session_thread: HashMap<String, Id>,
     waits: HashMap<Wait, String>,
@@ -286,6 +302,17 @@ impl Engine {
         tokio::spawn(async move {
             while let Some(id) = cancels.recv().await {
                 e.0.st.lk().waits.retain(|_, v| *v != id);
+            }
+        });
+        // Weak: the timer must not keep a dropped engine (and its sidecars) alive.
+        let weak = Arc::downgrade(&engine.0);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                let Some(inner) = weak.upgrade() else { return };
+                Engine(inner)
+                    .stop_idle_agents(AGENT_IDLE, AGENT_IDLE_BACKGROUND)
+                    .await;
             }
         });
         Ok(engine)
@@ -1244,11 +1271,16 @@ impl Engine {
         Ok(())
     }
 
+    /// Restarts every running OpenCode without a turn in progress. The ones not running
+    /// read the keys when they start.
     async fn restart_idle_sidecars(&self) {
+        self.opencode_keys_changed();
         let pids: Vec<Id> = {
             let st = self.0.st.lk();
             st.projects
-                .keys()
+                .iter()
+                .filter(|(_, p)| p.agent.is_some())
+                .map(|(pid, _)| pid)
                 .filter(|pid| {
                     !st.threads.values().any(|t| {
                         &t.thread.project_id == *pid && t.thread.status == ThreadStatus::Working
@@ -1296,6 +1328,7 @@ impl Engine {
             bail!("{} is not a folder", root.display());
         }
         let pid = project_id_for(&root);
+        self.0.st.lk().foreground = Some(pid.clone());
         if let Some(p) = self.0.st.lk().projects.get(&pid) {
             let settings = p.gate.lk().settings.clone();
             // Opening it again moves it to the top of the recent list (and back onto it).
@@ -1304,9 +1337,7 @@ impl Engine {
                 project: p.project.clone(),
                 settings,
                 git_initialised: false,
-                agent_error: (p.agent.is_none()
-                    && p.agent_starting.as_ref().is_none_or(|rx| *rx.borrow()))
-                .then(|| "The agent (OpenCode) is not running.".to_string()),
+                agent_error: p.agent_error.clone(),
             });
         }
         let git_initialised = checks::ensure_repo(&root).await?;
@@ -1315,18 +1346,15 @@ impl Engine {
         // checks (binary, version) run side by side. The editor, search and source
         // control never wait on the agent: if OpenCode is missing or won't start, the
         // project still opens and the agent can be retried (VEE-082). The sidecar
-        // itself starts in the background below; its failure arrives as
-        // agent.unavailable.
+        // itself starts in the background below, when the project's model runs on it;
+        // its failure arrives as agent.unavailable.
         let (gate_root, gate_settings) = (root.clone(), settings.clone());
         let (gate, prepared) = tokio::join!(
             tokio::task::spawn_blocking(move || Gate::new(&gate_root, gate_settings)),
             self.prepare_agent(&pid, &root),
         );
         let mut gate = gate?;
-        let (prepared, agent_error) = match prepared {
-            Ok(p) => (Some(p), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
-        };
+        let agent_error = prepared.err().map(|e| format!("{e:#}"));
         // Plans and proposals from earlier runs.
         {
             let plans = self.0.store.plans(&pid).unwrap_or_default();
@@ -1370,25 +1398,20 @@ impl Engine {
             branch: checks::current_branch(&root).await,
         };
         self.0.store.upsert_project(&project, now_ms())?;
-        let starting = prepared.map(|p| (p, tokio::sync::watch::channel(false)));
         self.0.st.lk().projects.insert(
             pid.clone(),
             ProjectRt {
                 project: project.clone(),
                 gate: Arc::new(Mutex::new(gate)),
                 agent: None,
-                agent_starting: starting.as_ref().map(|(_, (_, rx))| rx.clone()),
+                agent_starting: None,
+                agent_error: agent_error.clone(),
+                agent_used: std::time::Instant::now(),
                 _watch: self.start_watch(&pid, &root),
             },
         );
-        if let Some(((bin, config_dir), (tx, _))) = starting {
-            let e = self.clone();
-            let (pid, root) = (pid.clone(), root.clone());
-            tokio::spawn(async move {
-                let res = e.launch_agent(&pid, &bin, &root, &config_dir).await;
-                e.agent_started(&pid, res);
-                let _ = tx.send(true);
-            });
+        if agent_error.is_none() && runs_on_opencode(&settings.model) {
+            self.start_agent(&pid);
         }
         Ok(ProjectOpened {
             project,
@@ -1398,42 +1421,149 @@ impl Engine {
         })
     }
 
+    /// Starts OpenCode for the project in the background, unless it runs, is starting or
+    /// failed. The start goes on even when the call that asked for it is dropped.
+    fn start_agent(&self, pid: &str) {
+        let (tx, root) = {
+            let mut st = self.0.st.lk();
+            let Some(p) = st.projects.get_mut(pid) else {
+                return;
+            };
+            let starting = p.agent_starting.as_ref().is_some_and(|rx| !*rx.borrow());
+            if p.agent.is_some() || starting || p.agent_error.is_some() {
+                return;
+            }
+            let (tx, rx) = tokio::sync::watch::channel(false);
+            p.agent_starting = Some(rx);
+            (tx, PathBuf::from(&p.project.root_path))
+        };
+        let (e, pid) = (self.clone(), pid.to_string());
+        tokio::spawn(async move {
+            let res = e.spawn_agent(&pid, &root).await;
+            e.agent_started(&pid, res);
+            let _ = tx.send(true);
+        });
+    }
+
     /// Keeps the sidecar a background start produced, unless the project closed or a
     /// retry already put one in place. A failure goes to the UI as agent.unavailable.
     fn agent_started(&self, pid: &str, res: Result<Sidecar>) {
         match res {
             Ok(agent) => {
+                let client = agent.client.clone();
                 let unused = {
                     let mut st = self.0.st.lk();
                     match st.projects.get_mut(pid) {
                         Some(p) if p.agent.is_none() => {
                             p.agent = Some(agent);
+                            p.agent_used = std::time::Instant::now();
                             None
                         }
                         _ => Some(agent),
                     }
                 };
                 // Dropped outside the lock: it stops the child and removes its run dirs.
+                if unused.is_none() {
+                    let e = self.clone();
+                    tokio::spawn(async move { e.opencode_models(&client).await });
+                }
                 drop(unused);
             }
-            Err(err) => self.emit(ServerEvent::AgentUnavailable {
-                project_id: pid.into(),
-                message: format!("{err:#}"),
-            }),
+            Err(err) => {
+                let message = format!("{err:#}");
+                if let Some(p) = self.0.st.lk().projects.get_mut(pid) {
+                    p.agent_error = Some(message.clone());
+                }
+                self.emit(ServerEvent::AgentUnavailable {
+                    project_id: pid.into(),
+                    message,
+                });
+            }
         }
     }
 
-    /// Waits until a background OpenCode start for the project has finished.
-    async fn agent_ready(&self, pid: &str) {
-        let rx = self
-            .0
-            .st
-            .lk()
-            .projects
-            .get(pid)
-            .and_then(|p| p.agent_starting.clone());
-        if let Some(mut rx) = rx {
-            let _ = rx.wait_for(|done| *done).await;
+    /// The project's OpenCode, started when it isn't running. A start that failed is not
+    /// tried again here: it can take half a minute, and the person has a Retry button.
+    async fn ensure_agent(&self, pid: &str) -> Result<Client> {
+        loop {
+            self.start_agent(pid);
+            let starting = {
+                let mut st = self.0.st.lk();
+                let p = st
+                    .projects
+                    .get_mut(pid)
+                    .ok_or_else(|| anyhow!("project {pid} is not open"))?;
+                if let Some(a) = &p.agent {
+                    p.agent_used = std::time::Instant::now();
+                    return Ok(a.client.clone());
+                }
+                if let Some(e) = &p.agent_error {
+                    bail!("the agent (OpenCode) did not start: {e}");
+                }
+                p.agent_starting.clone()
+            };
+            if let Some(mut rx) = starting {
+                let _ = rx.wait_for(|done| *done).await;
+            }
+        }
+    }
+
+    /// Stops the OpenCode of every project that hasn't needed it for `idle` (the project on
+    /// screen) or `background` (the others). A thread that is working, waits for the
+    /// person or has a turn open keeps it. Returns how many were stopped.
+    async fn stop_idle_agents(&self, idle: Duration, background: Duration) -> usize {
+        let stopped: Vec<(Id, Sidecar)> = {
+            let mut st = self.0.st.lk();
+            let busy: HashSet<Id> = st
+                .threads
+                .values()
+                .filter(|t| t.cli.is_none() && t.thread.status != ThreadStatus::Idle)
+                .map(|t| t.thread.project_id.clone())
+                .collect();
+            let foreground = st.foreground.clone();
+            let mut due = vec![];
+            for (pid, p) in st.projects.iter_mut() {
+                if busy.contains(pid) {
+                    p.agent_used = std::time::Instant::now();
+                    continue;
+                }
+                let limit = if foreground.as_ref() == Some(pid) {
+                    idle
+                } else {
+                    background
+                };
+                if p.agent_used.elapsed() >= limit {
+                    due.extend(p.agent.take().map(|a| (pid.clone(), a)));
+                }
+            }
+            for (pid, _) in &due {
+                Self::forget_opencode_sessions(&mut st, pid);
+            }
+            due
+        };
+        for (pid, agent) in &stopped {
+            let _ = agent._child.lock().await.kill().await;
+            self.log(
+                Some(pid),
+                LogSource::Engine,
+                LogLevel::Info,
+                "stopped OpenCode to free its memory: nothing used it for a while. It starts again when a message needs it",
+            );
+        }
+        stopped.len()
+    }
+
+    /// Before a project's OpenCode goes: its threads continue in a fresh session, rebuilt
+    /// from veeria's store. Threads on an agent CLI or a native provider keep theirs.
+    fn forget_opencode_sessions(st: &mut State, project_id: &str) {
+        let mut gone = vec![];
+        for t in st.threads.values_mut() {
+            if t.thread.project_id == project_id && t.cli.is_none() {
+                gone.extend(t.session.take());
+            }
+        }
+        for s in gone {
+            st.session_thread.remove(&s);
         }
     }
 
@@ -1525,24 +1655,13 @@ impl Engine {
         let agent = self.spawn_agent(project_id, &root).await?;
         let old = {
             let mut st = self.0.st.lk();
-            let thread_ids: Vec<Id> = st
-                .threads
-                .values()
-                // Threads on an agent CLI keep their session: only OpenCode restarts.
-                .filter(|t| t.thread.project_id == project_id && t.cli.is_none())
-                .map(|t| t.thread.id.clone())
-                .collect();
-            for id in &thread_ids {
-                if let Some(t) = st.threads.get_mut(id) {
-                    if let Some(s) = t.session.take() {
-                        st.session_thread.remove(&s);
-                    }
-                }
-            }
+            Self::forget_opencode_sessions(&mut st, project_id);
             let p = st
                 .projects
                 .get_mut(project_id)
                 .ok_or_else(|| anyhow!("project {project_id} is not open"))?;
+            p.agent_error = None;
+            p.agent_used = std::time::Instant::now();
             p.agent.replace(agent)
         };
         if let Some(old) = old {
@@ -1629,7 +1748,8 @@ impl Engine {
             }
         };
         Ok(Sidecar {
-            client: spawned.client.clone(),
+            client: spawned.client,
+            _leash: spawned.leash,
             _child: Arc::new(tokio::sync::Mutex::new(spawned.child)),
             _iso: iso,
         })
@@ -2216,10 +2336,7 @@ impl Engine {
             }
         }
         let client = match cli_kind {
-            None => {
-                self.agent_ready(&pid).await;
-                Some(self.client(&pid)?)
-            }
+            None => Some(self.ensure_agent(&pid).await?),
             Some(_) => None,
         };
         let mut fresh = false;
@@ -4695,48 +4812,20 @@ impl Engine {
 
     pub async fn models_list(&self, project_id: &str) -> Result<Vec<ModelInfo>> {
         // Native providers don't need OpenCode: its failure only empties its own part.
-        self.agent_ready(project_id).await;
-        let v = match self.client(project_id) {
-            Ok(c) => c.providers().await,
-            Err(e) => Err(e),
+        let cached = if self.client(project_id).is_err() {
+            self.cached_opencode_models()
+        } else {
+            None
         };
-        let opencode_err = v.as_ref().err().map(|e| e.to_string());
-        let v = v.unwrap_or_default();
-        let mut out = vec![];
-        for p in v["providers"].as_array().cloned().unwrap_or_default() {
-            let pid = p["id"].as_str().unwrap_or("").to_string();
-            if let Some(models) = p["models"].as_object() {
-                for (mid, m) in models {
-                    let free = m["cost"]["input"].as_f64() == Some(0.0)
-                        && m["cost"]["output"].as_f64() == Some(0.0);
-                    if (!free && pid == "opencode") || crate::agents::native::handles(&pid) {
-                        continue;
-                    }
-                    let full = format!("{pid}/{mid}");
-                    out.push(ModelInfo {
-                        provider: pid.clone(),
-                        model: mid.clone(),
-                        name: m["name"].as_str().unwrap_or(mid).to_string(),
-                        free,
-                        privacy: privacy_of(&full, free),
-                        role: if full.contains("flash")
-                            || full.contains("lightning")
-                            || full.contains("small")
-                        {
-                            "fast".into()
-                        } else {
-                            "strong".into()
-                        },
-                    });
-                }
-            }
-        }
-        out.sort_by(|a, b| {
-            b.free
-                .cmp(&a.free)
-                .then(a.provider.cmp(&b.provider))
-                .then(a.model.cmp(&b.model))
-        });
+        let listed = match cached {
+            Some(l) => Ok(l),
+            None => match self.ensure_agent(project_id).await {
+                Ok(c) => self.opencode_models(&c).await,
+                Err(e) => Err(e),
+            },
+        };
+        let opencode_err = listed.as_ref().err().map(|e| e.to_string());
+        let mut out = listed.unwrap_or_default();
         // Providers veeria calls itself, with a saved key (VEE-092).
         for (api, listed) in self.native_models(false).await {
             for l in listed {
@@ -4787,6 +4876,68 @@ impl Engine {
             }
         }
         Ok(out)
+    }
+
+    /// The models a running OpenCode offers, saved for when it isn't running.
+    async fn opencode_models(&self, client: &Client) -> Result<Vec<ModelInfo>> {
+        let v = client.providers().await?;
+        let mut out = vec![];
+        for p in v["providers"].as_array().cloned().unwrap_or_default() {
+            let pid = p["id"].as_str().unwrap_or("").to_string();
+            if let Some(models) = p["models"].as_object() {
+                for (mid, m) in models {
+                    let free = m["cost"]["input"].as_f64() == Some(0.0)
+                        && m["cost"]["output"].as_f64() == Some(0.0);
+                    if (!free && pid == "opencode") || crate::agents::native::handles(&pid) {
+                        continue;
+                    }
+                    let full = format!("{pid}/{mid}");
+                    out.push(ModelInfo {
+                        provider: pid.clone(),
+                        model: mid.clone(),
+                        name: m["name"].as_str().unwrap_or(mid).to_string(),
+                        free,
+                        privacy: privacy_of(&full, free),
+                        role: if full.contains("flash")
+                            || full.contains("lightning")
+                            || full.contains("small")
+                        {
+                            "fast".into()
+                        } else {
+                            "strong".into()
+                        },
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            b.free
+                .cmp(&a.free)
+                .then(a.provider.cmp(&b.provider))
+                .then(a.model.cmp(&b.model))
+        });
+        if !out.is_empty() {
+            let saved = serde_json::json!({"version": opencode::PINNED_VERSION, "models": out});
+            let _ = self.0.store.meta_set(OPENCODE_MODELS, &saved.to_string());
+        }
+        Ok(out)
+    }
+
+    /// The list [`Self::opencode_models`] saved, unless another OpenCode version wrote it.
+    fn cached_opencode_models(&self) -> Option<Vec<ModelInfo>> {
+        let raw = self.0.store.meta_get(OPENCODE_MODELS).ok()??;
+        let mut v: Value = serde_json::from_str(&raw).ok()?;
+        if v["version"] != opencode::PINNED_VERSION {
+            return None;
+        }
+        serde_json::from_value(v["models"].take())
+            .ok()
+            .filter(|l: &Vec<ModelInfo>| !l.is_empty())
+    }
+
+    /// A key OpenCode uses changed: its saved model list is out of date.
+    fn opencode_keys_changed(&self) {
+        let _ = self.0.store.meta_set(OPENCODE_MODELS, "");
     }
 
     /// The saved key for a native provider.
@@ -4930,6 +5081,10 @@ impl Engine {
             return Ok(());
         }
         // OpenCode reads keys at start (OPENCODE_AUTH_CONTENT); nothing goes to its auth store.
+        self.opencode_keys_changed();
+        if self.client(project_id).is_err() {
+            return Ok(());
+        }
         let busy =
             self.0.st.lk().threads.values().any(|t| {
                 t.thread.project_id == project_id && t.thread.status == ThreadStatus::Working
@@ -5036,8 +5191,8 @@ impl Engine {
                 }
             }
         }
-        self.agent_ready(project_id).await;
-        let client = self.client(project_id).ok();
+        // OpenCode, asked for only once a model of the chain needs it.
+        let mut opencode: Option<Option<Client>> = None;
         let mut configured: Option<HashSet<String>> = None;
         let mut last = anyhow!("no model available");
         // Models that hit a limit lately go last instead of being skipped: one
@@ -5085,7 +5240,10 @@ impl Engine {
                 }
                 continue;
             }
-            let Some(client) = &client else {
+            if opencode.is_none() {
+                opencode = Some(self.ensure_agent(project_id).await.ok());
+            }
+            let Some(Some(client)) = &opencode else {
                 continue;
             };
             if configured.is_none() {
@@ -6402,6 +6560,12 @@ impl Engine {
     }
 }
 
+/// Whether a model is reached through OpenCode, rather than an agent CLI or a provider
+/// veeria calls itself.
+fn runs_on_opencode(model: &str) -> bool {
+    crate::agents::Kind::from_provider(&ModelRef::parse(model).provider).is_none()
+}
+
 /// The start of a new OpenCode session for a thread with history: OpenCode
 /// keeps nothing between runs, so veeria hands back the recent transcript.
 fn rehydrate(history: &[(String, String, u64)], plan: Option<&Plan>) -> String {
@@ -7403,6 +7567,105 @@ mod tests {
         assert!(message.contains("exited early"), "{message}");
         let after = e.open_project(&root.to_string_lossy()).await.unwrap();
         assert!(after.agent_error.is_some());
+        e.shutdown().await;
+    }
+
+    /// Stands in for `opencode serve`: healthy at once, one free model, silent events.
+    #[cfg(unix)]
+    fn fake_opencode(d: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = d.join("opencode");
+        let script = r#"#!/usr/bin/env python3
+import http.server, json, os, sys
+if sys.argv[1] == "--version":
+    print("@VERSION@")
+    sys.exit()
+plugin = os.environ["OPENCODE_CONFIG_DIR"] + "/node_modules/@opencode-ai/plugin"
+os.makedirs(plugin, exist_ok=True)
+open(plugin + "/package.json", "w").close()
+free = {"name": "Free one", "cost": {"input": 0, "output": 0}}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"providers": [{"id": "opencode", "models": {"free-one": free}}]}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+port = int(sys.argv[sys.argv.index("--port") + 1])
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+"#;
+        std::fs::write(&bin, script.replace("@VERSION@", opencode::PINNED_VERSION)).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_runs_only_while_something_needs_it() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("proj");
+        std::fs::create_dir_all(root.join(".veeria")).unwrap();
+        std::fs::write(
+            root.join(".veeria/settings.json"),
+            r#"{"model": "anthropic/some-model"}"#,
+        )
+        .unwrap();
+        let e = Engine::start(EngineConfig {
+            data_dir: d.path().join("data"),
+            opencode_bin: Some(fake_opencode(d.path())),
+        })
+        .await
+        .unwrap();
+        let opened = e.open_project(&root.to_string_lossy()).await.unwrap();
+        assert!(opened.agent_error.is_none());
+        let pid = opened.project.id.clone();
+        let running = |e: &Engine| e.0.st.lk().projects[&pid].agent.is_some();
+        let starting = |e: &Engine| e.0.st.lk().projects[&pid].agent_starting.is_some();
+        assert!(!running(&e) && !starting(&e), "the model is not OpenCode's");
+
+        // The model picker needs its list once.
+        let has_free = |l: &[ModelInfo]| l.iter().any(|m| m.model == "free-one" && m.free);
+        assert!(has_free(&e.models_list(&pid).await.unwrap()));
+        assert!(running(&e));
+        let child = e.0.st.lk().projects[&pid]
+            .agent
+            .as_ref()
+            .unwrap()
+            ._child
+            .clone();
+
+        let hour = Duration::from_secs(3600);
+        assert_eq!(e.stop_idle_agents(hour, hour).await, 0, "used just now");
+        // A turn in progress keeps it, however long it takes.
+        let t = e.create_thread(&pid, None, ThreadMode::Review).unwrap();
+        e.status(&t.id, ThreadStatus::Working, LumiMood::Awake, "working");
+        assert_eq!(e.stop_idle_agents(Duration::ZERO, hour).await, 0);
+        e.status(&t.id, ThreadStatus::Idle, LumiMood::Sleep, "resting");
+        {
+            let mut st = e.0.st.lk();
+            st.threads.get_mut(&t.id).unwrap().session = Some("ses_1".into());
+            st.session_thread.insert("ses_1".into(), t.id.clone());
+        }
+        assert_eq!(e.stop_idle_agents(Duration::ZERO, hour).await, 1);
+        assert!(!running(&e));
+        assert!(child.lock().await.try_wait().unwrap().is_some(), "it ended");
+        assert!(e.0.st.lk().session_thread.is_empty(), "its sessions went");
+
+        // The list comes from the saved copy now, and the next need starts it again.
+        assert!(has_free(&e.models_list(&pid).await.unwrap()));
+        assert!(!running(&e));
+        let (a, b) = tokio::join!(e.ensure_agent(&pid), e.ensure_agent(&pid));
+        assert!(a.is_ok() && b.is_ok());
+        assert!(running(&e));
+        // Another project comes to the front: this one's goes sooner.
+        let other = d.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        e.open_project(&other.to_string_lossy()).await.unwrap();
+        e.stop_idle_agents(hour, Duration::ZERO).await;
+        assert!(!running(&e));
         e.shutdown().await;
     }
 
