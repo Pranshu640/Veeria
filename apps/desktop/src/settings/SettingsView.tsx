@@ -4,7 +4,7 @@ import { answerCheckTrust, originLabel, useCheckTrust } from './checkTrust';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../state/prefs';
 import { SHORTCUTS_TAB } from '../commands/registry';
-import type { ProjectSettings } from '@veeria/contracts';
+import type { FolderTrust, ProjectSettings, TrustLevel } from '@veeria/contracts';
 import { useStore, projectId } from '../state/store';
 import { call } from '../core/bridge';
 import { Icon } from '../shell/Icon';
@@ -130,6 +130,12 @@ export function SettingsView() {
                   </Row>
                   <Row label="Review everything hunk by hunk" hint="Treat routine code like risky code. Slower, for code you are new to." keys="strict">
                     <Toggle on={settings.reviewEverything} onChange={(v) => void save({ reviewEverything: v })} />
+                  </Row>
+                  <Row label="Draft the next steps while you review" hint="The agent works up to two steps ahead, so the next file is ready when you finish one. You still review one at a time, in order. Drafts are redone if you reject or edit something, which uses more tokens." keys="work ahead speed parallel drafts">
+                    <Toggle on={settings.workAhead} onChange={(v) => void save({ workAhead: v })} />
+                  </Row>
+                  <Row label="Trust by folder" hint="Careful: every change waits for you, one by one. Balanced: the usual review. Autopilot: routine changes apply on their own and wait in Learn for you to read later. Risky changes, failed checks, scripts and project config always wait. The closest folder wins. Type . for the whole project." keys="autopilot careful balanced folder trust level auto approve permission">
+                    <TrustEditor items={settings.folderTrust} onChange={(folderTrust) => void save({ folderTrust })} />
                   </Row>
                   <Row label="Always-risky paths" hint="Any change under these paths is reviewed hunk by hunk, even formatting. The strictest rule always wins." keys="risky folders">
                     <ListEditor items={settings.riskyPaths} placeholder="src/auth/" mono onChange={(riskyPaths) => void save({ riskyPaths })} />
@@ -334,6 +340,44 @@ function ListEditor({ items, placeholder, mono, onChange }: { items: string[]; p
       <div className="vx-list-add">
         <input aria-label={`Add to ${name}`} className={`vx-input ${mono ? 'mono' : ''}`} value={draft} placeholder={placeholder} spellCheck={false} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
         <button className="btn sm" aria-label={`Add to ${name}`} disabled={!draft.trim()} onClick={add}>Add</button>
+      </div>
+    </div>
+  );
+}
+
+const LEVELS: { id: TrustLevel; label: string }[] = [
+  { id: 'careful', label: 'Careful' },
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'autopilot', label: 'Autopilot' },
+];
+
+function TrustEditor({ items, onChange }: { items: FolderTrust[]; onChange: (items: FolderTrust[]) => void }) {
+  const [draft, setDraft] = useState('');
+  const path = draft.trim();
+  const known = items.some((x) => x.path === path);
+  const add = () => {
+    if (!path || known) return;
+    // Starts as it already is; the person picks the level next.
+    onChange([...items, { path, level: 'balanced' }]);
+    setDraft('');
+  };
+  return (
+    <div className="vx-list-ed">
+      {items.map((it) => (
+        <div key={it.path} className="vx-list-item trust">
+          <span className="mono" title={it.path}>{it.path === '.' ? 'Whole project' : it.path}</span>
+          <span style={{ flex: 1 }} />
+          <div className="vx-seg" role="group" aria-label={`Trust for ${it.path}`}>
+            {LEVELS.map((l) => (
+              <button key={l.id} className={it.level === l.id ? 'on' : ''} aria-pressed={it.level === l.id} onClick={() => onChange(items.map((x) => (x === it ? { ...x, level: l.id } : x)))}>{l.label}</button>
+            ))}
+          </div>
+          <button className="btn ghost icon sm" aria-label={`Remove ${it.path}`} onClick={() => onChange(items.filter((x) => x !== it))}><Icon name="close" size={12} /></button>
+        </div>
+      ))}
+      <div className="vx-list-add">
+        <input aria-label="Add a folder" className="vx-input mono" value={draft} placeholder="src/ui/" spellCheck={false} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button className="btn sm" aria-label="Add this folder" disabled={!path || known} onClick={add}>Add</button>
       </div>
     </div>
   );

@@ -417,15 +417,16 @@ pub fn permission(p: &Value) -> Value {
     }
 }
 
-/// The five veeria MCP tools, as an ACP agent titles their calls:
+/// The veeria MCP tools, as an ACP agent titles their calls:
 /// the exact tool name, alone or followed by the server ("veeria_plan (veeria MCP Server)").
 pub fn is_veeria_tool(title: &str) -> bool {
-    const TOOLS: [&str; 5] = [
+    const TOOLS: [&str; 6] = [
         "veeria_clarify",
         "veeria_plan",
         "veeria_propose",
         "veeria_questions",
         "veeria_run",
+        "veeria_map",
     ];
     let name = title.split([' ', '(']).next().unwrap_or("");
     let rest = title[name.len()..].trim();
@@ -572,9 +573,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("fake-agy");
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
-        std::fs::write(&bin, format!("#!/bin/sh\nexec python3 {script}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&bin, format!("#!/bin/sh\nexec python3 {script}\n"));
         let (state, _, models) = probe(Kind::Antigravity, &bin).await.unwrap();
         assert_eq!(state, AgentCliState::Ready);
         assert_eq!(
@@ -634,9 +633,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("fake-agy");
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
-        std::fs::write(&bin, format!("#!/bin/sh\nexec python3 {script}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&bin, format!("#!/bin/sh\nexec python3 {script}\n"));
         // Gemini's override: no other test touches it (tests share the environment).
         std::env::set_var("VEERIA_GEMINI_BIN", &bin);
         let answer = super::super::ask_once(

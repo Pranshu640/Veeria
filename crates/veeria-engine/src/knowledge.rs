@@ -339,7 +339,7 @@ pub fn standings(
 }
 
 /// Test code explains itself by running; nobody needs a brief on it.
-fn is_test(file: &str) -> bool {
+pub(crate) fn is_test(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(file);
     file.split('/')
         .any(|d| matches!(d, "test" | "tests" | "__tests__" | "spec" | "e2e"))

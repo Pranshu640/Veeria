@@ -355,6 +355,7 @@ pub fn veeria_tool_label(tool: &str) -> String {
         "veeria_clarify" => "asked you a question".into(),
         "veeria_questions" => "asked comprehension questions".into(),
         "veeria_run" => "asked to run a command".into(),
+        "veeria_map" => "looked at the project map".into(),
         other => other.to_string(),
     }
 }
@@ -429,9 +430,7 @@ mod tests {
     async fn abort_kills_the_process_after_its_output_fails_to_read() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("fake-claude");
-        std::fs::write(&bin, "#!/bin/sh\nprintf '\\377\\n'\nexec sleep 30\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::proc::write_program(&bin, "#!/bin/sh\nprintf '\\377\\n'\nexec sleep 30\n");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let start = Start {
             session: "cli_1".into(),

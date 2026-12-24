@@ -7,7 +7,7 @@
 use regex::Regex;
 use serde::Deserialize;
 use std::sync::OnceLock;
-use veeria_protocol::{ProjectSettings, Tier};
+use veeria_protocol::{ProjectSettings, Tier, TrustLevel};
 
 pub const GUIDELINES: &str = include_str!("../assets/risk-guidelines.md");
 pub const GUIDELINES_VERSION: u32 = 1;
@@ -128,6 +128,8 @@ pub fn decide(ann: Option<&Annotation>, facts: &HunkFacts, settings: &ProjectSet
         .find(|p| path_matches(facts.file, p))
     {
         Some(format!("always-risky path {p}"))
+    } else if let (TrustLevel::Careful, Some(p)) = trust(facts.file, settings) {
+        Some(format!("{p} is set to Careful"))
     } else if let Some(f) = facts.removes_called.first() {
         Some(format!(
             "removes {f}, which other code still calls (rule 8)"
@@ -204,6 +206,81 @@ fn non_empty(s: &str, fallback: &str) -> String {
     } else {
         t.to_string()
     }
+}
+
+/// The trust level of a file and the setting it comes from: the longest folder that holds
+/// it. Unlike [`path_matches`] this can lower how much is reviewed, so it matches whole
+/// path parts from the project root only.
+pub fn trust<'a>(file: &str, settings: &'a ProjectSettings) -> (TrustLevel, Option<&'a str>) {
+    let clean = |p: &str| {
+        let p = p.trim().replace('\\', "/");
+        let p = p.trim_start_matches("./").trim_matches('/');
+        if p == "." {
+            String::new()
+        } else {
+            p.to_string()
+        }
+    };
+    let file = clean(file);
+    settings
+        .folder_trust
+        .iter()
+        .filter(|t| !t.path.trim().is_empty())
+        .map(|t| (clean(&t.path), t))
+        .filter(|(p, _)| {
+            p.is_empty()
+                || file
+                    .strip_prefix(p.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        // The same folder listed twice: the stricter level.
+        .max_by_key(|(p, t)| (p.len(), std::cmp::Reverse(t.level as u8)))
+        .map_or((TrustLevel::Balanced, None), |(_, t)| {
+            (t.level, Some(t.path.trim()))
+        })
+}
+
+/// Files that decide what runs on the person's computer or in CI, or what agents may do:
+/// dotfiles and dot folders, package manifests, build scripts and rules files. Autopilot
+/// never covers them.
+fn steers_the_machine(file: &str) -> bool {
+    let file = file.replace('\\', "/").to_ascii_lowercase();
+    let file = file.trim_start_matches("./");
+    if file.split('/').any(|p| p.starts_with('.')) {
+        return true;
+    }
+    let name = file.rsplit('/').next().unwrap_or(file);
+    matches!(
+        name,
+        "package.json"
+            | "pyproject.toml"
+            | "setup.py"
+            | "setup.cfg"
+            | "conftest.py"
+            | "cargo.toml"
+            | "build.rs"
+            | "go.mod"
+            | "gemfile"
+            | "rakefile"
+            | "pom.xml"
+            | "makefile"
+            | "justfile"
+            | "dockerfile"
+            | "agents.md"
+            | "claude.md"
+            | "gemini.md"
+    ) || name.contains(".config.")
+        || name.contains(".gradle")
+        || [".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"]
+            .iter()
+            .any(|e| name.ends_with(e))
+}
+
+/// Whether a routine change to this file applies without waiting for the person.
+pub fn on_autopilot(file: &str, settings: &ProjectSettings) -> bool {
+    !settings.review_everything
+        && trust(file, settings).0 == TrustLevel::Autopilot
+        && !steers_the_machine(file)
 }
 
 /// Simple path patterns: a prefix ("src/auth/"), a name anywhere ("auth/"), or a
@@ -318,6 +395,56 @@ mod tests {
             decide(Some(&ann("routine")), &facts("x"), &s).tier,
             Tier::Risky
         );
+    }
+
+    #[test]
+    fn the_closest_folder_sets_the_trust() {
+        let at = |path: &str, level| veeria_protocol::FolderTrust {
+            path: path.into(),
+            level,
+        };
+        let mut s = ProjectSettings {
+            folder_trust: vec![
+                at("src/", TrustLevel::Autopilot),
+                at("src/auth", TrustLevel::Careful),
+                at("./docs/", TrustLevel::Autopilot),
+                at("", TrustLevel::Autopilot),
+            ],
+            ..Default::default()
+        };
+        assert!(on_autopilot("src/ui/list.ts", &s));
+        assert!(on_autopilot("docs/a.md", &s));
+        assert_eq!(trust("src/auth/login.ts", &s).0, TrustLevel::Careful);
+        // Whole names only, from the root, and a blank row is nothing.
+        assert!(on_autopilot("src/authors.ts", &s));
+        assert_eq!(trust("src2/a.ts", &s).0, TrustLevel::Balanced);
+        assert_eq!(trust("lib/src/a.ts", &s).0, TrustLevel::Balanced);
+
+        let f = |file| HunkFacts { file, ..facts("x") };
+        let t = decide(Some(&ann("routine")), &f("src/auth/a.ts"), &s);
+        assert_eq!(t.tier, Tier::Risky);
+        assert!(
+            t.reason.contains("src/auth is set to Careful"),
+            "{}",
+            t.reason
+        );
+
+        s.folder_trust.push(at(".", TrustLevel::Autopilot));
+        assert!(on_autopilot("lib/a.ts", &s));
+        assert_eq!(trust("src/auth/login.ts", &s).0, TrustLevel::Careful);
+        for file in [
+            "package.json",
+            "web/package.json",
+            ".github/workflows/ci.yml",
+            ".veeria/settings.json",
+            "vite.config.ts",
+            "scripts/release.sh",
+            "AGENTS.md",
+        ] {
+            assert!(!on_autopilot(file, &s), "{file}");
+        }
+        s.review_everything = true;
+        assert!(!on_autopilot("lib/a.ts", &s));
     }
 
     /// An empty entry in the list (a blank row in settings) used to match every
