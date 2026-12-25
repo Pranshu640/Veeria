@@ -86,7 +86,7 @@ Routine changes go through on their own, and only the risky ones stop you. Switc
 - Inline hunk cards in the editor. Accept, reject, ask a question, or mark a hunk as more risky than the agent thought.
 - Reject a change and veeria shows every later change that depends on it, so nothing is left half applied.
 - Review everything a task changed in one view, comment on any line, and send all the comments to the agent together.
-- Set how much to trust the agent, folder by folder: Careful, Balanced or Autopilot. Risky changes and failed checks always wait for you.
+- Set how much to trust the agent, folder by folder: Careful, Balanced or Autopilot. Risky changes always wait for you, and so does a change that fails the syntax or type check. Your own check command runs after a change is applied; if it fails, the fix becomes the next step.
 - A full history with checkpoints. Rewind a project to any step and preview it first.
 - Commit, and open a pull request that describes the change, from source control.
 
