@@ -1,0 +1,94 @@
+# Installs a build that calls itself 0.1.9, lets it update to the newest release and checks the result.
+name: update test
+on:
+  push:
+    branches: [claude/update-test]
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - name: Make it an older version that takes updates without a click
+        run: node scripts/update-test.mjs
+      - name: Bundle
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          node ../../scripts/fetch-opencode.mjs
+          node ../../scripts/fetch-typescript.mjs
+          if [ "$RUNNER_OS" = Windows ]; then b=nsis; else b=app; fi
+          pnpm tauri build --config src-tauri/tauri.bundle.conf.json --bundles $b
+      - name: Update on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/veeria" -Filter 'veeria*.exe' | Select-Object -First 1
+          Write-Host "installed $($exe.FullName) $($exe.VersionInfo.ProductVersion)"
+          if ($exe.VersionInfo.ProductVersion -notlike '0.1.9*') { throw 'not the test build' }
+          $first = Start-Process $exe.FullName -PassThru
+          $ok = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 5
+            $v = (Get-Item $exe.FullName -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+            $p = Get-Process | Where-Object { $_.Path -eq $exe.FullName }
+            Write-Host "$($i*5)s version=$v running=$($p.Id -join ',')"
+            if ($v -like '0.2.0*' -and $p -and $p.Id -notcontains $first.Id) { $ok = $true; break }
+          }
+          Start-Sleep 15
+          $still = Get-Process | Where-Object { $_.Path -eq $exe.FullName }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$pwd/screen.png")
+          if (-not $ok -or -not $still) { throw 'the update did not end in a running 0.2.0' }
+      - name: Update on macOS
+        if: runner.os == 'macOS'
+        run: |
+          app=/Applications/veeria.app
+          cp -R apps/desktop/src-tauri/target/release/bundle/macos/veeria.app "$app"
+          ver() { defaults read "$app/Contents/Info" CFBundleShortVersionString; }
+          test "$(ver)" = 0.1.9
+          open "$app"; sleep 5
+          first=$(pgrep -f 'veeria.app/Contents/MacOS/veeria' | head -1)
+          ok=
+          for i in $(seq 1 60); do
+            sleep 5
+            v=$(ver 2>/dev/null || true); p=$(pgrep -f 'veeria.app/Contents/MacOS/veeria' | tr '\n' ' ' || true)
+            echo "$((i*5))s version=$v running=$p first=$first"
+            if [ "$v" = 0.2.0 ] && [ -n "$p" ] && ! echo " $p" | grep -q " $first "; then ok=1; break; fi
+          done
+          sleep 15
+          screencapture -x screen.png || true
+          pgrep -fl 'veeria.app/Contents/MacOS/veeria'
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose "$app"
+          test -n "$ok"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-${{ runner.os }}
+          path: screen.png
