@@ -19,7 +19,7 @@ export default async function Download() {
   if (!tester)
     return (
       <main className="guide downloads wrap" id="main">
-        <div className="eyebrow">Early testing · 0.1.0</div>
+        <div className="eyebrow">Early testing · 0.2.0</div>
         <h1>
           Download <em>Veeria.</em>
         </h1>
@@ -31,7 +31,7 @@ export default async function Download() {
     );
   return (
     <main className="guide downloads wrap" id="main">
-      <div className="eyebrow">Early testing · 0.1.0</div>
+      <div className="eyebrow">Early testing · 0.2.0</div>
       <h1>
         Download <em>Veeria.</em>
       </h1>
@@ -107,7 +107,7 @@ export default async function Download() {
           </a>
         </div>
         <pre>
-          <code>chmod +x veeria-0.1.0-linux-x86_64.AppImage{"\n"}./veeria-0.1.0-linux-x86_64.AppImage</code>
+          <code>chmod +x veeria-0.2.0-linux-x86_64.AppImage{"\n"}./veeria-0.2.0-linux-x86_64.AppImage</code>
         </pre>
         <p className="note">
           64-bit x86. The app needs WebKitGTK 4.1, which recent Ubuntu, Debian
@@ -132,7 +132,7 @@ export default async function Download() {
             </a>
           </div>
           <pre>
-            <code>sudo pacman -U veeria-0.1.0-linux-x86_64.pkg.tar.zst</code>
+            <code>sudo pacman -U veeria-0.2.0-linux-x86_64.pkg.tar.zst</code>
           </pre>
           <p className="note">64-bit x86, unsigned like the other Linux builds.</p>
         </section>

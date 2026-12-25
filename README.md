@@ -4,12 +4,12 @@
 
 <h1 align="center">veeria</h1>
 
-<p align="center"><b>Know what your agent changed, without reading every diff.</b><br>
-A desktop IDE for building with AI agents. Routine edits go through on their own, risky ones stop at the exact lines, and you stay the owner of your code.</p>
+<p align="center"><b>Can you still understand your code when AI writes it at lightning speed?</b><br>
+veeria is a desktop app built around that question. The agent does the work, and you keep knowing what it changed, how the parts connect and why.</p>
 
 <p align="center">
   <a href="https://veeria.tech/download"><b>Download</b></a> ·
-  <a href="https://github.com/Pranshu640/Veeria/releases/tag/v0.1.0-prelaunch">Release notes</a> ·
+  <a href="https://github.com/Pranshu640/Veeria/releases/tag/v0.2.0">Release notes</a> ·
   <a href="https://veeria.tech">Website</a>
 </p>
 
@@ -19,24 +19,30 @@ A desktop IDE for building with AI agents. Routine edits go through on their own
 
 ## Why veeria
 
-AI agents write code fast. The catch is that you stop knowing your own codebase: changes land across ten files, you skim a diff, click accept, and a week later nothing feels familiar.
+AI agents write code across modules faster than anyone can read it. You skim a diff, click accept, and a week later nothing in your own system feels familiar.
 
-veeria finds the balance between shipping code blind and reading every line yourself. The agent still does the work. veeria decides how closely you need to look at each change, shows it to you where it lives in the code, and checks that you followed along before it moves on.
+The question behind veeria is whether that has to be the price of speed. Its answer has three parts:
 
-It is built for professional developers who use agents every day and want to stay the owner of what ships.
+- **Look where it matters.** veeria decides how closely you need to read each change, and shows the risky ones at the exact lines.
+- **See systems, not diffs.** A change is a map of functions and how they call each other, across files.
+- **Keep track of what you know.** veeria remembers which functions you have read, in the version that is on disk, and catches you up on the rest a few minutes at a time.
+
+It is for developers who use agents every day and want to stay the owner of what ships.
 
 ## Download
 
-veeria is in pre-launch. Grab the latest build from [veeria.tech/download](https://veeria.tech/download) or the [v0.1.0-prelaunch release](https://github.com/Pranshu640/Veeria/releases/tag/v0.1.0-prelaunch).
+veeria is in early testing. Grab the latest build from [veeria.tech/download](https://veeria.tech/download) or the [v0.2.0 release](https://github.com/Pranshu640/Veeria/releases/tag/v0.2.0).
 
 | Platform | File | Signing |
 | --- | --- | --- |
-| macOS, Apple Silicon, macOS 11+ | `veeria-0.1.0-macos-arm64.dmg` | Signed and notarized by Apple |
-| Windows 10/11, 64-bit | `veeria-0.1.0-windows-x64-setup.exe` or `.msi` | Not signed yet (SmartScreen: More info, then Run anyway) |
+| macOS, Apple Silicon, macOS 11+ | `veeria-0.2.0-macos-arm64.dmg` | Signed and notarized by Apple |
+| Windows 10/11, 64-bit | `veeria-0.2.0-windows-x64-setup.exe` or `.msi` | Not signed yet (SmartScreen: More info, then Run anyway) |
 | Linux x86_64 | `.AppImage`, `.deb`, `.rpm` | Not signed |
-| Arch Linux | `veeria-0.1.0-linux-x86_64.pkg.tar.zst` | Not signed |
+| Arch Linux | `veeria-0.2.0-linux-x86_64.pkg.tar.zst` | Not signed |
 
-It runs on free models out of the box, so you need no account and no API key to try it. Expect rough edges and try it on a project you don't mind experimenting with.
+Version 0.1.0 can't update itself, so install 0.2.0 over it once by hand. Your projects, threads and settings stay.
+
+veeria runs on free models out of the box, so you need no account and no API key to try it. Expect rough edges and try it on a project you don't mind experimenting with.
 
 ## Two ways to work
 
@@ -48,6 +54,10 @@ It runs on free models out of the box, so you need no account and no API key to 
 - **Report**: an end-of-task report that opens with one plain sentence ("Done, and the checks pass.") before the details.
 
 Routine changes go through on their own, and only the risky ones stop you. Switch modes from the title bar or with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd>.
+
+<p align="center">
+  <img src="docs/images/agent.png" alt="Agent mode: the conversation in the middle and a live map of the changed functions on the right" width="900">
+</p>
 
 **Parallel tasks** run beside the one you are in. "New parallel task" gives a task its own copy of the project (a git worktree on its own branch, made from your last commit), so the agent never touches the files you have open. When it is done, bring its changes into your project as uncommitted edits. If both sides changed the same lines nothing is written: get your project's changes into the copy, settle them there, then bring them back. Installed packages such as `node_modules` are not part of a commit, so a copy may need its own install.
 
@@ -76,13 +86,20 @@ Routine changes go through on their own, and only the risky ones stop you. Switc
 - Inline hunk cards in the editor. Accept, reject, ask a question, or mark a hunk as more risky than the agent thought.
 - Reject a change and veeria shows every later change that depends on it, so nothing is left half applied.
 - Review everything a task changed in one view, comment on any line, and send all the comments to the agent together.
+- Set how much to trust the agent, folder by folder: Careful, Balanced or Autopilot. Risky changes always wait for you, and so does a change that fails the syntax or type check. Your own check command runs after a change is applied; if it fails, the fix becomes the next step.
 - A full history with checkpoints. Rewind a project to any step and preview it first.
+- Commit, and open a pull request that describes the change, from source control.
 
 **Understand what you ship**
 - **Flow view**: a call graph of the changed functions, built from a real parse of your code.
 - **Walkthroughs**: a guided tour of a change or a part of the codebase.
-- **Learn**: see which parts of the codebase you wrote, reviewed or have never looked at, and a module map of how they connect.
+- **Learn**: knows which functions you have read or committed yourself, and notices when one changes after that. "Catch me up" walks you through the rest one function at a time: what it does, what changed and what to watch for, with the code beside it.
+- **Code map**: how the files connect, coloured by how well you know each one.
 - **Comprehension questions** after a change. Optional by default, or required per project.
+
+<p align="center">
+  <img src="docs/images/learn.png" alt="Learn explains a function that landed without being opened, next to the code" width="900">
+</p>
 
 **Coach mode**
 
@@ -94,9 +111,11 @@ When you want to learn by writing a piece yourself, switch to Coach. The agent p
 
 **A real IDE around it**
 - Monaco editor with tabs, split view, find and replace, and a command palette.
-- Language smarts: TypeScript and JavaScript diagnostics, and Python diagnostics, hover and go to definition. Completion, rename, references and outline are on the way.
+- Language smarts for TypeScript, JavaScript and Python: diagnostics, completion, hover, go to definition, references, rename and an outline.
 - Integrated terminal, project search, file explorer and source control.
 - The agent can run commands too, but each one shows up as an approval card first. Nothing runs until you say yes.
+- You see how long the agent has been working, can stop it at any time, and can queue the next message while it works.
+- veeria tells you when a new version is out and installs it after a click. On Linux that works in the AppImage; package installs open the download page.
 
 **Free models, your keys, your data**
 - Runs on OpenCode's free models out of the box, no account needed. Add an OpenRouter key or your own provider keys whenever you like, and pick the provider and model from the composer.
@@ -114,7 +133,7 @@ veeria has a calm, paper-like light theme and a neutral dark theme. A small pixe
 
 ## Status
 
-veeria is in early development. The core loop works end to end: agent mode, plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support. Go, Rust and Java get the parser-backed Flow view, code map and per-function review, without language server features yet; other languages open and edit fine with basic support. Pre-launch builds are out for macOS (signed and notarized), Windows and Linux. See [Download](#download).
+veeria is in early development. The core loop works end to end: agent mode, plan, step by step changes, tiered review, checks, Flow view, Coach mode, history and rewind. JavaScript, TypeScript and Python get first-class support. Go, Rust and Java get the parser-backed Flow view, code map and per-function review, without language server features yet; other languages open and edit fine with basic support. Early builds are out for macOS (signed and notarized), Windows and Linux. See [Download](#download).
 
 ## Run it from source
 

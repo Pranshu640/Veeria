@@ -96,8 +96,8 @@ test("tour pictures match the Veeria desktop captures in the workspace", (t) => 
     const image = readFileSync(
       new URL("../public/tour/" + name + ".png", import.meta.url),
     );
-    assert.equal(image.readUInt32BE(16), 1440);
-    assert.equal(image.readUInt32BE(20), 900);
+    assert.equal(image.readUInt32BE(16), 2880);
+    assert.equal(image.readUInt32BE(20), 1800);
     try {
       assert.ok(image.equals(readFileSync(new URL(name + ".png", base))));
     } catch (err) {
