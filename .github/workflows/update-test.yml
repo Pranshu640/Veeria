@@ -39,6 +39,15 @@ jobs:
           node ../../scripts/fetch-typescript.mjs
           if [ "$RUNNER_OS" = Windows ]; then b=nsis; else b=app; fi
           pnpm tauri build --config src-tauri/tauri.bundle.conf.json --bundles $b
+      - name: Wait for this system's update file
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then f=update-windows-x86_64.json; else f=update-macos-aarch64.json; fi
+          for i in $(seq 1 60); do
+            curl -sfL "https://github.com/Pranshu640/Veeria/releases/download/v0.2.0/$f" && exit 0
+            sleep 20
+          done
+          exit 1
       - name: Update on Windows
         if: runner.os == 'Windows'
         shell: pwsh
