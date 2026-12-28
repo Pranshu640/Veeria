@@ -58,6 +58,11 @@ export interface Command {
 const st = () => useStore.getState();
 const hasProject = () => !!st().project;
 const hasFile = () => !!st().active && !isViewTab(st().active!);
+const hasDiagram = () => {
+  const s = st();
+  return !!s.project && (s.active === FLOW_TAB || s.active === 'veeria://learn' || usePrefs.getState().layout === 'agent');
+};
+const flowZoom = (detail: 'in' | 'out' | 'reset' | 'fit') => window.dispatchEvent(new CustomEvent('vx-flow-zoom', { detail }));
 const zoom = (d: number) => {
   const p = usePrefs.getState();
   p.setPref('editorFontSize', Math.min(24, Math.max(10, p.editorFontSize + d)));
@@ -140,6 +145,10 @@ export const COMMANDS: Command[] = [
   { id: 'view.zoomIn', title: 'Larger editor text', category: 'View', keys: ['mod+='], menu: 'view', run: () => zoom(1) },
   { id: 'view.zoomOut', title: 'Smaller editor text', category: 'View', keys: ['mod+-'], menu: 'view', run: () => zoom(-1) },
   { id: 'view.zoomReset', title: 'Reset editor text size', category: 'View', keys: ['mod+0'], menu: 'view', run: () => usePrefs.getState().setPref('editorFontSize', 13) },
+  { id: 'flow.zoomIn', title: 'Diagram: zoom in', category: 'View', keys: ['mod+alt+='], when: hasDiagram, run: () => flowZoom('in') },
+  { id: 'flow.zoomOut', title: 'Diagram: zoom out', category: 'View', keys: ['mod+alt+-'], when: hasDiagram, run: () => flowZoom('out') },
+  { id: 'flow.zoomReset', title: 'Diagram: reset zoom (100%)', category: 'View', keys: ['mod+alt+0'], when: hasDiagram, run: () => flowZoom('reset') },
+  { id: 'flow.fit', title: 'Diagram: fit to window', category: 'View', keys: ['mod+alt+f'], when: hasDiagram, run: () => flowZoom('fit') },
   { id: 'view.reloadTree', title: 'Reload file tree', category: 'View', icon: 'undo', when: hasProject, run: () => void st().loadTree() },
 
   // Go

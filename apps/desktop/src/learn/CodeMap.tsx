@@ -4,6 +4,7 @@ import { useStore } from '../state/store';
 import type { ModuleGraph } from '@veeria/contracts';
 import { useLearn, loadGraph, ownOf } from './data';
 import { Lumi } from '../lumi/Lumi';
+import { ZoomCanvas } from '../flow/ZoomCanvas';
 
 export const LEARN_TAB = 'veeria://learn';
 
@@ -61,6 +62,8 @@ export function CodeMap() {
   const error = useLearn((s) => s.error);
   const [laid, setLaid] = useState<Laid | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const active = hover ?? focus;
 
   useEffect(() => { if (projectId) void loadGraph(); }, [projectId]);
   useEffect(() => {
@@ -89,47 +92,57 @@ export function CodeMap() {
           <span key={l} className="vx-legend-item"><span className={`vx-legend-swatch own-${l}`} />{LEVEL_LABEL[l]}</span>
         ))}
       </div>
-      <div className="vx-flow-canvas">
-        <div className="vx-flow-stage" style={{ width: laid.w, height: laid.h }}>
-          {laid.groups.map((grp) => (
-            <div key={grp.id} className="vx-flow-group" style={{ left: grp.x, top: grp.y, width: grp.w, height: grp.h }}>
-              <span className="mono">{grp.id}</span>
-              <button className="vx-map-explain" title={`Ask veeria to explain ${folderName(grp.id)}`} onClick={() => { useStore.setState({ agentOpen: true }); void useStore.getState().send(explainFolder(grp.id)); }}>Explain</button>
-            </div>
-          ))}
-          <svg className="vx-flow-edges" width={laid.w} height={laid.h}>
-            <defs>
-              <marker id="map-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="vx-arrow existing" /></marker>
-            </defs>
-            {laid.edges.map((e, i) => <path key={i} d={e.d} className={`vx-edge existing ${e.certain ? '' : 'guess'} ${hover && (e.from === hover || e.to === hover) ? 'hot' : ''}`} markerEnd="url(#map-arr)"><title>{`${e.calls} call${e.calls === 1 ? '' : 's'}${e.certain ? '' : ', some guessed by name'}`}</title></path>)}
-          </svg>
-          {g.modules.map((m) => {
-            const f = m.id;
-            const pos = laid.nodes[f];
-            if (!pos) return null;
-            const o = ownOf(own, f);
-            const lv = o.level;
-            return (
-              <button
-                key={f}
-                className={`vx-node own-${lv}`}
-                style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
-                onClick={() => useStore.getState().open(f)}
-                onMouseEnter={() => setHover(f)}
-                onMouseLeave={() => setHover(null)}
-                title={`${f}\n${LEVEL_LABEL[lv]} · ${o.score}%${m.symbols ? ` · ${m.symbols} functions` : ''}`}
-              >
-                <span className="vx-node-name mono">{f.split('/').pop()}</span>
-                <span className="vx-node-sub">
-                  <span className="vx-own-bar"><span style={{ width: `${o.score}%` }} /></span>
-                  <span className="mono">{o.score}%</span>
+      <ZoomCanvas width={laid.w} height={laid.h}>
+        {laid.groups.map((grp) => (
+          <div key={grp.id} className="vx-flow-group" style={{ left: grp.x, top: grp.y, width: grp.w, height: grp.h }}>
+            <span className="mono">{grp.id}</span>
+            <button className="vx-map-explain" title={`Ask veeria to explain ${folderName(grp.id)}`} onClick={() => { useStore.setState({ agentOpen: true }); void useStore.getState().send(explainFolder(grp.id)); }}>Explain</button>
+          </div>
+        ))}
+        <svg className="vx-flow-edges" width={laid.w} height={laid.h}>
+          <defs>
+            <marker id="map-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="vx-arrow existing" /></marker>
+          </defs>
+          {laid.edges.map((e, i) => <path key={i} d={e.d} className={`vx-edge existing ${e.certain ? '' : 'guess'} ${active && (e.from === active || e.to === active) ? 'hot' : ''}`} markerEnd="url(#map-arr)"><title>{`${e.calls} call${e.calls === 1 ? '' : 's'}${e.certain ? '' : ', some guessed by name'}`}</title></path>)}
+        </svg>
+        {g.modules.map((m) => {
+          const f = m.id;
+          const pos = laid.nodes[f];
+          if (!pos) return null;
+          const o = ownOf(own, f);
+          const lv = o.level;
+          return (
+            <button
+              key={f}
+              className={`vx-node own-${lv}`}
+              style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
+              onClick={() => useStore.getState().open(f)}
+              onMouseEnter={() => setHover(f)}
+              onMouseLeave={() => setHover(null)}
+              onFocus={(e) => {
+                setFocus(f);
+                e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }}
+              onBlur={() => setFocus((cur) => (cur === f ? null : cur))}
+              title={`${f}\n${LEVEL_LABEL[lv]} · ${o.score}%${m.symbols ? ` · ${m.symbols} functions` : ''}`}
+            >
+              <span className="vx-node-name mono">{f.split('/').pop()}</span>
+              <span className="vx-node-sub">
+                <span className="vx-own-bar"><span style={{ width: `${o.score}%` }} /></span>
+                <span className="mono">{o.score}%</span>
+              </span>
+              {active === f && (
+                <span className="vx-node-tip">
+                  <span className="mono">{f}</span>
+                  <span>{LEVEL_LABEL[lv]} · {o.score}%{m.symbols ? ` · ${m.symbols} functions` : ''}</span>
+                  <span className="muted">Click to open</span>
                 </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="vx-flow-foot muted">Dashed links are matched by name only. Hover a file for how you know it.</div>
+              )}
+            </button>
+          );
+        })}
+      </ZoomCanvas>
+      <div className="vx-flow-foot muted">Dashed links are matched by name only. Hover or focus a file for how you know it.</div>
     </div>
   );
 }

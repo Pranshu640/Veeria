@@ -1,0 +1,117 @@
+// Zoom, fit, pointer-wheel zoom, reduced motion, and keyboard focus details in Code map and Flow view.
+//   CHROME=/path/to/chrome URL=http://127.0.0.1:1420/ node e2e/flow-zoom.mjs
+import { chromium } from 'playwright-core';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+const errs = [];
+page.on('pageerror', (e) => errs.push(String(e)));
+
+let failed = 0;
+const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FAIL', label); if (!ok) failed++; };
+const pct = () => page.locator('.vx-zoom-pct').innerText();
+
+await page.goto(process.env.URL ?? 'http://127.0.0.1:1420/');
+await page.waitForTimeout(1500);
+
+// 1. Open Code map
+await page.evaluate(() => window.__store.getState().open('veeria://learn'));
+await page.waitForSelector('.vx-node', { timeout: 10000 });
+await page.waitForSelector('.vx-zoom-bar', { timeout: 5000 });
+
+check('code map starts at 100%', (await pct()).trim() === '100%');
+
+const baseSize = await page.evaluate(() => {
+  const s = document.querySelector('.vx-flow-sizer');
+  return { w: s.clientWidth, h: s.clientHeight };
+});
+
+// Zoom in button grows sizer so edges remain reachable
+await page.getByRole('button', { name: 'Zoom in' }).click();
+check('code map zoom in updates percentage', (await pct()).trim() === '125%');
+const zoomedSize = await page.evaluate(() => {
+  const s = document.querySelector('.vx-flow-sizer');
+  return { w: s.clientWidth, h: s.clientHeight };
+});
+check('scroll area grows with zoom', zoomedSize.w > baseSize.w && zoomedSize.h > baseSize.h);
+
+// Reduced motion disables stage transition
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const transitionDur = await page.evaluate(() => getComputedStyle(document.querySelector('.vx-flow-stage')).transitionDuration);
+check('reduced motion disables animation', transitionDur === '0s');
+await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+// 100% reset button
+await page.getByRole('button', { name: 'Reset zoom to 100%' }).click();
+check('code map 100% resets zoom', (await pct()).trim() === '100%');
+
+// Zoom out button
+await page.getByRole('button', { name: 'Zoom out' }).click();
+check('code map zoom out updates percentage', (await pct()).trim() === '80%');
+
+// Fit button shows whole drawing in the panel
+await page.getByRole('button', { name: 'Fit to window' }).click();
+const fitCheck = await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  const s = document.querySelector('.vx-flow-sizer');
+  return s.clientWidth <= c.clientWidth && s.clientHeight <= c.clientHeight;
+});
+check('code map fit shows whole drawing in panel', fitCheck);
+
+// Reset to 100% then test Ctrl+wheel zooms and normal wheel does not
+await page.getByRole('button', { name: 'Reset zoom to 100%' }).click();
+const canvasBox = await page.locator('.vx-flow-canvas').boundingBox();
+await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2);
+await page.mouse.wheel(0, -120);
+await page.waitForTimeout(100);
+check('normal wheel does not zoom', (await pct()).trim() === '100%');
+
+await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new WheelEvent('wheel', { deltaY: -150, ctrlKey: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+});
+await page.waitForTimeout(100);
+check('ctrl+wheel zooms in', Number((await pct()).replace('%', '')) > 100);
+
+// Keyboard shortcut resets to 100%
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+await page.keyboard.press(`${mod}+Alt+0`);
+await page.waitForTimeout(100);
+check('keyboard shortcut resets zoom to 100%', (await pct()).trim() === '100%');
+
+// Keyboard Tab / focus on node shows details and highlights edges
+await page.locator('.vx-node').first().focus();
+await page.waitForTimeout(100);
+check('code map node focus shows details', await page.locator('.vx-node-tip').isVisible());
+check('code map node focus highlights connected edges', (await page.locator('.vx-edge.hot').count()) > 0);
+
+// 2. Flow view
+await page.evaluate(() => window.__store.getState().closeTab('veeria://learn'));
+await page.getByText('Add login with email and password').click();
+await page.getByText('Answer and plan').click({ timeout: 15000 });
+await page.getByText('Approve plan').click({ timeout: 15000 });
+await page.waitForFunction(() => !!window.__store.getState().graph && Object.keys(window.__store.getState().hunks).length > 0, null, { timeout: 15000 });
+await page.evaluate(() => window.__store.getState().open('flow://plan'));
+await page.waitForSelector('.vx-node', { timeout: 10000 });
+
+check('flow view has zoom controls', (await page.locator('.vx-zoom-bar button').count()) === 4);
+await page.getByRole('button', { name: 'Zoom in' }).click();
+check('flow view zoom in works', (await pct()).trim() === '125%');
+await page.getByRole('button', { name: 'Fit to window' }).click();
+const flowFit = await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  const s = document.querySelector('.vx-flow-sizer');
+  return s.clientWidth <= c.clientWidth && s.clientHeight <= c.clientHeight;
+});
+check('flow view fit works', flowFit);
+
+// Focus a flow node
+await page.locator('.vx-node').first().focus();
+await page.waitForTimeout(100);
+check('flow view node focus highlights edges', (await page.locator('.vx-edge.hot').count()) > 0);
+
+check('no page errors', errs.length === 0);
+if (errs.length) console.log(errs.join('\n'));
+await browser.close();
+process.exit(failed ? 1 : 0);
