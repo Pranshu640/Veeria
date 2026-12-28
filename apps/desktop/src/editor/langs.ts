@@ -130,6 +130,12 @@ export interface Problem {
 
 export const useProblems = create<{ items: Problem[] }>(() => ({ items: [] }));
 
+// Expose diagnostics for browser demo smoke tests.
+if (!('__TAURI_INTERNALS__' in window)) {
+  (window as unknown as { __problems: typeof useProblems }).__problems = useProblems;
+}
+
+
 function collect() {
   const items: Problem[] = [];
   for (const m of monaco.editor.getModelMarkers({})) {
