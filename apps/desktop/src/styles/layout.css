@@ -241,7 +241,7 @@
 .vx-flow-stage.animate { transition: transform 0.12s ease-out; }
 .vx-zoom-bar {
   position: absolute; right: 12px; bottom: 12px; z-index: 20;
-  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px;
   background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: var(--shadow-1);
 }
 .vx-zoom-pct { min-width: 46px; justify-content: center; }

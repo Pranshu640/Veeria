@@ -139,6 +139,7 @@ function TourFlow() {
                 onMouseEnter={() => setHover(n.id)}
                 onMouseLeave={() => setHover(null)}
                 onFocus={(e) => {
+                  setHover(null);
                   setFocus(n.id);
                   e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                 }}
@@ -284,6 +285,7 @@ function PlanFlow({ compact }: { compact?: boolean }) {
                 onMouseEnter={() => setHover(n.id)}
                 onMouseLeave={() => setHover(null)}
                 onFocus={(e) => {
+                  setHover(null);
                   setFocus(n.id);
                   e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                 }}

@@ -51,10 +51,11 @@ check('code map zoom out updates percentage', (await pct()).trim() === '80%');
 
 // Fit button shows whole drawing in the panel
 await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(200);
 const fitCheck = await page.evaluate(() => {
-  const c = document.querySelector('.vx-flow-canvas');
-  const s = document.querySelector('.vx-flow-sizer');
-  return s.clientWidth <= c.clientWidth && s.clientHeight <= c.clientHeight;
+  const c = document.querySelector('.vx-flow-canvas').getBoundingClientRect();
+  const st = document.querySelector('.vx-flow-stage').getBoundingClientRect();
+  return st.width <= c.width && st.height <= c.height;
 });
 check('code map fit shows whole drawing in panel', fitCheck);
 
@@ -99,10 +100,11 @@ check('flow view has zoom controls', (await page.locator('.vx-zoom-bar button').
 await page.getByRole('button', { name: 'Zoom in' }).click();
 check('flow view zoom in works', (await pct()).trim() === '125%');
 await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(200);
 const flowFit = await page.evaluate(() => {
-  const c = document.querySelector('.vx-flow-canvas');
-  const s = document.querySelector('.vx-flow-sizer');
-  return s.clientWidth <= c.clientWidth && s.clientHeight <= c.clientHeight;
+  const c = document.querySelector('.vx-flow-canvas').getBoundingClientRect();
+  const st = document.querySelector('.vx-flow-stage').getBoundingClientRect();
+  return st.width <= c.width && st.height <= c.height;
 });
 check('flow view fit works', flowFit);
 

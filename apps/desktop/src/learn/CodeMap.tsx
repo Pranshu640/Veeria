@@ -120,6 +120,7 @@ export function CodeMap() {
               onMouseEnter={() => setHover(f)}
               onMouseLeave={() => setHover(null)}
               onFocus={(e) => {
+                setHover(null);
                 setFocus(f);
                 e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
               }}
