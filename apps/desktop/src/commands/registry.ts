@@ -12,7 +12,7 @@ import { monaco } from '../editor/monaco';
 import { startCatchUp } from '../learn/catchup';
 import { useLearn } from '../learn/data';
 import { openStory } from '../learn/StoryCard';
-import { openReview } from '../agent/brief';
+import { openReview, useBrief } from '../agent/brief';
 import { cycleThread, focusComposer } from '../agent/threadNav';
 
 function activeEditor() {
@@ -58,6 +58,15 @@ export interface Command {
 const st = () => useStore.getState();
 const hasProject = () => !!st().project;
 const hasFile = () => !!st().active && !isViewTab(st().active!);
+const hasDiagram = () => {
+  const s = st();
+  if (!s.project) return false;
+  if (usePrefs.getState().layout === 'agent') {
+    return useBrief.getState().tab === 'map' && !!(s.tour || (s.graph && s.plan));
+  }
+  return s.active === FLOW_TAB || s.active === 'veeria://learn';
+};
+const flowZoom = (detail: 'in' | 'out' | 'reset' | 'fit') => window.dispatchEvent(new CustomEvent('vx-flow-zoom', { detail }));
 const zoom = (d: number) => {
   const p = usePrefs.getState();
   p.setPref('editorFontSize', Math.min(24, Math.max(10, p.editorFontSize + d)));
@@ -140,6 +149,10 @@ export const COMMANDS: Command[] = [
   { id: 'view.zoomIn', title: 'Larger editor text', category: 'View', keys: ['mod+='], menu: 'view', run: () => zoom(1) },
   { id: 'view.zoomOut', title: 'Smaller editor text', category: 'View', keys: ['mod+-'], menu: 'view', run: () => zoom(-1) },
   { id: 'view.zoomReset', title: 'Reset editor text size', category: 'View', keys: ['mod+0'], menu: 'view', run: () => usePrefs.getState().setPref('editorFontSize', 13) },
+  { id: 'flow.zoomIn', title: 'Diagram: zoom in', category: 'View', keys: ['mod+alt+='], when: hasDiagram, run: () => flowZoom('in') },
+  { id: 'flow.zoomOut', title: 'Diagram: zoom out', category: 'View', keys: ['mod+alt+-'], when: hasDiagram, run: () => flowZoom('out') },
+  { id: 'flow.zoomReset', title: 'Diagram: reset zoom (100%)', category: 'View', keys: ['mod+alt+0'], when: hasDiagram, run: () => flowZoom('reset') },
+  { id: 'flow.fit', title: 'Diagram: fit to window', category: 'View', keys: ['mod+alt+f'], when: hasDiagram, run: () => flowZoom('fit') },
   { id: 'view.reloadTree', title: 'Reload file tree', category: 'View', icon: 'undo', when: hasProject, run: () => void st().loadTree() },
 
   // Go
@@ -287,15 +300,46 @@ export function showChord(chord: string): string {
   return [...new Set(parts.map((p) => m[p]))].concat(k).join('+');
 }
 
+/** "mod+shift+t" as WAI-ARIA aria-keyshortcuts tokens ("Meta+Shift+T" / "Control+Shift+T"). */
+export function ariaChord(chord: string): string {
+  const parts = chord.toLowerCase().split('+');
+  let key = parts.pop()!;
+  if (key === '') { key = '+'; while (parts.length && parts[parts.length - 1] === '') parts.pop(); }
+  const modMap: Record<string, string> = {
+    mod: isMac ? 'Meta' : 'Control',
+    ctrl: 'Control',
+    meta: 'Meta',
+    alt: 'Alt',
+    shift: 'Shift',
+  };
+  const keyMap: Record<string, string> = {
+    enter: 'Enter', tab: 'Tab', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown',
+    escape: 'Escape', space: 'Space', backspace: 'Backspace', delete: 'Delete',
+  };
+  const mods = parts.map((p) => modMap[p]).filter(Boolean);
+  const k = keyMap[key] ?? (key.length === 1 ? key : key[0].toUpperCase() + key.slice(1));
+  return [...mods, k].join('+');
+}
+
 export function shortcutOf(id: string): string | undefined {
   const c = byId.get(id);
   const k = c && keysOf(c)[0];
   return k ? showChord(k) : undefined;
 }
 
+export function ariaShortcutOf(id: string): string | undefined {
+  const c = byId.get(id);
+  const k = c && keysOf(c)[0];
+  return k ? ariaChord(k) : undefined;
+}
+
 /** shortcutOf for a component: re-renders when the user rebinds the command. */
 export function useShortcut(id: string): string | undefined {
   return useSyncExternalStore((fn) => { const off = onKeysChange(fn); return () => { off(); }; }, () => shortcutOf(id));
+}
+
+export function useAriaShortcut(id: string): string | undefined {
+  return useSyncExternalStore((fn) => { const off = onKeysChange(fn); return () => { off(); }; }, () => ariaShortcutOf(id));
 }
 
 /* ---------- Running ---------- */

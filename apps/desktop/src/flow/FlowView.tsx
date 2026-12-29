@@ -5,6 +5,7 @@ import { useStore, stepHunks } from '../state/store';
 import { Icon } from '../shell/Icon';
 import { Lumi } from '../lumi/Lumi';
 import { agentMode, reveal } from '../agent/brief';
+import { ZoomCanvas } from './ZoomCanvas';
 
 const elk = new ELK();
 const NW = 196;
@@ -90,6 +91,9 @@ function TourFlow() {
   const theme = useStore((s) => s.theme);
   const { graph, nodeOf } = useMemo(() => tourGraph(tour.walk.stops), [tour.walk]);
   const [laid, setLaid] = useState<Laid | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const active = hover ?? focus;
   useEffect(() => {
     let live = true;
     void layout(graph, 'file').then((l) => { if (live) setLaid(l); });
@@ -105,37 +109,58 @@ function TourFlow() {
         <span style={{ flex: 1 }} />
         <button className="btn sm ghost" onClick={() => useStore.getState().endTour()}>End walkthrough</button>
       </div>
-      <div className="vx-flow-canvas">
-        {laid && (
-          <div className="vx-flow-stage" style={{ width: laid.w, height: laid.h }}>
-            {laid.groups.map((g) => (
-              <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}><span className="mono">{g.id}</span></div>
-            ))}
-            <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
-              <defs>
-                <marker id="arr-tour" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="vx-arrow existing" /></marker>
-              </defs>
-              {graph.edges.map((e) => {
-                const p = laid.edges[e.id];
-                if (!p) return null;
-                const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
-                return <path key={e.id} d={d} className={`vx-edge existing ${e.to === here ? 'hot' : ''}`} markerEnd="url(#arr-tour)" />;
-              })}
-            </svg>
-            {graph.nodes.map((n) => {
-              const pos = laid.nodes[n.id];
-              if (!pos) return null;
-              const st = n.id === here ? 'review' : seen.has(n.id) ? 'added' : 'planned';
-              return (
-                <button key={n.id} className={`vx-node st-${st}`} style={{ left: pos.x, top: pos.y, width: NW, height: NH }} onClick={() => useStore.getState().tourGo(nodeOf.indexOf(n.id))} title={`${n.file}\nclick to go to this stop`}>
-                  <span className="vx-node-name mono">{n.name}</span>
-                  <span className="vx-node-sub"><span className="vx-ellipsis">{n.file.split('/').pop()}</span>{n.id === here && <Icon name="dot" size={10} color="var(--lamp-edge)" />}</span>
-                </button>
-              );
+      {laid ? (
+        <ZoomCanvas width={laid.w} height={laid.h}>
+          {laid.groups.map((g) => (
+            <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}><span className="mono">{g.id}</span></div>
+          ))}
+          <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
+            <defs>
+              <marker id="arr-tour" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="vx-arrow existing" /></marker>
+            </defs>
+            {graph.edges.map((e) => {
+              const p = laid.edges[e.id];
+              if (!p) return null;
+              const hot = e.to === here || (active && (e.from === active || e.to === active));
+              const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
+              return <path key={e.id} d={d} className={`vx-edge existing ${hot ? 'hot' : ''}`} markerEnd="url(#arr-tour)" />;
             })}
-          </div>
-        )}
-      </div>
+          </svg>
+          {graph.nodes.map((n) => {
+            const pos = laid.nodes[n.id];
+            if (!pos) return null;
+            const st = n.id === here ? 'review' : seen.has(n.id) ? 'added' : 'planned';
+            return (
+              <button
+                key={n.id}
+                className={`vx-node st-${st}`}
+                style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
+                onClick={() => useStore.getState().tourGo(nodeOf.indexOf(n.id))}
+                onMouseEnter={() => setHover(n.id)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={(e) => {
+                  setHover(null);
+                  setFocus(n.id);
+                  e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }}
+                onBlur={() => setFocus((cur) => (cur === n.id ? null : cur))}
+                title={`${n.file}\nclick to go to this stop`}
+              >
+                <span className="vx-node-name mono">{n.name}</span>
+                <span className="vx-node-sub"><span className="vx-ellipsis">{n.file.split('/').pop()}</span>{n.id === here && <Icon name="dot" size={10} color="var(--lamp-edge)" />}</span>
+                {active === n.id && (
+                  <span className="vx-node-tip">
+                    <span className="mono">{n.file}</span>
+                    <span className="muted">Click to go to this stop</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </ZoomCanvas>
+      ) : (
+        <div className="vx-flow-canvas" />
+      )}
     </div>
   );
 }
@@ -154,6 +179,8 @@ function PlanFlow({ compact }: { compact?: boolean }) {
   const [groupBy, setGroupBy] = useState<'layer' | 'file'>('layer');
   const [laid, setLaid] = useState<Laid | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const active = hover ?? focus;
 
   // A slower layout of an older graph must not land on top of the newest one.
   useEffect(() => {
@@ -222,63 +249,69 @@ function PlanFlow({ compact }: { compact?: boolean }) {
         ))}
         <span className="vx-legend-item"><svg width="24" height="8"><path d="M0 4h24" stroke="var(--text-3)" strokeDasharray="2 3" strokeWidth="1.5" /></svg>maybe (dynamic call)</span>
       </div>
-      <div className="vx-flow-canvas">
-        {laid && (
-          <div className="vx-flow-stage" style={{ width: laid.w, height: laid.h }}>
-            {laid.groups.map((g) => (
-              <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
-                <span className="mono">{g.id}</span>
-              </div>
-            ))}
-            <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
-              <defs>
-                {['existing', 'new', 'removed', 'maybe'].map((k) => (
-                  <marker key={k} id={`arr-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-                    <path d="M0 0L8 4L0 8z" className={`vx-arrow ${k}`} />
-                  </marker>
-                ))}
-              </defs>
-              {graph.edges.map((e) => {
-                const p = laid.edges[e.id];
-                if (!p) return null;
-                const hot = hover && (e.from === hover || e.to === hover);
-                const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
-                return <path key={e.id} d={d} className={`vx-edge ${e.status} ${hot ? 'hot' : ''}`} markerEnd={`url(#arr-${e.status})`} />;
-              })}
-            </svg>
-            {graph.nodes.map((n) => {
-              const pos = laid.nodes[n.id];
-              if (!pos) return null;
-              const st = status[n.id];
-              return (
-                <button
-                  key={n.id}
-                  className={`vx-node st-${st.s} ${n.id === graph.rootId ? 'root' : ''}`}
-                  style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
-                  onClick={() => openNode(n)}
-                  onMouseEnter={() => setHover(n.id)}
-                  onMouseLeave={() => setHover(null)}
-                >
-                  <span className="vx-node-name mono">{n.name}{n.id === graph.rootId && <span className="vx-node-entry">entry</span>}</span>
-                  <span className="vx-node-sub">
-                    <span className="vx-ellipsis">{n.file.split('/').pop()}</span>
-                    {st.total > 0 && <span className="mono">{st.decided}/{st.total}</span>}
-                    {st.s === 'review' && <Icon name="dot" size={10} color="var(--lamp-edge)" />}
-                  </span>
-                  {hover === n.id && (n.signatureAfter || n.reason) && (
-                    <span className="vx-node-tip">
-                      {n.signatureBefore && n.signatureBefore !== n.signatureAfter && <span className="mono" style={{ textDecoration: 'line-through', color: 'var(--removed)' }}>{n.signatureBefore}</span>}
-                      {n.signatureAfter && <span className="mono">{n.signatureAfter}</span>}
-                      {n.reason && <span className="muted">{n.reason}</span>}
-                      <span className="muted">{STATUS_LABEL[st.s]} · click to open</span>
-                    </span>
-                  )}
-                </button>
-              );
+      {laid ? (
+        <ZoomCanvas width={laid.w} height={laid.h}>
+          {laid.groups.map((g) => (
+            <div key={g.id} className="vx-flow-group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
+              <span className="mono">{g.id}</span>
+            </div>
+          ))}
+          <svg className="vx-flow-edges" width={laid.w} height={laid.h} key={theme}>
+            <defs>
+              {['existing', 'new', 'removed', 'maybe'].map((k) => (
+                <marker key={k} id={`arr-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                  <path d="M0 0L8 4L0 8z" className={`vx-arrow ${k}`} />
+                </marker>
+              ))}
+            </defs>
+            {graph.edges.map((e) => {
+              const p = laid.edges[e.id];
+              if (!p) return null;
+              const hot = active && (e.from === active || e.to === active);
+              const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${pt.x} ${pt.y}`).join(' ');
+              return <path key={e.id} d={d} className={`vx-edge ${e.status} ${hot ? 'hot' : ''}`} markerEnd={`url(#arr-${e.status})`} />;
             })}
-          </div>
-        )}
-      </div>
+          </svg>
+          {graph.nodes.map((n) => {
+            const pos = laid.nodes[n.id];
+            if (!pos) return null;
+            const st = status[n.id];
+            return (
+              <button
+                key={n.id}
+                className={`vx-node st-${st.s} ${n.id === graph.rootId ? 'root' : ''}`}
+                style={{ left: pos.x, top: pos.y, width: NW, height: NH }}
+                onClick={() => openNode(n)}
+                onMouseEnter={() => setHover(n.id)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={(e) => {
+                  setHover(null);
+                  setFocus(n.id);
+                  e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }}
+                onBlur={() => setFocus((cur) => (cur === n.id ? null : cur))}
+              >
+                <span className="vx-node-name mono">{n.name}{n.id === graph.rootId && <span className="vx-node-entry">entry</span>}</span>
+                <span className="vx-node-sub">
+                  <span className="vx-ellipsis">{n.file.split('/').pop()}</span>
+                  {st.total > 0 && <span className="mono">{st.decided}/{st.total}</span>}
+                  {st.s === 'review' && <Icon name="dot" size={10} color="var(--lamp-edge)" />}
+                </span>
+                {active === n.id && (n.signatureAfter || n.reason) && (
+                  <span className="vx-node-tip">
+                    {n.signatureBefore && n.signatureBefore !== n.signatureAfter && <span className="mono" style={{ textDecoration: 'line-through', color: 'var(--removed)' }}>{n.signatureBefore}</span>}
+                    {n.signatureAfter && <span className="mono">{n.signatureAfter}</span>}
+                    {n.reason && <span className="muted">{n.reason}</span>}
+                    <span className="muted">{STATUS_LABEL[st.s]} · click to open</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </ZoomCanvas>
+      ) : (
+        <div className="vx-flow-canvas" />
+      )}
     </div>
   );
 }
