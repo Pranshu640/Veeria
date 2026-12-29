@@ -75,16 +75,72 @@ await page.evaluate(() => {
 await page.waitForTimeout(100);
 check('ctrl+wheel zooms in', Number((await pct()).replace('%', '')) > 100);
 
+// Fit button twice, then Ctrl+wheel should not jump to top-left
+await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(200);
+await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(200);
+await page.getByRole('button', { name: 'Reset zoom to 100%' }).click();
+await page.waitForTimeout(200);
+await page.getByRole('button', { name: 'Zoom in' }).click();
+await page.waitForTimeout(200);
+await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  c.scrollLeft = 40;
+  c.scrollTop = 40;
+});
+// Fit twice at same zoom, then zoom in & Ctrl+wheel at center
+await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(150);
+await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(150);
+await page.getByRole('button', { name: 'Zoom in' }).click();
+await page.getByRole('button', { name: 'Zoom in' }).click();
+await page.waitForTimeout(200);
+await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  c.scrollLeft = 50;
+  c.scrollTop = 50;
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new WheelEvent('wheel', { deltaY: -150, ctrlKey: true, clientX: r.left + r.width * 0.75, clientY: r.top + r.height * 0.75, bubbles: true, cancelable: true }));
+});
+await page.waitForTimeout(100);
+const afterFitTwice = await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas');
+  return { left: c.scrollLeft, top: c.scrollTop };
+});
+check('fit twice followed by ctrl+wheel keeps pointer anchor instead of jumping to 0,0', afterFitTwice.left > 0 || afterFitTwice.top > 0);
+
+// Fit on a large map (short panel forces scale < 20% while staying >= 5% min)
+await page.setViewportSize({ width: 1280, height: 260 });
+await page.waitForTimeout(150);
+await page.getByRole('button', { name: 'Fit to window' }).click();
+await page.waitForTimeout(200);
+const largeMapFit = await page.evaluate(() => {
+  const c = document.querySelector('.vx-flow-canvas').getBoundingClientRect();
+  const st = document.querySelector('.vx-flow-stage').getBoundingClientRect();
+  const z = Number(document.querySelector('.vx-zoom-pct').textContent.replace('%', ''));
+  return { z, fits: st.width <= c.width && st.height <= c.height };
+});
+check('fit scales below 20% on a large map', largeMapFit.z < 20 && largeMapFit.fits);
+await page.setViewportSize({ width: 1280, height: 760 });
+await page.waitForTimeout(150);
+
 // Keyboard shortcut resets to 100%
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 await page.keyboard.press(`${mod}+Alt+0`);
 await page.waitForTimeout(100);
 check('keyboard shortcut resets zoom to 100%', (await pct()).trim() === '100%');
 
-// Keyboard Tab / focus on node shows details and highlights edges
-await page.locator('.vx-node').first().focus();
+// Hover node A, then Tab/focus to node B: focus must win over stale hover
+const nodes = page.locator('.vx-node');
+await nodes.nth(0).hover();
 await page.waitForTimeout(100);
-check('code map node focus shows details', await page.locator('.vx-node-tip').isVisible());
+const tipA = await page.locator('.vx-node-tip').innerText();
+await nodes.nth(1).focus();
+await page.waitForTimeout(100);
+const tipB = await page.locator('.vx-node-tip').innerText();
+check('code map node focus shows details and replaces stale hover', tipA !== tipB && tipB.length > 0);
 check('code map node focus highlights connected edges', (await page.locator('.vx-edge.hot').count()) > 0);
 
 // 2. Flow view
@@ -108,8 +164,11 @@ const flowFit = await page.evaluate(() => {
 });
 check('flow view fit works', flowFit);
 
-// Focus a flow node
-await page.locator('.vx-node').first().focus();
+// Hover node A then focus node B in Flow view
+const flowNodes = page.locator('.vx-node');
+await flowNodes.nth(0).hover();
+await page.waitForTimeout(100);
+await flowNodes.nth(1).focus();
 await page.waitForTimeout(100);
 check('flow view node focus highlights edges', (await page.locator('.vx-edge.hot').count()) > 0);
 
