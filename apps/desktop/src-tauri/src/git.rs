@@ -100,12 +100,14 @@ pub async fn git_status(cwd: String) -> Result<GitStatus, String> {
             .map(|(a, b)| (a.to_string(), b.trim_end_matches(']').to_string()))
             .unwrap_or((head.clone(), String::new()));
         let names = names.trim_start_matches("No commits yet on ").to_string();
-        match names.split_once("...") {
-            Some((b, u)) => {
-                st.branch = b.into();
-                st.upstream = Some(u.into());
+        if names != "HEAD (no branch)" {
+            match names.split_once("...") {
+                Some((b, u)) => {
+                    st.branch = b.into();
+                    st.upstream = Some(u.into());
+                }
+                None => st.branch = names,
             }
-            None => st.branch = names,
         }
         for c in counts.split(", ") {
             if let Some(n) = c.strip_prefix("ahead ") {
@@ -222,7 +224,14 @@ pub struct GitBranch {
 
 #[tauri::command]
 pub async fn git_branches(cwd: String) -> Result<Vec<GitBranch>, String> {
-    let raw = git(&cwd, &["branch", "--format=%(HEAD)%(refname:short)"])?;
+    let raw = git(
+        &cwd,
+        &[
+            "for-each-ref",
+            "refs/heads",
+            "--format=%(HEAD)%(refname:short)",
+        ],
+    )?;
     Ok(raw
         .lines()
         .filter(|l| !l.is_empty())
@@ -399,6 +408,63 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "edited");
         assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "edited");
         assert!(d.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn status_and_branches_on_a_branch() {
+        let d = repo("branch");
+        let s = d.to_str().unwrap();
+        fs::write(d.join("a.txt"), "a").unwrap();
+        git(s, &["add", "-A"]).unwrap();
+        git(s, &["commit", "-q", "-m", "base"]).unwrap();
+        git(s, &["branch", "-m", "main"]).unwrap();
+        git(s, &["switch", "-q", "-c", "feature"]).unwrap();
+
+        let st = git_status(s.to_string()).await.unwrap();
+        assert_eq!(st.branch, "feature");
+        let branches = git_branches(s.to_string()).await.unwrap();
+        let listed: Vec<(String, bool)> =
+            branches.into_iter().map(|b| (b.name, b.current)).collect();
+        assert_eq!(
+            listed,
+            [("feature".to_string(), true), ("main".to_string(), false)]
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn detached_head_is_not_a_branch() {
+        let d = repo("detached");
+        let s = d.to_str().unwrap();
+        fs::write(d.join("a.txt"), "a").unwrap();
+        git(s, &["add", "-A"]).unwrap();
+        git(s, &["commit", "-q", "-m", "base"]).unwrap();
+        git(s, &["branch", "-m", "main"]).unwrap();
+        git(s, &["checkout", "-q", "--detach"]).unwrap();
+
+        let st = git_status(s.to_string()).await.unwrap();
+        assert_eq!(st.branch, "");
+        let branches = git_branches(s.to_string()).await.unwrap();
+        let listed: Vec<(String, bool)> =
+            branches.into_iter().map(|b| (b.name, b.current)).collect();
+        assert_eq!(listed, [("main".to_string(), false)]);
+
+        git_checkout(s.to_string(), "from-detached".into(), true)
+            .await
+            .unwrap();
+        let st = git_status(s.to_string()).await.unwrap();
+        assert_eq!(st.branch, "from-detached");
+        let branches = git_branches(s.to_string()).await.unwrap();
+        let listed: Vec<(String, bool)> =
+            branches.into_iter().map(|b| (b.name, b.current)).collect();
+        assert_eq!(
+            listed,
+            [
+                ("from-detached".to_string(), true),
+                ("main".to_string(), false)
+            ]
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
