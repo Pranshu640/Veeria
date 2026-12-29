@@ -1,10 +1,10 @@
 name: Web
 on:
-  pull_request:
-    paths: ['apps/web/**', 'apps/desktop/**', 'packages/contracts/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
+  # On a pull request this only runs through full-checks.yml, when a maintainer asks for it.
+  workflow_call:
   push:
     branches: [main]
-    paths: ['apps/web/**', 'apps/desktop/**', 'packages/contracts/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'apps/desktop/**', 'packages/contracts/**', 'docs/images/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:

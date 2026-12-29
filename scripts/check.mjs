@@ -34,6 +34,7 @@ const steps = [
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
   // The onboarding sample must work on a machine with only Node (VEE-081).
   { name: 'test sample', cmd: 'node --test', cwd: join(desktop, 'sample/taskly') },
+  { name: 'test scripts', cmd: 'node --test "scripts/*.test.mjs"', cwd: root },
   // Every script in e2e/, so a new one can't be left out.
   { name: 'smoke ui', smoke: readdirSync(join(desktop, 'e2e')).filter((f) => f.endsWith('.mjs')).sort().map((f) => `e2e/${f}`), slow: true },
 ];

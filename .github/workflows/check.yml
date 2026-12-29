@@ -1,11 +1,20 @@
-# VEE-037 T3: runs `pnpm check` (the same one-command check as locally) on every PR and on main.
+# VEE-037 T3: runs `pnpm check` (the same one-command check as locally) on main.
+# On a pull request it only runs through full-checks.yml, when a maintainer asks for it.
 name: check
 
 on:
-  pull_request:
+  workflow_call:
+    inputs:
+      all-systems:
+        description: Also run on macOS and Windows
+        type: boolean
+        default: true
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: check-${{ github.ref }}
@@ -17,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: ${{ fromJSON((github.event_name != 'pull_request' || inputs.all-systems) && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -63,6 +72,7 @@ jobs:
   # engine and the desktop shell, and the engine tests.
   windows:
     name: check (windows-latest)
+    if: github.event_name != 'pull_request' || inputs.all-systems
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:

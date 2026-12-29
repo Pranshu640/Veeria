@@ -6,9 +6,11 @@ name: release
 on:
   release:
     types: [published]
-  # Packaging changes are built on their PR too (nothing is uploaded without a tag).
+  # Packaging changes are built on their PR too, once a maintainer adds the run-checks label
+  # (nothing is uploaded without a tag).
   pull_request:
-    paths: ['.github/workflows/release.yml', 'apps/desktop/src-tauri/**', 'scripts/fetch-*.mjs']
+    types: [labeled]
+    paths: ['.github/workflows/release.yml', 'apps/desktop/src-tauri/**', 'packaging/**', 'scripts/fetch-*.mjs']
   workflow_dispatch:
     inputs:
       tag:
@@ -25,6 +27,7 @@ permissions:
 jobs:
   bundle:
     name: bundle (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-checks'
     strategy:
       fail-fast: false
       matrix:

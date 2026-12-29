@@ -77,7 +77,7 @@ pnpm --filter @veeria/desktop bundle          # packaged app
 pnpm release:mac                              # signed + notarized DMG (Mac only, see docs/release-mac.md)
 ```
 
-Checks (CI runs `pnpm check` on Ubuntu and macOS for every PR):
+Checks (on a PR, CI runs them only after a maintainer adds the `run-checks` label, so run them yourself first):
 
 ```sh
 pnpm check                 # everything: fmt, build ui, clippy -D warnings, cargo test, typecheck, sample test, e2e smoke
@@ -101,6 +101,10 @@ some containers; it passes in CI.
 - PRs are merged with a merge commit (no squash), so commits stay in history.
 - Use `.github/pull_request_template.md` for the PR body and run `pnpm check`
   before opening it.
+- Contributors: every PR solves one open issue assigned to its author, stays
+  within the size limit and shows proof. `scripts/pr-rules.mjs` checks this on
+  each PR; the rules are in `CONTRIBUTING.md`. Never tick a box in the form for
+  something the person has not done.
 - Planning notes stay out of git (`docs/tickets/` is gitignored).
 - Never commit binaries, keys, `.env` files or build output.
 
@@ -110,7 +114,7 @@ some containers; it passes in CI.
 - veeria owns all storage in `veeria.db`. OpenCode is inference only and runs in a throwaway folder.
 - Protocol changes start in `crates/veeria-protocol`, then regenerate contracts; the UI imports from `@veeria/contracts`.
 - Engine: no new `lock().unwrap()`; handle poisoned locks like the existing code. `clippy -D warnings` must pass.
-- UI: keep the demo engine (`src/demo`) in step with real engine events so the browser build and e2e keep working. New UI flows get an e2e script and an entry in `scripts/check.mjs`.
+- UI: keep the demo engine (`src/demo`) in step with real engine events so the browser build and e2e keep working. New UI flows get a script in `apps/desktop/e2e`; `pnpm check` runs them all.
 - Design: neutral grey dark theme, one accent (lamp yellow), 4px grid, weights 400/500, sentence case, no pills, glows or emoji. The mascot is an unnamed pixel cat; the agent is named "veeria".
 - Copy: professional developer tool. Avoid "student", "coursework", "classroom".
 - Keyboard hints use the shortcut registry (`useShortcut`), not hard-coded chords.

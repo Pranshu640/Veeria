@@ -1,0 +1,70 @@
+# Runs the checks that a pull request's files can affect. Called by pull-request.yml only.
+name: full checks (called)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: full-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The scripts that decide come from main. Only a maintainer's own pull request brings its own.
+  SCRIPTS_REF: ${{ contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association) && github.sha || github.event.repository.default_branch }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      all-systems: ${{ steps.plan.outputs.all-systems }}
+      web: ${{ steps.plan.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SCRIPTS_REF }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: plan
+        run: node scripts/check-plan.mjs plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    uses: ./.github/workflows/check.yml
+    with:
+      all-systems: ${{ needs.plan.outputs.all-systems == 'true' }}
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
+    uses: ./.github/workflows/web.yml
+
+  # The one check the ruleset requires. It passes only if everything planned ran and passed.
+  passed:
+    needs: [plan, desktop, web]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SCRIPTS_REF }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - run: node scripts/check-plan.mjs gate
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          DESKTOP_PLANNED: ${{ needs.plan.outputs.desktop }}
+          DESKTOP_RESULT: ${{ needs.desktop.result }}
+          WEB_PLANNED: ${{ needs.plan.outputs.web }}
+          WEB_RESULT: ${{ needs.web.result }}

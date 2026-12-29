@@ -1,0 +1,23 @@
+# The heavy checks run on a pull request only when a maintainer adds the run-checks label.
+# Until then, and again after every new commit, "Full checks / passed" doesn't exist for the
+# latest commit, so a ruleset that requires it keeps the pull request from being merged.
+#
+# Two things keep that true, so don't change them lightly:
+# - There is no `synchronize` here. To test new commits, take the label off and add it again.
+# - The jobs sit in a called workflow. GitHub reports a skipped job as passed, but when this
+#   caller is skipped for another label it reports only "Full checks", never "Full checks / passed".
+name: full checks
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  full:
+    name: Full checks
+    if: github.event.label.name == 'run-checks'
+    uses: ./.github/workflows/full-checks.yml
