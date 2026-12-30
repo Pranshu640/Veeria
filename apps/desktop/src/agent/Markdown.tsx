@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { isWebLink, openExternal } from '../core/external';
 
 /**
@@ -177,6 +177,35 @@ function parseList(lines: string[], i: number, out: Block[]): number {
   return i;
 }
 
+function CodeBlock({ text }: { text: string }) {
+  const [label, setLabel] = useState('Copy');
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    setLabel('Copy');
+    return () => window.clearTimeout(reset.current);
+  }, [text]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setLabel('Copied');
+    } catch {
+      setLabel('Copy failed');
+    }
+    window.clearTimeout(reset.current);
+    reset.current = window.setTimeout(() => setLabel('Copy'), 2000);
+  }
+
+  return (
+    <div className="vx-chat-md-block">
+      <button type="button" aria-label="Copy code" onClick={copy}>
+        <span aria-live="polite">{label}</span>
+      </button>
+      <pre className="vx-chat-md-pre"><code>{text}</code></pre>
+    </div>
+  );
+}
+
 function renderBlock(b: Block, key: number, tail?: ReactNode): ReactNode {
   switch (b.t) {
     case 'p': return <p key={key}>{inline(b.text)}{tail}</p>;
@@ -184,7 +213,7 @@ function renderBlock(b: Block, key: number, tail?: ReactNode): ReactNode {
       const H = (`h${Math.min(b.level + 2, 6)}`) as 'h3';
       return <H key={key} className="vx-chat-md-h">{inline(b.text)}{tail}</H>;
     }
-    case 'code': return <Fragment key={key}><pre className="vx-chat-md-pre"><code>{b.text}</code></pre>{tail}</Fragment>;
+    case 'code': return <Fragment key={key}><CodeBlock text={b.text} />{tail}</Fragment>;
     case 'quote': return <blockquote key={key}>{b.blocks.map((x, i) => renderBlock(x, i, i === b.blocks.length - 1 ? tail : undefined))}</blockquote>;
     case 'hr': return <Fragment key={key}><hr />{tail}</Fragment>;
     case 'table': {
