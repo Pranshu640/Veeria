@@ -39,6 +39,18 @@ check('code inside bold renders', (await body.locator('strong .vx-chat-md-code')
 check('inline code renders', (await body.locator('.vx-chat-md-code', { hasText: 'vitest run' }).count()) === 1);
 check('no stray markers', !(await body.innerText()).includes('**') && !(await body.innerText()).includes('`'));
 check('code block keeps its text', (await body.locator('pre').innerText()).includes('"<b>not html</b>"'));
+const copy = body.getByRole('button', { name: 'Copy code' });
+await page.evaluate(() => {
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async text => { window.copiedCode = text; } },
+  });
+});
+await copy.focus();
+await copy.press('Enter');
+await copy.getByText('Copied', { exact: true }).waitFor();
+check('keyboard copies exact text', await page.evaluate(() => window.copiedCode) === await body.locator('pre code').textContent());
+await copy.getByText('Copy', { exact: true }).waitFor({ timeout: 4000 });
+check('copy feedback resets', await copy.isVisible());
 check('no HTML from the reply', (await body.locator('img, b').count()) === 0);
 check('snake_case and maths stay plain', (await body.innerText()).includes('snake_case_names and 2 * 3 * 4'));
 check('web link is a link', (await body.locator('a.vx-chat-md-link').getAttribute('href')) === 'https://vitest.dev');
