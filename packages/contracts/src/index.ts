@@ -7,7 +7,7 @@ export * from './generated/veeria';
 import type {
   CheckpointRewind, ClarifyAnswer, CoachHandoff, CoachSubmit, CoachCheck, CoachHintAsk, FsCreate, FsDelete, FsList, FsRename, FsRead, FsWrite, GraphGet, HunkAsk, HunkConfirmSymbol,
   HunkDecide, HunkRaise, HunkViewed, ModelsList, ModelsSetKey, AgentsStatus, StepSetMode, PlanApprove, PlanUpdate, ProjectOpen, ProjectSettingsUpdate, QuestionsAnswer, StepApply, ThreadCancel,
-  ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText,
+  ThreadCreate, ThreadLoad, ThreadSend, ThreadsList, ProjectsRecent, SearchText, SearchSymbols,
   WorktreeApply, WorktreeCreate, WorktreeRemove, WorktreesList, WorktreeUpdate, UsageSummary,
   FsCopy, FsImport, SettingsGet, SettingsUpdate, LogRecent, CheckpointsList, CheckpointPreview, CheckpointUndoRewind,
   WalkthroughCreate, WalkthroughList, WalkthroughGet, WalkthroughQuiz, OwnershipGet, ModuleGraphGet, LearnBriefGet, LearnMarkSet, LearnSinceGet, LearnStoryGet, LearnHistoryScan, LearnStart,
@@ -58,6 +58,7 @@ export interface ClientCalls {
   fs_rename: FsRename;
   fs_delete: FsDelete;
   search_text: SearchText;
+  search_symbols: SearchSymbols;
   threads_list: ThreadsList;
   thread_load: ThreadLoad;
   projects_recent: ProjectsRecent;

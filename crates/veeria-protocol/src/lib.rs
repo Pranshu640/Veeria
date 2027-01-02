@@ -1036,6 +1036,22 @@ wire! {
         pub truncated: bool,
     }
 
+    pub struct SymbolHit {
+        /// Project-relative path.
+        pub path: String,
+        /// Short symbol name (e.g. "login").
+        pub name: String,
+        /// Qualified symbol name within the file (e.g. "UserService.login").
+        pub qualified: String,
+        pub kind: NodeKind,
+        /// Enclosing class, if a method.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub class: Option<String>,
+        /// 1-based start line.
+        pub line: u32,
+    }
+
     pub struct ProjectOpened {
         pub project: Project,
         pub settings: ProjectSettings,
@@ -1346,6 +1362,13 @@ pub mod calls {
             pub case_sensitive: Option<bool>,
             /// Only files matching this glob, e.g. "*.ts" or "src/**".
             pub glob: Option<String>,
+        }
+        pub struct SearchSymbols {
+            pub project_id: Id,
+            pub query: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub limit: Option<u32>,
         }
         pub struct ThreadsList { pub project_id: Id }
         pub struct ThreadLoad { pub thread_id: Id }

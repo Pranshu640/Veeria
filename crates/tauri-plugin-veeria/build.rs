@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "fs_copy",
     "fs_import",
     "search_text",
+    "search_symbols",
     "threads_list",
     "thread_load",
     "projects_recent",

@@ -979,6 +979,8 @@ export type SearchResult = { hits: Array<SearchHit>,
  */
 truncated: boolean, };
 
+export type SearchSymbols = { projectId: string, query: string, limit?: number, };
+
 export type SearchText = { projectId: string, query: string, regex: boolean | null, caseSensitive: boolean | null, 
 /**
  * Only files matching this glob, e.g. "*.ts" or "src/**".
@@ -1079,6 +1081,28 @@ task?: string,
  * The conversation it came from, while that still exists.
  */
 threadId?: string, };
+
+export type SymbolHit = { 
+/**
+ * Project-relative path.
+ */
+path: string, 
+/**
+ * Short symbol name (e.g. "login").
+ */
+name: string, 
+/**
+ * Qualified symbol name within the file (e.g. "UserService.login").
+ */
+qualified: string, kind: NodeKind, 
+/**
+ * Enclosing class, if a method.
+ */
+class?: string, 
+/**
+ * 1-based start line.
+ */
+line: number, };
 
 export type SymbolOwnership = { 
 /**

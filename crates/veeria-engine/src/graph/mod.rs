@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 use symbols::{FileSymbols, Symbol};
 use veeria_protocol::{
-    EdgeStatus, GraphDelta, GraphEdge, GraphNode, GraphScope, NodeKind, NodeStatus,
+    EdgeStatus, GraphDelta, GraphEdge, GraphNode, GraphScope, NodeKind, NodeStatus, SymbolHit,
 };
 
 const SKIP_DIRS: &[&str] = &[
@@ -407,6 +407,104 @@ impl ProjectIndex {
             }
         }
         out
+    }
+
+    /// Searches symbols across all indexed files, ranking better matches first.
+    pub fn search_symbols(&self, query: &str, limit: usize) -> Vec<SymbolHit> {
+        if limit == 0 {
+            return vec![];
+        }
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self
+                .files()
+                .flat_map(|(path, fs)| {
+                    fs.symbols.iter().map(move |s| SymbolHit {
+                        path: path.clone(),
+                        name: s.short.clone(),
+                        qualified: s.qualified.clone(),
+                        kind: s.kind,
+                        class: s.class.clone(),
+                        line: s.start_line,
+                    })
+                })
+                .take(limit)
+                .collect();
+        }
+        let needle_chars: Vec<char> = needle.chars().collect();
+        let mut hits: Vec<(i32, &str, &Symbol)> = Vec::new();
+        for (path, fs) in self.files() {
+            for s in &fs.symbols {
+                let score = score_symbol(&needle, &needle_chars, s);
+                if score > 0 {
+                    hits.push((score, path.as_str(), s));
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.2.short.len().cmp(&b.2.short.len()))
+                .then_with(|| a.1.cmp(b.1))
+                .then_with(|| a.2.start_line.cmp(&b.2.start_line))
+        });
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|(_, path, s)| SymbolHit {
+                path: path.to_string(),
+                name: s.short.clone(),
+                qualified: s.qualified.clone(),
+                kind: s.kind,
+                class: s.class.clone(),
+                line: s.start_line,
+            })
+            .collect()
+    }
+}
+
+fn score_symbol(needle: &str, needle_chars: &[char], sym: &Symbol) -> i32 {
+    let short = sym.short.to_lowercase();
+    if short == needle {
+        return 1000;
+    }
+    let qual = sym.qualified.to_lowercase();
+    if qual == needle {
+        return 950;
+    }
+    if short.starts_with(needle) {
+        let extra = (short.len() - needle.len()).min(100) as i32;
+        return 800 - extra;
+    }
+    if qual.starts_with(needle) {
+        let extra = (qual.len() - needle.len()).min(100) as i32;
+        return 700 - extra;
+    }
+    if let Some(pos) = short.find(needle) {
+        let extra = (short.len() - needle.len()).min(50) as i32;
+        return 600 - pos.min(100) as i32 - extra;
+    }
+    if let Some(pos) = qual.find(needle) {
+        let extra = (qual.len() - needle.len()).min(50) as i32;
+        return 500 - pos.min(100) as i32 - extra;
+    }
+    let fuzzy_short = fuzzy_score(needle_chars, &short);
+    let fuzzy_qual = fuzzy_score(needle_chars, &qual);
+    fuzzy_short.max(fuzzy_qual)
+}
+
+fn fuzzy_score(needle: &[char], hay: &str) -> i32 {
+    let mut i = 0;
+    let mut gaps = 0i32;
+    for ch in hay.chars() {
+        if i < needle.len() && ch == needle[i] {
+            i += 1;
+        } else if i > 0 && i < needle.len() {
+            gaps += 1;
+        }
+    }
+    if i == needle.len() {
+        (300 - gaps * 10).max(1)
+    } else {
+        0
     }
 }
 
@@ -1740,5 +1838,60 @@ mod tests {
                 ("shop/Tax.java::Tax.of".into(), true),
             ]
         );
+    }
+
+    #[test]
+    fn search_symbols_ranks_and_limits() {
+        let idx = index(&[
+            (
+                "src/auth.ts",
+                "class AuthService {\n  loginUser() {}\n  login() {}\n}\nfunction preloginCheck() {}\n",
+            ),
+            ("src/other.ts", "function lgn() {}\nfunction unrelated() {}\n"),
+        ]);
+        let hits = idx.search_symbols("login", 10);
+        let names: Vec<&str> = hits.iter().map(|h| h.qualified.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "AuthService.login",
+                "AuthService.loginUser",
+                "preloginCheck"
+            ]
+        );
+        assert_eq!(hits[0].line, 3);
+        assert_eq!(hits[0].kind, NodeKind::Method);
+        assert_eq!(hits[0].class.as_deref(), Some("AuthService"));
+
+        let limited = idx.search_symbols("", 2);
+        assert_eq!(limited.len(), 2);
+
+        let fuzzy = idx.search_symbols("lgn", 10);
+        assert_eq!(fuzzy[0].name, "lgn");
+        assert!(fuzzy.iter().any(|h| h.name == "login"));
+    }
+
+    #[test]
+    fn search_symbols_reflects_disk_add_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.ts");
+        std::fs::write(&file, "export function firstFn() {}\n").unwrap();
+
+        let mut idx = ProjectIndex::new(dir.path());
+        idx.refresh();
+        assert_eq!(idx.search_symbols("firstFn", 10).len(), 1);
+
+        // Sleep briefly or bump mtime? Set file content + add a second file.
+        let extra = dir.path().join("extra.ts");
+        std::fs::write(&extra, "export class ExtraClass {}\n").unwrap();
+        idx.refresh();
+        let classes = idx.search_symbols("ExtraClass", 10);
+        assert_eq!(classes.len(), 1);
+        assert_eq!(classes[0].kind, NodeKind::Class);
+        assert_eq!(classes[0].path, "extra.ts");
+
+        std::fs::remove_file(&extra).unwrap();
+        idx.refresh();
+        assert!(idx.search_symbols("ExtraClass", 10).is_empty());
     }
 }

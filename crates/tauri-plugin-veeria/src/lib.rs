@@ -381,6 +381,23 @@ async fn search_text(
 }
 
 #[tauri::command]
+async fn search_symbols(
+    engine: State<'_, Engine>,
+    project_id: String,
+    query: String,
+    limit: Option<u32>,
+) -> Res<Vec<SymbolHit>> {
+    let engine = engine.inner().clone();
+    // Refreshing the index on a big project is blocking work: keep it off the async runtime.
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.search_symbols(&project_id, &query, limit.map(|n| n as usize))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(e)
+}
+
+#[tauri::command]
 async fn threads_list(engine: State<'_, Engine>, project_id: String) -> Res<Vec<ThreadSummary>> {
     engine.threads_list(&project_id).map_err(e)
 }
@@ -842,6 +859,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             fs_copy,
             fs_import,
             search_text,
+            search_symbols,
             threads_list,
             thread_load,
             projects_recent,
