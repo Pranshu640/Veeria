@@ -41,7 +41,7 @@ export function ProblemsView() {
       <div className="vx-problems-bar">
         <input className="vx-input" placeholder="Filter problems" value={filter} spellCheck={false} onChange={(e) => setFilter(e.target.value)} />
         <button className={`vx-search-opt ${errorsOnly ? 'on' : ''}`} title="Errors only" aria-pressed={errorsOnly} onClick={() => setErrorsOnly(!errorsOnly)}>Errors only</button>
-        <span className="muted vx-problems-note">{loading ? `Checking the project… ${loaded} files` : 'TypeScript and JavaScript are checked as you type.'}</span>
+        <span className="muted vx-problems-note">{loading ? `Checking the project… ${loaded} files` : 'TypeScript, JavaScript and Python are checked as you type.'}</span>
       </div>
       <div className="vx-problems-list">
         {!shown.length && <p className="muted vx-problems-empty">{items.length ? 'Nothing matches the filter.' : loading ? 'Checking…' : 'No problems found.'}</p>}
@@ -61,7 +61,7 @@ export function ProblemsView() {
                 <button key={i} className="vx-problems-row" onClick={() => useStore.getState().open(p.path, p.line)}>
                   <span className={`vx-sev ${p.severity}`} aria-label={p.severity}>{p.severity === 'error' ? '●' : p.severity === 'warning' ? '▲' : 'i'}</span>
                   <span className="vx-problems-msg">{p.message.split('\n')[0]}</span>
-                  <span className="muted mono">{p.code ? `ts(${p.code}) ` : ''}[{p.line}, {p.col}]</span>
+                  <span className="muted mono">{p.source === 'typescript' ? 'ts' : p.source}{p.code ? `(${p.code})` : ''} [{p.line}, {p.col}]</span>
                 </button>
               ))}
             </div>
