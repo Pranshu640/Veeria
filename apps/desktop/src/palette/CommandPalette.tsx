@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { SymbolHit } from '@veeria/contracts';
+import { call } from '../core/bridge';
 import { useStore } from '../state/store';
 import { COMMANDS, keysOf, showChord, recentCommands, runCommand } from '../commands/registry';
 import { openFolder, recentProjects } from '../state/workspace';
@@ -32,12 +34,15 @@ useStore.subscribe((s, prev) => {
 export function CommandPalette() {
   const open = useStore((s) => s.paletteOpen);
   const initial = useStore((s) => s.palettePrefix);
+  const projectId = useStore((s) => s.project?.id);
   const tree = useStore((s) => s.tree);
   const ignored = useStore((s) => s.ignored);
   // Like most editors, quick open leaves out what .gitignore excludes (build output, deps).
   const files = useMemo(() => visibleFiles(tree, ignored), [tree, ignored]);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
+  const [projectSyms, setProjectSyms] = useState<SymbolHit[]>([]);
+  const symReq = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -52,6 +57,30 @@ export function CommandPalette() {
 
   const mode = MODES.find((m) => q.startsWith(m.p))?.p ?? '';
   const text = mode ? q.slice(1).trim() : q.trim();
+
+  useEffect(() => {
+    if (!open || mode !== '#' || !projectId) {
+      symReq.current++;
+      setProjectSyms([]);
+      return;
+    }
+    const reqId = ++symReq.current;
+    const timer = window.setTimeout(() => {
+      void call('search_symbols', { projectId, query: text, limit: 80 })
+        .then((res) => {
+          if (symReq.current !== reqId) return;
+          setProjectSyms(res as SymbolHit[]);
+        })
+        .catch(() => {
+          if (symReq.current !== reqId) return;
+          setProjectSyms([]);
+        });
+    }, text ? 120 : 0);
+    return () => {
+      symReq.current++;
+      window.clearTimeout(timer);
+    };
+  }, [open, mode, text, projectId]);
 
   const ranked = useMemo<Item[]>(() => {
     if (!open) return [];
@@ -96,19 +125,31 @@ export function CommandPalette() {
       return [{ id: 'l', group: 'Go to line', label, hint: path, icon: 'chev', run: () => { if (n >= 1) { close(); st.open(path, Math.min(n, lines)); } } }];
     }
 
-    if (mode === '@' || mode === '#') {
-      const paths = mode === '@' ? (st.active && !st.active.includes('://') ? [st.active] : []) : files;
+    if (mode === '#') {
+      const items: Item[] = projectSyms.map((s, i) => ({
+        id: `ps-${i}-${s.path}-${s.line}`,
+        group: 'Symbols',
+        label: s.qualified || s.name,
+        hint: `${s.kind} · ${s.path}:${s.line}`,
+        icon: s.kind === 'class' ? 'shield' : s.kind === 'route' ? 'zap' : s.kind === 'component' ? 'flow' : 'code',
+        run: () => { close(); st.open(s.path, s.line); },
+      }));
+      if (!items.length && !text) return [{ id: 's-none', group: 'Symbols', label: 'No symbols found in this project', icon: 'code', run: close }];
+      return items;
+    }
+
+    if (mode === '@') {
+      const paths = st.active && !st.active.includes('://') ? [st.active] : [];
       const syms = paths.flatMap((p) => (st.files[p] != null ? symbolsOf(p, st.files[p]) : []));
       const items: Item[] = syms.map((s, i) => ({
         id: `s-${i}`,
-        group: mode === '@' ? 'Symbols in this file' : 'Symbols',
+        group: 'Symbols in this file',
         label: s.name,
         hint: `${s.kind} · ${s.path.split('/').pop()}:${s.line}`,
         icon: s.kind === 'class' || s.kind === 'type' ? 'shield' : s.kind === 'route' ? 'zap' : s.kind === 'component' ? 'flow' : 'code',
         run: () => { close(); st.open(s.path, s.line); },
       }));
-      if (mode === '#' && !items.length) return [{ id: 's-none', group: 'Symbols', label: 'Open files to index their symbols', hint: 'project-wide symbols come from veeria\'s code map soon', icon: 'code', run: close }];
-      return mode === '@' && !text ? items : rank(items, 80);
+      return !text ? items : rank(items, 80);
     }
 
     // Quick open: recent first when empty, fuzzy over paths otherwise.
@@ -118,7 +159,7 @@ export function CommandPalette() {
       return { id: 'f-' + f, group: text ? 'Files' : 'Recently opened', label: f.split('/').pop()!, hint: f, icon: fi.icon, iconColor: fi.color, run: () => { close(); st.open(f); } };
     });
     return rank(fileItems, 40);
-  }, [q, files, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, files, open, projectSyms]); // eslint-disable-line react-hooks/exhaustive-deps
   // Rows are drawn group by group, so keep the list in that order too: the arrow keys and
   // Enter follow it, and an interleaved list made the highlight jump between groups.
   const items = useMemo(() => {

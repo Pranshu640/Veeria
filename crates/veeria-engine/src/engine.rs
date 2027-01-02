@@ -4687,6 +4687,19 @@ impl Engine {
         )
     }
 
+    /// Searches symbols across the project's index (functions, methods, classes, components, routes).
+    pub fn search_symbols(
+        &self,
+        project_id: &str,
+        query: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<SymbolHit>> {
+        let g = self.gate(project_id)?;
+        let mut gg = g.lk();
+        gg.index.refresh();
+        Ok(gg.index.search_symbols(query, limit.unwrap_or(80).min(200)))
+    }
+
     /// Requests per model per day for the last `days` days (default 30).
     pub fn usage_summary(&self, days: Option<u32>) -> Result<Vec<UsageDay>> {
         let today = now_ms() / 86_400_000;

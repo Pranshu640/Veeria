@@ -1,5 +1,7 @@
-import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, ThreadFeed, ThreadSummary, Worktree, Walkthrough, CommandRun } from '@veeria/contracts';
+import type { ClientCalls, CoachHint, Hunk, ServerEvent, Step, SymbolHit, ThreadFeed, ThreadSummary, Worktree, Walkthrough, CommandRun } from '@veeria/contracts';
 import { compose } from '../core/compose';
+import { fuzzy } from '../palette/fuzzy';
+import { symbolsOf } from '../palette/symbols';
 import { TASKLY_FILES } from './taskly';
 import { demoTour } from './tour';
 import { COACH, COACH_CASES, COACH_LADDER, PLAN, PLAN_GRAPH, STEP_HUNKS } from './scenario';
@@ -570,6 +572,34 @@ export function createDemoEngine(emit: (ev: ServerEvent) => void) {
         const { path } = args as ClientCalls['fs_read'];
         if (!(path in files)) throw new Error(`${path} not found`);
         return files[path];
+      }
+      case 'search_symbols': {
+        const { query, limit } = args as ClientCalls['search_symbols'];
+        const max = Math.min(limit ?? 80, 200);
+        const needle = query.trim().toLowerCase();
+        const hits: { hit: SymbolHit; score: number }[] = [];
+        for (const [path, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+          for (const s of symbolsOf(path, text)) {
+            if (s.kind !== 'function' && s.kind !== 'method' && s.kind !== 'class' && s.kind !== 'component' && s.kind !== 'route') continue;
+            const short = s.name.toLowerCase();
+            let score = 1;
+            if (needle) {
+              if (short === needle) score = 1000;
+              else if (short.startsWith(needle)) score = 800 - Math.min(short.length - needle.length, 100);
+              else {
+                const f = fuzzy(needle, short);
+                if (f <= 0) continue;
+                score = f;
+              }
+            }
+            hits.push({
+              score,
+              hit: { path, name: s.name, qualified: s.name, kind: s.kind, line: s.line },
+            });
+          }
+        }
+        if (needle) hits.sort((a, b) => b.score - a.score || a.hit.name.length - b.hit.name.length || a.hit.path.localeCompare(b.hit.path) || a.hit.line - b.hit.line);
+        return hits.slice(0, max).map((x) => x.hit);
       }
       case 'plan_approve': {
         stage = 'running';

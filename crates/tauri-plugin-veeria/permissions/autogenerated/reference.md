@@ -41,6 +41,7 @@ Everything the veeria desktop UI needs: all veeria commands.
 - `allow-fs-copy`
 - `allow-fs-import`
 - `allow-search-text`
+- `allow-search-symbols`
 - `allow-threads-list`
 - `allow-thread-load`
 - `allow-projects-recent`
@@ -1760,6 +1761,32 @@ Enables the questions_answer command without any pre-configured scope.
 <td>
 
 Denies the questions_answer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:allow-search-symbols`
+
+</td>
+<td>
+
+Enables the search_symbols command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`veeria:deny-search-symbols`
+
+</td>
+<td>
+
+Denies the search_symbols command without any pre-configured scope.
 
 </td>
 </tr>
