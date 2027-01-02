@@ -4,6 +4,7 @@ import { isDemo } from '../core/bridge';
 import { Icon } from '../shell/Icon';
 import { showChord } from '../commands/registry';
 import type { SearchResult } from '@veeria/contracts';
+import { highlightParts, replaceAt, replacementFor } from './replace';
 
 export type Hit = { path: string; line: number; col: number; text: string };
 const MAX_HITS = 2000;
@@ -114,6 +115,8 @@ export function SearchPanel() {
   }, [q, regex, cs]);
 
   const replacing = showRepl && re != null;
+  // With regex off the replacement is plain text: escape `$` so String.replace cannot read it as a group code.
+  const writeRepl = replacementFor(repl, regex);
   const busyFile = useStore((s) => (s.currentStepId ? s.plan?.steps.find((x) => x.id === s.currentStepId)?.file : undefined));
 
   // Replace in one file: every match, or only the one at line:col. Saves through fs_write.
@@ -132,14 +135,14 @@ export function SearchPanel() {
     for (const i of targets) {
       if (lines[i] == null) continue;
       if (only) {
-        const one = replaceAt(lines[i], re, only.col - 1, repl);
+        const one = replaceAt(lines[i], re, only.col - 1, writeRepl);
         if (!one) continue;
         lines[i] = one.text;
         n++;
       } else {
         const count = [...lines[i].matchAll(r)].length;
         if (!count) continue;
-        lines[i] = lines[i].replace(r, repl);
+        lines[i] = lines[i].replace(r, writeRepl);
         n += count;
       }
     }
@@ -215,7 +218,7 @@ export function SearchPanel() {
               {open && hs.map((h) => (
                 <button key={`${h.line}:${h.col}`} className="vx-sr-hit" onClick={() => useStore.getState().open(h.path, h.line)} title={`${h.path}:${h.line}`}>
                   <span className="muted mono vx-sr-ln">{h.line}</span>
-                  <span className="mono vx-sr-text">{highlight(h.text, h.col, re, replacing ? repl : null)}</span>
+                  <span className="mono vx-sr-text">{highlight(h.text, h.col, re, replacing ? writeRepl : null)}</span>
                   {replacing && <span className="vx-sr-act" role="button" title="Replace this one" onClick={(e) => { e.stopPropagation(); void doReplace([h.path], h); }}>Replace</span>}
                 </button>
               ))}
@@ -228,35 +231,12 @@ export function SearchPanel() {
   );
 }
 
-/** Replaces the one match that starts at `at`, with the rest of the string around it as context
- *  ($1, lookarounds, ^ and \b work as in a full replace). `out` is what the match became. */
-function replaceAt(s: string, re: RegExp, at: number, repl: string): { text: string; out: string } | null {
-  const y = new RegExp(re.source, re.flags.replace(/[gy]/g, '') + 'y');
-  y.lastIndex = at;
-  const m = y.exec(s);
-  if (!m) return null;
-  y.lastIndex = at;
-  const text = s.replace(y, repl);
-  const tail = s.length - (at + m[0].length);
-  return { text, out: text.slice(at, text.length - tail) };
-}
-
 function highlight(text: string, col: number, re: RegExp | null, repl: string | null = null) {
-  const t = text.replace(/\t/g, '  ');
-  // Show the match near the start when the line is long.
-  const start = Math.max(0, col - 1 - 10);
-  const shown = (start > 0 ? '…' : '') + t.slice(start, start + 240).trimEnd();
-  if (!re) return shown;
-  const parts: React.ReactNode[] = [];
-  let last = 0;
-  re.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  let guard = 0;
-  while ((m = re.exec(shown)) && guard++ < 50) {
-    if (m[0] === '') { re.lastIndex++; continue; }
-    parts.push(shown.slice(last, m.index), repl == null ? <mark key={m.index}>{m[0]}</mark> : <span key={m.index}><del>{m[0]}</del><ins>{replaceAt(shown, re, m.index, repl)?.out ?? m[0]}</ins></span>);
-    last = m.index + m[0].length;
-  }
-  parts.push(shown.slice(last));
-  return parts;
+  return highlightParts(text, col, re, repl).map((part, i) =>
+    !part.matched
+      ? part.text
+      : repl == null
+        ? <mark key={i}>{part.text}</mark>
+        : <span key={i}><del>{part.text}</del><ins>{part.replaced ?? part.text}</ins></span>,
+  );
 }

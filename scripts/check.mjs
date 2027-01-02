@@ -32,6 +32,7 @@ const steps = [
   { name: 'test desktop shell', cmd: 'cargo test', cwd: tauri, slow: true },
   { name: 'test plugin', cmd: 'VEERIA_KEYSTORE=memory cargo test', cwd: plugin, slow: true },
   { name: 'typecheck ui', cmd: 'pnpm -s typecheck', cwd: root },
+  { name: 'test search replace', cmd: 'node --experimental-strip-types --test apps/desktop/src/search/replace.test.mjs', cwd: root },
   // The onboarding sample must work on a machine with only Node (VEE-081).
   { name: 'test sample', cmd: 'node --test', cwd: join(desktop, 'sample/taskly') },
   { name: 'test scripts', cmd: 'node --test "scripts/*.test.mjs"', cwd: root },
